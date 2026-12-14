@@ -10,7 +10,7 @@ import type {
   TrackingTimelineStep,
   TrackingVerifyResponse,
   VerificationSourceMode,
-} from '../src/tracking/types.js';
+} from '../tracking/types.js';
 
 export interface StoredTrackingOrderRecord {
   orderNumber: string;
