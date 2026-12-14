@@ -576,3 +576,41 @@ test('mapWebOrderToCustomerInput preserves invVariantId and invQty from storefro
   assert.equal(mapped.glassesItems?.[0].invVariantId, 'var_rb_black');
   assert.equal(mapped.glassesItems?.[0].invQty, 2);
 });
+
+test('skipLenses mode deducts frames only and ignores unavailable lenses without touching lensInventory', () => {
+  const customer = makeCustomer({
+    id: 'inv_frames_only_skip_lenses',
+    lens: 'PH.G',
+    r: ['-9.75', '-2.50', '10'], // Not in lens inventory!
+    l: ['-9.75', '-2.50', '10'],
+    glassesItems: [
+      {
+        id: 'gl_skip_lens',
+        frame: 'Ray-Ban Classic (Black)',
+        lens: 'PH.G',
+        framePrice: 950,
+        lensPrice: 400,
+        usageType: 'distance',
+        r: ['-9.75', '-2.50', '10'],
+        l: ['-9.75', '-2.50', '10'],
+        invVariantId: 'var_rb_black',
+        invQty: 1,
+      },
+    ],
+  });
+
+  const res = completeInvoiceInMemory({
+    world: makeWorld([customer]),
+    customerId: 'inv_frames_only_skip_lenses',
+    nowMs: 15000,
+    skipLenses: true,
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(res.frameDeductedCount, 1);
+  assert.equal(res.lensDeductedCount, 0);
+  assert.equal(res.world.variants.find((v) => v.id === 'var_rb_black')!.qty, 4);
+  assert.equal(res.world.lensMovements.length, 0);
+  assert.equal(res.world.lensInventory!.sheets.minus_phg.q['1.00|plano'], 6);
+  assert.equal(res.world.customers[0].delivered, true);
+});

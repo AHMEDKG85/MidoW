@@ -8,8 +8,6 @@ import {
   Calendar,
   CheckCircle2,
   Copy,
-  Download,
-  Image as ImageIcon,
   KeyRound,
   MessageCircle,
   MessageSquare,
@@ -17,7 +15,6 @@ import {
   Printer,
   QrCode,
   Search,
-  Share2,
 } from 'lucide-react';
 import {
   CustomerRecord,
@@ -39,11 +36,6 @@ import {
   resolveCustomerTrackingUrl,
 } from '../utils/optics';
 import { deriveTrackingCode, sanitizeTrackingPin } from '../utils/trackingSync';
-import {
-  copyReceiptImageToClipboard,
-  shareReceiptImageWithLink,
-  triggerImageDownload,
-} from '../utils/receiptImage';
 import { EyeLensStatusBadge } from './EyeLensStatusBadge';
 
 export interface WhatsAppDispatchItem {
@@ -385,104 +377,6 @@ export const OrdersWhatsAppPage: React.FC<OrdersWhatsAppPageProps> = ({
               تنبيه: لم يتم ربط حساب Google حالياً، لذلك يرجى ربط الحساب من الشريط العلوي حتى تُرفع حالة الطلب تلقائياً ويتمكن العميل من متابعة طلبه عبر الرابط المباشر.
             </p>
           )}
-          <div className="flex flex-wrap items-center gap-2">
-            {pendingDispatch.receiptImageFile && pendingDispatch.receiptImageBlob && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (!pendingDispatch.receiptImageFile || !pendingDispatch.receiptImageBlob) return;
-                  void shareReceiptImageWithLink({
-                    file: pendingDispatch.receiptImageFile,
-                    blob: pendingDispatch.receiptImageBlob,
-                    filename: pendingDispatch.receiptFilename || 'receipt.png',
-                    title: `وصل ${pendingDispatch.customer.name} — ${settings.shopName || 'Mido Optics'}`,
-                    message: pendingDispatch.message,
-                  }).then((res) => {
-                    if (res === 'shared-file') {
-                      onToast('تم إرسال صورة الوصل مع رابط المتابعة للعميل');
-                    } else if (res === 'copied-and-downloaded') {
-                      onToast('تم تنزيل ونسخ صورة الوصل — الصقها في محادثة واتساب مع الرابط');
-                    }
-                  });
-                }}
-                className="min-h-[44px] px-4 py-2 rounded-xl bg-gradient-to-br from-[#d9b65c] to-[#a8832f] hover:from-[#e3c26e] hover:to-[#977427] text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 shadow-sm transition-all active:scale-[0.98] cursor-pointer"
-              >
-                <Share2 className="w-4 h-4" />
-                <span>إرسال صورة الوصل + الرابط</span>
-              </button>
-            )}
-            <a
-              href={pendingDispatch.waUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={() => {
-                if (!pendingDispatch.receiptImageBlob) return;
-                void copyReceiptImageToClipboard(pendingDispatch.receiptImageBlob).then((copied) => {
-                  if (copied) {
-                    onToast('تم نسخ صورة الوصل — الصقها (Ctrl+V / لصق) داخل واتساب مع الرابط');
-                  }
-                });
-              }}
-              className="min-h-[44px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 transition-colors"
-            >
-              <MessageCircle className="w-4 h-4" />
-              <span>
-                {pendingDispatch.isReadyNotification
-                  ? 'إرسال إشعار واتساب للعميل'
-                  : 'فتح واتساب (صورة + رابط)'}
-              </span>
-            </a>
-            {pendingDispatch.receiptImageBlob && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (!pendingDispatch.receiptImageBlob) return;
-                  triggerImageDownload(
-                    pendingDispatch.receiptImageBlob,
-                    pendingDispatch.receiptFilename || 'receipt.png'
-                  );
-                  onToast('تم تنزيل صورة الوصل (PNG)');
-                }}
-                className="min-h-[44px] px-3.5 py-2 rounded-xl bg-white dark:bg-[#15232f] border border-slate-200 dark:border-slate-700 hover:border-[#c9a24b] text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <Download className="w-4 h-4 text-[#c9a24b]" />
-                <span>تنزيل الصورة</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => onOpenInvoice(pendingDispatch.customer)}
-              className="min-h-[44px] px-3.5 py-2 rounded-xl bg-white dark:bg-[#15232f] border border-slate-200 dark:border-slate-700 hover:border-[#c9a24b] text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Printer className="w-4 h-4 text-[#c9a24b]" />
-              <span>طباعة كاشير</span>
-            </button>
-            {pendingDispatch.smsUrl && (
-              <a
-                href={pendingDispatch.smsUrl}
-                className="min-h-[44px] px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
-              >
-                <MessageSquare className="w-4 h-4" />
-                <span>SMS</span>
-              </a>
-            )}
-            <button
-              type="button"
-              onClick={() =>
-                void handleCopy(pendingDispatch.message, 'تم نسخ نص الإشعار والرابط')
-              }
-              className="min-h-[44px] px-3.5 py-2 rounded-xl bg-white dark:bg-[#15232f] border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Copy className="w-4 h-4" />
-              <span>نسخ الرسالة</span>
-            </button>
-          </div>
-          {pendingDispatch.receiptImageUrl && (
-            <p className="text-[11px] text-emerald-800/80 dark:text-emerald-300/80 flex items-center gap-1.5">
-              <ImageIcon className="w-3.5 h-3.5 shrink-0" />
-              <span>تم تنزيل صورة الوصل تلقائياً على جهازك ونسخها للحافظة لسهولة إرسالها للعميل مع رابط المتابعة.</span>
-            </p>
-          )}
         </div>
       )}
 
@@ -578,8 +472,6 @@ export const OrdersWhatsAppPage: React.FC<OrdersWhatsAppPageProps> = ({
               publicBaseUrl: settings.publicBaseUrl,
               trackingPortalUrl: settings.trackingPortalUrl,
             });
-            const trackingCode = deriveTrackingCode(c);
-            const trackingPin = sanitizeTrackingPin(c.trackingPin);
             const waUrl = buildWhatsAppUrl({
               customer: c,
               trackingUrl,
@@ -657,26 +549,11 @@ export const OrdersWhatsAppPage: React.FC<OrdersWhatsAppPageProps> = ({
                     ))}
                   </div>
 
-                  <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center justify-between gap-2 flex-wrap">
+                  <div className="text-xs text-slate-500 dark:text-slate-400">
                     <span>
                       الخطوة {stage + 1} من 5
                       {lastTimestamp ? ` · ${formatArabicDateTime(lastTimestamp)}` : ''}
                     </span>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span dir="ltr" className="font-mono-num text-[#8f6c1e] dark:text-[#e8cf8b] font-bold">
-                        {trackingCode}
-                        {trackingPin ? ` · PIN: ${trackingPin}` : ''}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => void handleCopy(trackingUrl, `تم نسخ رابط متابعة ${c.name}`)}
-                        title={trackingUrl}
-                        className="px-2 py-0.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-[#f3f9fd] dark:bg-[#0d1722] text-[11px] font-mono-num text-slate-600 dark:text-slate-300 hover:border-[#c9a24b] truncate max-w-[180px] cursor-pointer"
-                        dir="ltr"
-                      >
-                        {trackingUrl.replace(/^https?:\/\//, '')}
-                      </button>
-                    </div>
                   </div>
 
                   {c.pickupDate && (

@@ -149,7 +149,7 @@ export function animateGenieMenu(
 
   menuEl.style.transformOrigin = `${(u * 100).toFixed(2)}% ${fromBottom ? '100%' : '0%'}`;
 
-  const steps = 12;
+  const steps = 16;
   const keyframes: Keyframe[] = [];
   for (let i = 0; i <= steps; i++) {
     const f = i / steps;
@@ -183,8 +183,9 @@ export function animateGenieMenu(
     });
   }
 
+  const isTallWindow = m.height > 420;
   return menuEl.animate(keyframes, {
-    duration: mode === 'open' ? 470 : 390,
+    duration: mode === 'open' ? (isTallWindow ? 520 : 470) : isTallWindow ? 420 : 390,
     easing: 'linear',
     fill: mode === 'close' ? 'forwards' : 'none',
   });

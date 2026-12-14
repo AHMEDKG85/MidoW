@@ -75,6 +75,8 @@
   .fixed.inset-0 > :is(.rounded-xl,.rounded-2xl,.rounded-3xl,[class*="rounded-t-"]), [role="dialog"]:not(.inset-0), [role="menu"]:not(.lg-menu), [role="listbox"] {
     background-color: var(--lg-raised) !important; border: 1px solid var(--lg-line); box-shadow: var(--lg-shadow), 0 30px 70px -20px rgba(0,0,0,.45);
     animation: lg-rise .38s var(--lg-spring) backwards; }
+  .fixed.inset-0 > .lg-genie-dialog { animation: none !important; will-change: transform, clip-path, opacity; }
+  .lg-genie-backdrop.is-closing { animation: lg-fade-out .34s ease-in both !important; pointer-events: none; }
   [role="status"], [role="alert"] { animation: lg-rise .35s var(--lg-spring) backwards; }
 
   /* iOS 26 Liquid Glass Navigation Menu (anchored down near bottom tab bar on mobile, top button on desktop) */
@@ -110,10 +112,32 @@
   /* fields */
   :is(input:not([type=checkbox],[type=radio],[type=range],[type=color],[type=file]), select, textarea) {
     background-color: var(--lg-inset); border-color: var(--lg-edge); border-radius: .9rem;
-    transition: border-color .2s, box-shadow .2s; }
+    transition: border-color .22s ease, box-shadow .3s var(--lg-spring), background-color .22s ease, transform .28s var(--lg-spring); }
   :is(input,select,textarea):focus-visible { border-color: var(--lg-gold); box-shadow: 0 0 0 3px color-mix(in srgb, var(--lg-gold) 25%, transparent); outline: 2px solid transparent; }
   option { background: var(--lg-bg); color: var(--lg-ink); }
   :is(button,a):focus-visible { outline: 2px solid var(--lg-gold); outline-offset: 2px; }
+
+  /* animated field navigation & card spotlight inside modal forms */
+  .lg-form-anim label { transition: color .2s ease, transform .28s var(--lg-spring); }
+  .lg-form-anim div:has(> :is(input:not([type=checkbox],[type=radio],[type=file]), select, textarea):focus) > label {
+    color: var(--lg-gold); transform: translateY(-1px); }
+  .lg-form-anim :is(input:not([type=checkbox],[type=radio],[type=range],[type=color],[type=file]), select, textarea):focus {
+    border-color: var(--lg-gold);
+    background-color: var(--lg-raised);
+    box-shadow: 0 0 0 3.5px color-mix(in srgb, var(--lg-gold) 26%, transparent), 0 10px 22px -12px rgba(201,162,75,.52);
+    outline: 2px solid transparent;
+    animation: lg-field-focus .32s var(--lg-spring) both; }
+  .lg-field-card {
+    transition: border-color .26s ease, box-shadow .34s var(--lg-spring), background-color .26s ease; }
+  .lg-field-card:focus-within {
+    border-color: color-mix(in srgb, var(--lg-gold) 65%, var(--lg-line)) !important;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.45), 0 12px 28px -14px rgba(201,162,75,.42) !important; }
+  .lg-usage-btn {
+    transition: transform .3s var(--lg-spring), background-color .24s ease, border-color .24s ease, color .24s ease, box-shadow .3s var(--lg-spring) !important; }
+  .lg-usage-btn[aria-pressed="true"] {
+    transform: scale(1.015);
+    box-shadow: 0 8px 18px -10px rgba(168,131,47,.65); }
+  .lg-usage-btn[aria-pressed="true"]:active { transform: scale(.96); }
 
   /* press and hover */
   button, [role="button"] { transition: transform .3s var(--lg-spring), background-color .2s, color .2s, box-shadow .2s, opacity .2s; touch-action: manipulation; }
@@ -207,9 +231,43 @@
   @keyframes lg-fade { from { opacity: 0; } }
   @keyframes lg-fade-out { to { opacity: 0; } }
   @keyframes lg-rise { from { opacity: 0; transform: translateY(14px) scale(.97); } }
+  @keyframes lg-field-focus {
+    0% { transform: scale(.985); }
+    55% { transform: translateY(-1.5px) scale(1.02); }
+    100% { transform: translateY(-1px) scale(1); }
+  }
+  @keyframes lg-reveal {
+    from { opacity: 0; transform: translateY(12px) scale(.972); filter: blur(4px); }
+    to { opacity: 1; transform: none; filter: none; }
+  }
+  @keyframes lg-reveal-inline {
+    from { opacity: 0; transform: translateY(-4px) scale(.92); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes lg-check-pop {
+    0% { opacity: 0; transform: scale(.4) rotate(-25deg); }
+    70% { opacity: 1; transform: scale(1.18) rotate(4deg); }
+    100% { opacity: 1; transform: scale(1) rotate(0deg); }
+  }
+
+  .lg-reveal { animation: lg-reveal .38s var(--lg-spring) backwards; }
+  .lg-reveal-inline { animation: lg-reveal-inline .28s var(--lg-spring) backwards; }
+  .lg-check-pop { animation: lg-check-pop .32s var(--lg-spring) backwards; }
+  .lg-reveal-stagger > *:nth-child(1) { animation: lg-reveal .34s var(--lg-spring) .03s backwards; }
+  .lg-reveal-stagger > *:nth-child(2) { animation: lg-reveal .34s var(--lg-spring) .08s backwards; }
+  .lg-reveal-stagger > *:nth-child(3) { animation: lg-reveal .34s var(--lg-spring) .13s backwards; }
+  .lg-reveal-stagger > *:nth-child(n+4) { animation: lg-reveal .34s var(--lg-spring) .17s backwards; }
 
   @media (prefers-reduced-motion: reduce) {
-    .lg-menu-backdrop { animation: none !important; }
+    .lg-menu-backdrop,
+    .lg-reveal,
+    .lg-reveal-inline,
+    .lg-check-pop,
+    .lg-reveal-stagger > *,
+    .lg-form-anim :is(input, select, textarea):focus { animation: none !important; }
+    .lg-field-card,
+    .lg-usage-btn,
+    .lg-form-anim label { transition: none !important; }
   }
   @media (prefers-reduced-transparency: reduce) { :root, :root.dark { --lg-surface: var(--lg-bg); --lg-raised: var(--lg-bg); } }
 }

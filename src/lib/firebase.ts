@@ -87,6 +87,26 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
+export function isFirestoreQuotaError(error: unknown): boolean {
+  if (!error) return false;
+  const obj = typeof error === 'object' ? (error as { code?: unknown; message?: unknown }) : {};
+  const code = String(obj.code ?? '').toLowerCase();
+  const msg = (
+    error instanceof Error
+      ? error.message
+      : typeof obj.message === 'string'
+      ? obj.message
+      : String(error)
+  ).toLowerCase();
+  return (
+    code === 'resource-exhausted' ||
+    code.endsWith('/resource-exhausted') ||
+    msg.includes('resource-exhausted') ||
+    msg.includes('quota limit exceeded') ||
+    msg.includes('quota exceeded')
+  );
+}
+
 export interface ConnectionTestResult {
   status: 'connected' | 'offline' | 'error';
   checkedAt: number;

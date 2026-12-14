@@ -24,7 +24,7 @@ import { AppPage, NavPage } from '../types/optics';
 interface HeaderProps {
   activePage: AppPage;
   onNavigate: (page: NavPage) => void;
-  onAddCustomer: () => void;
+  onAddCustomer: (triggerEl?: HTMLElement | null) => void;
   shopName: string;
   syncIssuesCount?: number;
   unreadReviewsCount?: number;
@@ -472,7 +472,7 @@ export const Header: React.FC<HeaderProps> = ({
           <div className="shrink-0">
             <button
               type="button"
-              onClick={onAddCustomer}
+              onClick={(e) => onAddCustomer(e.currentTarget)}
               className="min-h-[40px] px-3.5 sm:px-4 py-2 rounded-full bg-gradient-to-br from-[#d9b65c] to-[#a8832f] hover:from-[#e3c26e] hover:to-[#977427] text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 shadow-sm transition-all active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="w-4 h-4" />

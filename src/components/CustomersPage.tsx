@@ -43,7 +43,7 @@ interface CustomersPageProps {
   customerProfiles?: CustomerProfile[];
   families?: FamilyGroup[];
   saleLinksByCustomerId?: Map<string, InvSaleLink>;
-  onAddCustomer: () => void;
+  onAddCustomer: (triggerEl?: HTMLElement | null) => void;
   onEditCustomer: (customer: CustomerRecord) => void;
   onDeleteCustomer: (id: string) => void;
   onCancelSaleAndDeleteCustomer?: (id: string) => void;
@@ -283,7 +283,7 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
             <div className="flex flex-wrap items-center justify-center gap-3">
               <button
                 type="button"
-                onClick={onAddCustomer}
+                onClick={(e) => onAddCustomer(e.currentTarget)}
                 className="min-h-[44px] px-5 py-2.5 rounded-xl bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
               >
                 <Plus className="w-4 h-4" />

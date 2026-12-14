@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { animateGenieMenu } from './lensEffect';
 import {
   AlertTriangle,
   Calendar,
@@ -53,11 +54,8 @@ import {
   getFamilyMembersWithStats,
   hasRxTupleValues,
 } from '../utils/family';
-import {
-  evaluateAndPlanCustomerLensDeduction,
-  LensOrderLedgerEntry,
-} from '../utils/lensOrders';
 import { validateFrameLinesAvailability } from '../utils/invoiceCompletion';
+import { playOkSound, unlockOkSound } from '../utils/soundEffects';
 import { EyeLensStatusBadge } from './EyeLensStatusBadge';
 
 interface GlassesDraftItem {
@@ -140,8 +138,8 @@ interface CustomerFormModalProps {
   defaultBranchId?: string;
   inventoryImages?: Map<string, string>;
   existingSaleLink?: InvSaleLink;
-  existingLensLedger?: LensOrderLedgerEntry | null;
   initialInventoryVariant?: InvVariant | null;
+  triggerEl?: HTMLElement | null;
   onOpenPriceList?: () => void;
   onOpenProfileModal?: (profileId: string) => void;
   onClose: () => void;
@@ -168,8 +166,8 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
   defaultBranchId,
   inventoryImages,
   existingSaleLink,
-  existingLensLedger = null,
   initialInventoryVariant,
+  triggerEl = null,
   onOpenPriceList,
   onOpenProfileModal,
   onClose,
@@ -495,15 +493,6 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
     if (!frameCheck.ok && frameCheck.shortageMessage) {
       issues.push(frameCheck.shortageMessage);
     }
-    const lensPlan = evaluateAndPlanCustomerLensDeduction({
-      customer: previewCustomer,
-      inventory: lensInventory,
-      previousLedgerEntry: editingCustomer ? existingLensLedger : null,
-      strictStockCheck: true,
-    });
-    if (lensPlan.blocked && lensPlan.shortageMessage) {
-      issues.push(lensPlan.shortageMessage);
-    }
     return issues;
   }, [
     completeImmediately,
@@ -518,11 +507,93 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
     selectedBranchId,
     branches,
     existingSaleLink,
-    lensInventory,
-    existingLensLedger,
   ]);
 
-  if (!isOpen) return null;
+  const [isClosing, setIsClosing] = useState(false);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const animRef = useRef<Animation | null>(null);
+  const closeTimerRef = useRef<number | null>(null);
+
+  const handleRequestClose = useCallback(() => {
+    if (!isOpen || isClosing) return;
+    if (
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ) {
+      onClose();
+      return;
+    }
+    const dialogEl = dialogRef.current;
+    if (!dialogEl) {
+      onClose();
+      return;
+    }
+    setIsClosing(true);
+    animRef.current?.cancel();
+    animRef.current = null;
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    const finishClose = () => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+      setIsClosing(false);
+      onClose();
+    };
+    const anim = animateGenieMenu(dialogEl, triggerEl ?? null, 'close');
+    if (anim) {
+      animRef.current = anim;
+      anim.onfinish = () => {
+        if (animRef.current === anim) animRef.current = null;
+        finishClose();
+      };
+      closeTimerRef.current = window.setTimeout(finishClose, 480);
+    } else {
+      finishClose();
+    }
+  }, [isOpen, isClosing, onClose, triggerEl]);
+
+  useLayoutEffect(() => {
+    if (!isOpen || !dialogRef.current) return;
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    setIsClosing(false);
+    animRef.current?.cancel();
+    const anim = animateGenieMenu(dialogRef.current, triggerEl ?? null, 'open');
+    animRef.current = anim;
+    if (anim) {
+      anim.onfinish = () => {
+        if (animRef.current === anim) animRef.current = null;
+      };
+    }
+  }, [isOpen, triggerEl]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        handleRequestClose();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, handleRequestClose]);
+
+  useEffect(() => {
+    return () => {
+      animRef.current?.cancel();
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+      }
+    };
+  }, []);
+
+  if (!isOpen && !isClosing) return null;
 
   const rest = calculateRemaining(Number(total) || 0, Number(paid) || 0);
 
@@ -785,7 +856,20 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
       onToast('الحد الأقصى 15 نظارة في الفاتورة الواحدة');
       return;
     }
+    const nextIdx = glassesDrafts.length;
     setGlassesDrafts((prev) => [...prev, emptyDraft()]);
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      window.requestAnimationFrame(() => {
+        const el = dialogRef.current?.querySelector(`[data-testid="glasses-item-${nextIdx}"]`);
+        if (el && typeof el.scrollIntoView === 'function') {
+          el.scrollIntoView({
+            behavior: reduceMotion ? 'auto' : 'smooth',
+            block: 'nearest',
+          });
+        }
+      });
+    }
   };
 
   const handleRemoveGlassesItem = (idx: number) => {
@@ -927,18 +1011,9 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
         onToast(frameCheck.shortageMessage || 'رصيد الشمبر غير كافٍ لإتمام الفاتورة');
         return;
       }
-      const lensCheck = evaluateAndPlanCustomerLensDeduction({
-        customer: candidateForValidation,
-        inventory: lensInventory,
-        previousLedgerEntry: editingCustomer ? existingLensLedger : null,
-        strictStockCheck: true,
-      });
-      if (lensCheck.blocked) {
-        onToast(lensCheck.shortageMessage || 'رصيد العدسات غير كافٍ لإتمام الفاتورة');
-        return;
-      }
     }
 
+    unlockOkSound();
     submittingRef.current = true;
     setIsSubmitting(true);
     try {
@@ -973,9 +1048,33 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
         saleLines,
         selectedBranchId
       );
+      playOkSound();
     } finally {
       submittingRef.current = false;
       setIsSubmitting(false);
+    }
+  };
+
+  const handleFormFocusCapture = (e: React.FocusEvent<HTMLFormElement>) => {
+    const target = e.target;
+    if (
+      !(target instanceof HTMLInputElement ||
+        target instanceof HTMLSelectElement ||
+        target instanceof HTMLTextAreaElement)
+    ) {
+      return;
+    }
+    if (target.type === 'checkbox' || target.type === 'radio' || target.type === 'file') {
+      return;
+    }
+    if (
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return;
+    }
+    if (typeof target.scrollIntoView === 'function') {
+      target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
   };
 
@@ -984,11 +1083,12 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="customer-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-2.5 sm:p-4"
-      onClick={onClose}
+      className={`lg-genie-backdrop ${isClosing ? 'is-closing' : ''} fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-2.5 sm:p-4`}
+      onClick={handleRequestClose}
     >
       <div
-        className="w-full max-w-2xl max-h-[93vh] overflow-y-auto rounded-3xl bg-white dark:bg-[#15232f] border border-slate-200 dark:border-slate-800 shadow-2xl"
+        ref={dialogRef}
+        className={`lg-genie-dialog ${isClosing ? 'pointer-events-none' : ''} w-full max-w-2xl max-h-[93vh] overflow-y-auto rounded-3xl bg-white dark:bg-[#15232f] border border-slate-200 dark:border-slate-800 shadow-2xl`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Header */}
@@ -1007,7 +1107,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleRequestClose}
             aria-label="إغلاق النافذة"
             className="min-h-[38px] min-w-[38px] rounded-xl bg-white/20 hover:bg-white/30 text-white grid place-items-center cursor-pointer"
           >
@@ -1016,10 +1116,14 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
         </div>
 
         {/* Form Body */}
-        <form onSubmit={handleSubmit} className="p-4 sm:p-5 space-y-4">
+        <form
+          onSubmit={handleSubmit}
+          onFocusCapture={handleFormFocusCapture}
+          className="lg-form-anim p-4 sm:p-5 space-y-4"
+        >
           {/* Existing Individual Customer Picker (only for new invoice) */}
           {!editingCustomer && customerProfiles.length > 0 && (
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-[#f3f9fd] dark:bg-[#1b3042]/65 p-3 space-y-2">
+            <div className="lg-field-card rounded-2xl border border-slate-200 dark:border-slate-700 bg-[#f3f9fd] dark:bg-[#1b3042]/65 p-3 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <label
                   htmlFor="invoice-existing-profile"
@@ -1032,7 +1136,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                   <button
                     type="button"
                     onClick={() => handleSelectExistingProfile('')}
-                    className="text-[11px] font-bold text-[#8f6c1e] dark:text-[#e8cf8b] underline cursor-pointer"
+                    className="lg-reveal-inline text-[11px] font-bold text-[#8f6c1e] dark:text-[#e8cf8b] underline cursor-pointer"
                   >
                     عميل جديد
                   </button>
@@ -1061,7 +1165,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
 
           {/* Linked Family Info Card (stays strictly assigned to the selected individual) */}
           {linkedFamily && (
-            <div className="rounded-2xl border border-[#c9a24b]/60 bg-[#fbf6ea] dark:bg-[#1a2936] p-3.5 space-y-2.5">
+            <div className="lg-reveal lg-field-card rounded-2xl border border-[#c9a24b]/60 bg-[#fbf6ea] dark:bg-[#1a2936] p-3.5 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="space-y-0.5 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
@@ -1109,11 +1213,11 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
               </div>
 
               {showFamilyMembersViewer && (
-                <div className="rounded-xl bg-white dark:bg-[#0d1722] border border-slate-200 dark:border-slate-700 p-2.5 space-y-1.5">
+                <div className="lg-reveal rounded-xl bg-white dark:bg-[#0d1722] border border-slate-200 dark:border-slate-700 p-2.5 space-y-1.5">
                   <p className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
                     أفراد العائلة الآخرون (للاطلاع فقط — الفاتورة تظل باسم العميل المختار):
                   </p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  <div className="lg-reveal-stagger grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                     {linkedFamilyMembers.map((m) => (
                       <div
                         key={m.profile.id}
@@ -1151,6 +1255,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
               <input
                 id="cust-name"
                 required
+                enterKeyHint="next"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 className="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-sm focus:outline-none focus:border-[#c9a24b]"
@@ -1169,6 +1274,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                 id="cust-phone"
                 type="tel"
                 inputMode="tel"
+                enterKeyHint="next"
                 dir="ltr"
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
@@ -1201,7 +1307,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                 <div
                   key={item.id}
                   data-testid={`glasses-item-${idx}`}
-                  className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-[#f3f9fd]/50 dark:bg-[#0d1722]/55 p-3.5 space-y-3.5"
+                  className={`${idx > 0 ? 'lg-reveal ' : ''}lg-field-card rounded-2xl border border-slate-200 dark:border-slate-700 bg-[#f3f9fd]/50 dark:bg-[#0d1722]/55 p-3.5 space-y-3.5`}
                 >
                   {/* Glasses Header */}
                   <div className="flex items-center justify-between gap-2 border-b border-slate-200/80 dark:border-slate-800 pb-2">
@@ -1210,12 +1316,12 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                         نظارة #{idx + 1}
                       </span>
                       {item.usageType && (
-                        <span className="text-xs font-bold text-[#8f6c1e] dark:text-[#e8cf8b]">
+                        <span className="lg-reveal-inline text-xs font-bold text-[#8f6c1e] dark:text-[#e8cf8b]">
                           {USAGE_TYPE_LABELS[item.usageType]}
                         </span>
                       )}
                       {itemSubtotal > 0 && (
-                        <span className="text-xs font-bold text-slate-600 dark:text-slate-300 tabular-nums">
+                        <span className="lg-reveal-inline text-xs font-bold text-slate-600 dark:text-slate-300 tabular-nums">
                           · {itemSubtotal} ج.م
                         </span>
                       )}
@@ -1224,7 +1330,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                       <button
                         type="button"
                         onClick={() => handleRemoveGlassesItem(idx)}
-                        className="min-h-[30px] px-2.5 rounded-lg border border-rose-200 dark:border-rose-900/50 text-rose-600 dark:text-rose-400 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                        className="lg-reveal-inline min-h-[30px] px-2.5 rounded-lg border border-rose-200 dark:border-rose-900/50 text-rose-600 dark:text-rose-400 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                         <span>حذف النظارة</span>
@@ -1244,6 +1350,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                         </label>
                         <input
                           id={idx === 0 ? 'cust-frame' : `cust-frame-${idx}`}
+                          enterKeyHint="next"
                           list={framePriceItems.length > 0 ? 'saved-frames-datalist' : undefined}
                           value={item.frame}
                           onChange={(e) => handleFrameNameChange(idx, e.target.value)}
@@ -1278,6 +1385,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                           type="number"
                           min="0"
                           step="any"
+                          enterKeyHint="next"
                           value={item.framePrice}
                           onChange={(e) => updateDraftAt(idx, { framePrice: e.target.value })}
                           className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-sm tabular-nums focus:outline-none focus:border-[#c9a24b]"
@@ -1295,6 +1403,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                         </label>
                         <input
                           id={idx === 0 ? 'cust-lens' : `cust-lens-${idx}`}
+                          enterKeyHint="next"
                           value={item.lens}
                           onChange={(e) => updateDraftAt(idx, { lens: e.target.value })}
                           className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-sm focus:outline-none focus:border-[#c9a24b]"
@@ -1353,6 +1462,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                           type="number"
                           min="0"
                           step="any"
+                          enterKeyHint="next"
                           value={item.lensPrice}
                           onChange={(e) => updateDraftAt(idx, { lensPrice: e.target.value })}
                           className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-sm tabular-nums focus:outline-none focus:border-[#c9a24b]"
@@ -1363,7 +1473,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
 
                   {/* Per-Glasses Inventory Frame Linking (supports all glasses items in invoice) */}
                   {inventoryVariants.length > 0 && (
-                    <div className="rounded-xl border border-[#c9a24b]/50 bg-[#fbf6ea] dark:bg-[#1a2936] p-2.5 space-y-2">
+                    <div className="lg-field-card rounded-xl border border-[#c9a24b]/50 bg-[#fbf6ea] dark:bg-[#1a2936] p-2.5 space-y-2">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[11px] font-bold text-[#8f6c1e] dark:text-[#e8cf8b] inline-flex items-center gap-1">
                           <Package className="w-3.5 h-3.5" />
@@ -1404,17 +1514,17 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                       )}
 
                       {idx === 0 && existingSaleLink?.state === 'deducted' && (
-                        <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                        <p className="lg-reveal-inline text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
                           تم خصم المخزون عند التسليم ({existingSaleLink.lines.map((l) => `${l.modelName} ${l.colorName} ×${l.qty}`).join(' · ')}) — يمكنك التعديل وسيتم تسوية الفرق تلقائياً عند الحفظ.
                         </p>
                       )}
                       {idx === 0 && existingSaleLink?.state === 'shortfall' && (
-                        <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                        <p className="lg-reveal-inline text-[11px] font-semibold text-amber-700 dark:text-amber-300">
                           يوجد عجز مخزون سابق ({existingSaleLink.shortfallNote || 'عدّل الشمبر أو الكمية للمتابعة'}).
                         </p>
                       )}
                       {idx === 0 && existingSaleLink?.state === 'cancelled' && (
-                        <p className="text-[11px] font-semibold text-slate-500">
+                        <p className="lg-reveal-inline text-[11px] font-semibold text-slate-500">
                           تم إلغاء ربط المخزون سابقاً — اختيار شمبر جديد سيعيد ربط الفاتورة.
                         </p>
                       )}
@@ -1481,7 +1591,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                             getSelectedQtyAcrossDrafts(linkedVar.id, idx)
                         );
                         return (
-                          <div className="flex items-center justify-between gap-2 text-[11px] bg-white dark:bg-[#0d1722] rounded-lg px-2 py-1.5 border border-slate-200 dark:border-slate-700">
+                          <div className="lg-reveal flex items-center justify-between gap-2 text-[11px] bg-white dark:bg-[#0d1722] rounded-lg px-2 py-1.5 border border-slate-200 dark:border-slate-700">
                             <span className="font-bold truncate">
                               {linkedVar.modelName} · {linkedVar.colorName}
                               <span className="text-slate-400 font-normal ms-1.5">
@@ -1523,7 +1633,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                   )}
 
                   {/* 3-Option Usage Selector */}
-                  <div className="rounded-xl bg-white dark:bg-[#15232f] border border-slate-200 dark:border-slate-700 p-3">
+                  <div className="lg-field-card rounded-xl bg-white dark:bg-[#15232f] border border-slate-200 dark:border-slate-700 p-3">
                     <span className="text-xs font-bold text-[#8f6c1e] dark:text-[#e8cf8b] block mb-2">
                       نوع النظارة / الاستخدام
                     </span>
@@ -1550,13 +1660,13 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                                 usageType: active ? '' : option.id,
                               })
                             }
-                            className={`min-h-[40px] px-3 rounded-xl border text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                            className={`lg-usage-btn min-h-[40px] px-3 rounded-xl border text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
                               active
                                 ? 'bg-gradient-to-br from-[#d9b65c] to-[#a8832f] border-[#a8832f] text-white shadow-sm'
                                 : 'bg-[#f3f9fd] dark:bg-[#0d1722] border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-[#c9a24b]'
                             }`}
                           >
-                            {active && <Check className="w-4 h-4 shrink-0" />}
+                            {active && <Check className="w-4 h-4 shrink-0 lg-check-pop" />}
                             <span>{option.label}</span>
                           </button>
                         );
@@ -1567,7 +1677,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                   {/* Primary / Distance Prescription (R & L) */}
                   <div className="space-y-2.5">
                     {showReadingRx && (
-                      <div className="flex items-center justify-between gap-2 px-1">
+                      <div className="lg-reveal-inline flex items-center justify-between gap-2 px-1">
                         <span className="text-xs font-extrabold text-[#1b3042] dark:text-[#e8cf8b]">
                           مقاس المسافات (Distance)
                         </span>
@@ -1575,7 +1685,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                     )}
 
                     {/* Right Eye */}
-                    <div className="rounded-xl bg-white dark:bg-[#15232f] border border-slate-200 dark:border-slate-700 p-3">
+                    <div className="lg-field-card rounded-xl bg-white dark:bg-[#15232f] border border-slate-200 dark:border-slate-700 p-3">
                       <div className="flex items-center gap-2 mb-2 font-bold text-xs text-[#8f6c1e] dark:text-[#e8cf8b]">
                         <span className="w-5 h-5 rounded-full bg-[#c9a24b] text-white text-[11px] grid place-items-center">
                           R
@@ -1603,6 +1713,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                               </label>
                               <input
                                 id={inputId}
+                                enterKeyHint="next"
                                 value={val}
                                 onChange={(e) => updateDraftAt(idx, { [field]: e.target.value })}
                                 className="w-full min-h-[38px] px-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#f3f9fd]/50 dark:bg-[#0d1722] text-center font-mono-num text-sm focus:outline-none focus:border-[#c9a24b]"
@@ -1622,7 +1733,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                     </div>
 
                     {/* Left Eye */}
-                    <div className="rounded-xl bg-white dark:bg-[#15232f] border border-slate-200 dark:border-slate-700 p-3">
+                    <div className="lg-field-card rounded-xl bg-white dark:bg-[#15232f] border border-slate-200 dark:border-slate-700 p-3">
                       <div className="flex items-center gap-2 mb-2 font-bold text-xs text-[#8f6c1e] dark:text-[#e8cf8b]">
                         <span className="w-5 h-5 rounded-full bg-[#c9a24b] text-white text-[11px] grid place-items-center">
                           L
@@ -1650,6 +1761,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                               </label>
                               <input
                                 id={inputId}
+                                enterKeyHint="next"
                                 value={val}
                                 onChange={(e) => updateDraftAt(idx, { [field]: e.target.value })}
                                 className="w-full min-h-[38px] px-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#f3f9fd]/50 dark:bg-[#0d1722] text-center font-mono-num text-sm focus:outline-none focus:border-[#c9a24b]"
@@ -1669,6 +1781,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                           </label>
                           <input
                             id={idx === 0 ? 'l-add' : `l-add-${idx}`}
+                            enterKeyHint="next"
                             maxLength={16}
                             placeholder="+0.00"
                             value={item.add}
@@ -1685,6 +1798,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                           </label>
                           <input
                             id={idx === 0 ? 'l-ipd' : `l-ipd-${idx}`}
+                            enterKeyHint="next"
                             maxLength={16}
                             placeholder="62"
                             value={item.ipd}
@@ -1709,7 +1823,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                   {showReadingRx && (
                     <div
                       data-testid={`reading-rx-section-${idx}`}
-                      className="rounded-2xl border border-[#c9a24b]/60 bg-[#fbf6ea] dark:bg-[#1a2936] p-3 space-y-2.5"
+                      className="lg-reveal lg-field-card lg-reveal-stagger rounded-2xl border border-[#c9a24b]/60 bg-[#fbf6ea] dark:bg-[#1a2936] p-3 space-y-2.5"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-xs font-extrabold text-[#8f6c1e] dark:text-[#e8cf8b]">
@@ -1721,7 +1835,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                       </div>
 
                       {/* Reading Right Eye */}
-                      <div className="rounded-xl bg-white dark:bg-[#0d1722] border border-slate-200 dark:border-slate-700 p-2.5">
+                      <div className="lg-field-card rounded-xl bg-white dark:bg-[#0d1722] border border-slate-200 dark:border-slate-700 p-2.5">
                         <div className="flex items-center gap-2 mb-2 font-bold text-xs text-[#8f6c1e] dark:text-[#e8cf8b]">
                           <span className="w-5 h-5 rounded-full bg-[#1b3042] text-[#e8cf8b] text-[11px] grid place-items-center">
                             R
@@ -1747,6 +1861,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                                 </label>
                                 <input
                                   id={inputId}
+                                  enterKeyHint="next"
                                   value={val}
                                   onChange={(e) => updateDraftAt(idx, { [field]: e.target.value })}
                                   className="w-full min-h-[38px] px-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#f3f9fd]/50 dark:bg-[#15232f] text-center font-mono-num text-sm focus:outline-none focus:border-[#c9a24b]"
@@ -1770,7 +1885,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                       </div>
 
                       {/* Reading Left Eye */}
-                      <div className="rounded-xl bg-white dark:bg-[#0d1722] border border-slate-200 dark:border-slate-700 p-2.5">
+                      <div className="lg-field-card rounded-xl bg-white dark:bg-[#0d1722] border border-slate-200 dark:border-slate-700 p-2.5">
                         <div className="flex items-center gap-2 mb-2 font-bold text-xs text-[#8f6c1e] dark:text-[#e8cf8b]">
                           <span className="w-5 h-5 rounded-full bg-[#1b3042] text-[#e8cf8b] text-[11px] grid place-items-center">
                             L
@@ -1796,6 +1911,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                                 </label>
                                 <input
                                   id={inputId}
+                                  enterKeyHint="next"
                                   value={val}
                                   onChange={(e) => updateDraftAt(idx, { [field]: e.target.value })}
                                   className="w-full min-h-[38px] px-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#f3f9fd]/50 dark:bg-[#15232f] text-center font-mono-num text-sm focus:outline-none focus:border-[#c9a24b]"
@@ -1886,13 +2002,14 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                 type="number"
                 min="0"
                 step="any"
+                enterKeyHint="next"
                 value={total}
                 onChange={(e) => setTotal(e.target.value)}
                 className="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-sm font-bold tabular-nums focus:outline-none focus:border-[#c9a24b]"
               />
               {(glassesDrafts.some((d) => d.framePrice.trim() !== '' || d.lensPrice.trim() !== '') ||
                 servicesExtraTotal > 0) && (
-                <p className="text-[11px] text-[#8f6c1e] dark:text-[#e8cf8b] mt-1 tabular-nums">
+                <p className="lg-reveal-inline text-[11px] text-[#8f6c1e] dark:text-[#e8cf8b] mt-1 tabular-nums">
                   {servicesExtraTotal > 0
                     ? `يحسب تلقائياً من جميع النظارات + خدمات إضافية (${servicesExtraTotal} ج.م)`
                     : 'يحسب تلقائياً من جميع النظارات والخدمات'}
@@ -1912,6 +2029,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                 type="number"
                 min="0"
                 step="any"
+                enterKeyHint="next"
                 value={paid}
                 onChange={(e) => setPaid(e.target.value)}
                 className="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-sm tabular-nums focus:outline-none focus:border-[#c9a24b]"
@@ -1967,7 +2085,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                 className="w-full text-xs file:ml-3 file:py-2 file:px-3.5 file:rounded-lg file:border-0 file:bg-[#e3f2fb] dark:file:bg-[#1b3042] file:text-[#8f6c1e] dark:file:text-[#e8cf8b] file:font-semibold file:cursor-pointer"
               />
               {photo && (
-                <div className="mt-2 relative inline-block">
+                <div className="lg-reveal mt-2 relative inline-block">
                   <img
                     src={photo}
                     alt="معاينة الشمبر"
@@ -1996,7 +2114,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
 
           {/* Immediate Invoice Completion & Inventory Deduction Option */}
           {!editingCustomer?.delivered && (
-            <div className="rounded-2xl border border-[#c9a24b]/60 bg-[#fbf6ea] dark:bg-[#1a2936] p-3.5 space-y-2">
+            <div className="lg-field-card rounded-2xl border border-[#c9a24b]/60 bg-[#fbf6ea] dark:bg-[#1a2936] p-3.5 space-y-2">
               <label
                 htmlFor="cust-complete-immediately"
                 className="flex items-start gap-2.5 cursor-pointer select-none"
@@ -2013,7 +2131,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                     إتمام الفاتورة وتسليم النظارة الآن (خصم المخزون فوراً)
                   </span>
                   <span className="text-[11px] text-slate-600 dark:text-slate-300 block">
-                    عند التفعيل يتم إتمام الفاتورة وتسويتها وخصم الشمبر والعدسات مباشرة عند الحفظ بعد التحقق من الرصيد؛ وعند تركها غير مفعّلة تُحفظ قيد التجهيز ويتم الخصم عند الضغط على «استلام النظارة».
+                    عند التفعيل يتم إتمام الفاتورة وتسويتها وخصم النظارة (الشمبر) من المخزون مباشرة عند الحفظ بعد التحقق من الرصيد؛ وعند تركها غير مفعّلة تُحفظ قيد التجهيز ويتم الخصم عند الضغط على «استلام النظارة».
                   </span>
                 </div>
               </label>
@@ -2023,7 +2141,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
           {liveCompletionStockIssues.length > 0 && (
             <div
               role="alert"
-              className="rounded-2xl border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 p-3 text-xs text-rose-800 dark:text-rose-200 space-y-1"
+              className="lg-reveal rounded-2xl border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 p-3 text-xs text-rose-800 dark:text-rose-200 space-y-1"
             >
               <div className="font-extrabold flex items-center gap-1.5">
                 <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
@@ -2056,7 +2174,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
             </button>
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleRequestClose}
               className="min-h-[46px] px-5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#192b3b] hover:border-slate-300 dark:hover:border-slate-600 text-slate-700 dark:text-slate-200 text-sm font-semibold transition-colors cursor-pointer"
             >
               إلغاء

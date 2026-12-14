@@ -49,6 +49,7 @@ export function auditCompletedHistoricalInvoices(params: {
   lensLedgers: Record<string, LensOrderLedgerEntry>;
   lensMovements: LensMovementRecord[];
   defaultBranchId?: string;
+  includeLenses?: boolean;
 }): HistoricalCompletedInvoiceAudit[] {
   const {
     customers,
@@ -61,6 +62,7 @@ export function auditCompletedHistoricalInvoices(params: {
     lensLedgers,
     lensMovements,
     defaultBranchId = DEFAULT_MAIN_BRANCH_ID,
+    includeLenses = false,
   } = params;
 
   const saleLinkMap = new Map(saleLinks.map((l) => [l.customerId, l]));
@@ -92,8 +94,8 @@ export function auditCompletedHistoricalInvoices(params: {
       existingLink?.state === 'deducted' || saleOutMovementCustomers.has(customer.id);
     const frameUnmatchedText = !frameExpected && !frameDeducted && hasTextFrame;
 
-    const lensRequirements = extractCustomerLensRequirements(customer);
-    const lensExpected = Boolean(lensInventory) && lensRequirements.length > 0;
+    const lensRequirements = includeLenses ? extractCustomerLensRequirements(customer) : [];
+    const lensExpected = includeLenses && Boolean(lensInventory) && lensRequirements.length > 0;
     const lensLedger = lensLedgers[customer.id] || null;
     const lensDeducted =
       (lensLedger && lensLedger.state !== 'restored' && lensLedger.allocations.length > 0) ||
@@ -143,6 +145,7 @@ export function auditCompletedHistoricalInvoices(params: {
       existingSaleLink: existingLink,
       lensInventory,
       previousLensLedger: lensLedger,
+      skipLenses: !includeLenses,
     });
 
     if (!check.ok) {
@@ -173,7 +176,7 @@ export function auditCompletedHistoricalInvoices(params: {
       lensRequirementsCount: lensRequirements.length,
       shortageMessages: [],
       summaryLabel: frameUnmatchedText
-        ? 'عدسات جاهزة للخصم + شمبر غير مربوط'
+        ? 'شمبر غير مربوط بصنف مخزون'
         : 'جاهز للخصم وتأكيد المراجعة',
     };
   });

@@ -6,14 +6,11 @@ import {
   Image as ImageIcon,
   MessageCircle,
   Printer,
-  Share2,
   Wrench,
   X,
 } from 'lucide-react';
 import {
   CustomerRecord,
-  ORDER_STAGES,
-  REPAIR_STAGES,
   RepairRecord,
   ShopSettings,
   USAGE_TYPE_LABELS,
@@ -36,7 +33,6 @@ import {
 import {
   copyReceiptImageToClipboard,
   generateReceiptImageAsset,
-  shareReceiptImageWithLink,
   ThermalRollWidth,
   triggerImageDownload,
 } from '../utils/receiptImage';
@@ -126,14 +122,6 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
     ? `REP-${repair.id.slice(-8).toUpperCase()}`
     : `INV-${(customer?.id || '').slice(-8).toUpperCase()}`;
 
-  const stageLabel = repair
-    ? repair.delivered
-      ? 'تم التسليم للعميل'
-      : REPAIR_STAGES[Math.max(0, Math.min(4, repair.status || 0))]
-    : customer?.delivered
-    ? 'تم التسليم للعميل'
-    : ORDER_STAGES[Math.max(0, Math.min(4, customer?.status || 0))];
-
   const createImageAsset = async () => {
     return generateReceiptImageAsset({
       customer,
@@ -158,37 +146,6 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
       onToast('تم تنزيل صورة فاتورة الكاشير (PNG) على جهازك');
     } catch {
       onToast('تعذر حفظ صورة الفاتورة، يمكنك استخدام زر الطباعة');
-    } finally {
-      setBusyImage(false);
-    }
-  };
-
-  const handleShareImage = async () => {
-    setBusyImage(true);
-    try {
-      const asset = await createImageAsset();
-      const textSummary = buildReceiptShareSummary({
-        customer,
-        repair,
-        shopName,
-        trackingUrl,
-      });
-
-      const result = await shareReceiptImageWithLink({
-        file: asset.file,
-        blob: asset.blob,
-        filename: asset.filename,
-        title: `إيصال ${activeRecord.name} — ${shopName}`,
-        message: textSummary,
-      });
-
-      if (result === 'shared-file') {
-        onToast('تمت مشاركة صورة الوصل مع رابط المتابعة');
-      } else if (result === 'copied-and-downloaded') {
-        onToast('تم تنزيل صورة الوصل ونسخها — الصقها في واتساب مع رابط المتابعة');
-      }
-    } catch {
-      onToast('تعذر مشاركة صورة الوصل، تم تنزيل الصورة على جهازك');
     } finally {
       setBusyImage(false);
     }
@@ -291,15 +248,6 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
             >
               <Download className="w-4 h-4 text-[#c9a24b]" />
               <span>تنزيل كصورة (PNG)</span>
-            </button>
-            <button
-              type="button"
-              disabled={busyImage}
-              onClick={() => void handleShareImage()}
-              className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 hover:border-emerald-500 text-emerald-800 dark:text-emerald-200 text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
-            >
-              <Share2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-              <span>إرسال الصورة + الرابط</span>
             </button>
             <a
               href={waInvoiceUrl}
@@ -420,10 +368,6 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                   </span>
                 </div>
               )}
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-slate-500">الحالة:</span>
-                <span className="font-bold text-slate-900">{stageLabel}</span>
-              </div>
             </div>
 
             {/* Compact Prescription Table(s) (Customer Orders only) */}

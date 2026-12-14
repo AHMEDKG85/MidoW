@@ -408,7 +408,7 @@ export function useInventoryStore(source: InvSource) {
 
     unsubs.push(
       onSnapshot(
-        query(invCol('models'), where('ownerId', '==', uid), limit(500)),
+        query(invCol('models'), where('ownerId', '==', uid), limit(300)),
         (snap) => {
           setCloudModels(snap.docs.map((d) => d.data() as InvModel));
           markSynced();
@@ -419,7 +419,7 @@ export function useInventoryStore(source: InvSource) {
 
     unsubs.push(
       onSnapshot(
-        query(invCol('variants'), where('ownerId', '==', uid), limit(600)),
+        query(invCol('variants'), where('ownerId', '==', uid), limit(400)),
         (snap) => {
           setCloudVariants(snap.docs.map((d) => d.data() as InvVariant));
           markSynced();
@@ -430,7 +430,7 @@ export function useInventoryStore(source: InvSource) {
 
     unsubs.push(
       onSnapshot(
-        query(invCol('images'), where('ownerId', '==', uid), limit(300)),
+        query(invCol('images'), where('ownerId', '==', uid), limit(150)),
         (snap) => {
           setCloudImages(snap.docs.map((d) => d.data() as InvImage));
         },
@@ -440,7 +440,7 @@ export function useInventoryStore(source: InvSource) {
 
     unsubs.push(
       onSnapshot(
-        query(invCol('saleLinks'), where('ownerId', '==', uid), limit(400)),
+        query(invCol('saleLinks'), where('ownerId', '==', uid), limit(250)),
         (snap) => {
           setCloudSaleLinks(snap.docs.map((d) => d.data() as InvSaleLink));
           markSynced();
@@ -499,10 +499,10 @@ export function useInventoryStore(source: InvSource) {
       });
     };
 
-    subscribePaginated<InvMovement>('movements', 'createdAtMs', 100, setCloudMovements);
-    subscribePaginated<InvPurchase>('purchases', 'createdAtMs', 50, setCloudPurchases);
-    subscribePaginated<InvCountSession>('counts', 'startedAtMs', 50, setCloudCounts);
-    subscribePaginated<InvBackupRecord>('backups', 'createdAtMs', 15, setCloudBackups);
+    subscribePaginated<InvMovement>('movements', 'createdAtMs', 50, setCloudMovements);
+    subscribePaginated<InvPurchase>('purchases', 'createdAtMs', 25, setCloudPurchases);
+    subscribePaginated<InvCountSession>('counts', 'startedAtMs', 25, setCloudCounts);
+    subscribePaginated<InvBackupRecord>('backups', 'createdAtMs', 5, setCloudBackups);
 
     return () => {
       unsubs.forEach((u) => u());

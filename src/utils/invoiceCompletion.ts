@@ -190,6 +190,7 @@ export function validateInvoiceStockForCompletion(params: {
   previousLensLedger?: LensOrderLedgerEntry | null;
   ownerId?: string;
   nowMs?: number;
+  skipLenses?: boolean;
 }): InvoiceCompletionValidationResult {
   const {
     customer,
@@ -203,6 +204,7 @@ export function validateInvoiceStockForCompletion(params: {
     previousLensLedger = null,
     ownerId,
     nowMs = Date.now(),
+    skipLenses = false,
   } = params;
 
   const frameCheck = validateFrameLinesAvailability({
@@ -215,20 +217,33 @@ export function validateInvoiceStockForCompletion(params: {
     existingSaleLink,
   });
 
-  const lensPlan = evaluateAndPlanCustomerLensDeduction({
-    customer,
-    inventory: lensInventory,
-    previousLedgerEntry: previousLensLedger,
-    strictStockCheck: true,
-    ownerId,
-    nowMs,
-  });
+  const lensPlan: LensDeductionPlan = skipLenses
+    ? {
+        shortages: [],
+        requirements: [],
+        allocations: [],
+        netDeltas: [],
+        movementRecords: [],
+        missingOrders: [],
+        deductedCount: 0,
+        restoredCount: 0,
+        blocked: false,
+        skippedReason: 'no-inventory',
+      }
+    : evaluateAndPlanCustomerLensDeduction({
+        customer,
+        inventory: lensInventory,
+        previousLedgerEntry: previousLensLedger,
+        strictStockCheck: true,
+        ownerId,
+        nowMs,
+      });
 
   const errors: string[] = [];
   if (!frameCheck.ok && frameCheck.shortageMessage) {
     errors.push(frameCheck.shortageMessage);
   }
-  if (lensPlan.blocked && lensPlan.shortageMessage) {
+  if (!skipLenses && lensPlan.blocked && lensPlan.shortageMessage) {
     errors.push(lensPlan.shortageMessage);
   }
 
@@ -257,6 +272,7 @@ export function completeInvoiceInMemory(params: {
   branchId?: string;
   source?: InvSource;
   nowMs?: number;
+  skipLenses?: boolean;
 }): {
   ok: boolean;
   alreadyCompleted?: boolean;
@@ -271,6 +287,7 @@ export function completeInvoiceInMemory(params: {
     branchId = DEFAULT_MAIN_BRANCH_ID,
     source = 'mido_app',
     nowMs = Date.now(),
+    skipLenses = false,
   } = params;
 
   const customer = world.customers.find((c) => c.id === customerId);
@@ -291,19 +308,24 @@ export function completeInvoiceInMemory(params: {
   const frameDone =
     !deriveSaleLinesForCustomer({ customer, variants: world.variants, existingSaleLink: existingLink })
       .length || existingLink?.state === 'deducted';
-  const lensPlanCheck = evaluateAndPlanCustomerLensDeduction({
-    customer,
-    inventory: world.lensInventory,
-    previousLedgerEntry: existingLensLedger,
-    strictStockCheck: true,
-    nowMs,
-  });
-  const lensDone =
-    !world.lensInventory ||
-    lensPlanCheck.requirements.length === 0 ||
-    (existingLensLedger?.state !== 'restored' &&
-      existingLensLedger?.allocations.length &&
-      lensPlanCheck.netDeltas.length === 0);
+  const lensDone = skipLenses
+    ? true
+    : (() => {
+        const lensPlanCheck = evaluateAndPlanCustomerLensDeduction({
+          customer,
+          inventory: world.lensInventory,
+          previousLedgerEntry: existingLensLedger,
+          strictStockCheck: true,
+          nowMs,
+        });
+        return (
+          !world.lensInventory ||
+          lensPlanCheck.requirements.length === 0 ||
+          (existingLensLedger?.state !== 'restored' &&
+            Boolean(existingLensLedger?.allocations.length) &&
+            lensPlanCheck.netDeltas.length === 0)
+        );
+      })();
 
   if (customer.delivered && frameDone && lensDone) {
     return {
@@ -324,6 +346,7 @@ export function completeInvoiceInMemory(params: {
     lensInventory: world.lensInventory,
     previousLensLedger: existingLensLedger,
     nowMs,
+    skipLenses,
   });
 
   if (!validation.ok) {

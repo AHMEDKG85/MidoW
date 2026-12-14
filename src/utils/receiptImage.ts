@@ -1,7 +1,6 @@
 import QRCode from 'qrcode';
 import {
   CustomerRecord,
-  ORDER_STAGES,
   REPAIR_STAGES,
   RepairRecord,
   USAGE_TYPE_LABELS,
@@ -152,9 +151,6 @@ export async function renderThermalReceiptCanvas(params: {
       rest > 0 ? '#be123c' : '#047857'
     );
   } else if (customer) {
-    const stageText = customer.delivered
-      ? 'تم التسليم للعميل'
-      : ORDER_STAGES[Math.max(0, Math.min(4, customer.status || 0))];
     const usageLabel = customer.usageType ? USAGE_TYPE_LABELS[customer.usageType] : '';
 
     drawKeyValueRow('اسم العميل:', customer.name, true);
@@ -171,7 +167,6 @@ export async function renderThermalReceiptCanvas(params: {
     if (customer.pickupDate) {
       drawKeyValueRow('موعد الاستلام:', formatArabicPickupDate(customer.pickupDate));
     }
-    drawKeyValueRow('الحالة:', stageText, true);
 
     y += 18;
     drawDashedLine(y);

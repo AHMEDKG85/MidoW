@@ -20,6 +20,7 @@ import {
   authenticatedOperationsFetch,
   db,
   handleFirestoreError,
+  isFirestoreQuotaError,
   OperationType,
   testConnection,
 } from '../lib/firebase';
@@ -776,6 +777,8 @@ export function useOpticsStore() {
   const knownServerWebOrderIds = useRef<Set<string>>(new Set());
   const autoConvertedOrderIds = useRef<Set<string>>(new Set());
   const isFlushing = useRef(false);
+  const quotaPausedRef = useRef(false);
+  const quotaWarnedRef = useRef(false);
 
   const customersRef = useRef<CustomerRecord[]>(customers);
   const pendingOpsRef = useRef<PendingSyncOp[]>(pendingOps);
@@ -882,6 +885,8 @@ export function useOpticsStore() {
   );
 
   const markSyncSuccess = useCallback(() => {
+    quotaPausedRef.current = false;
+    quotaWarnedRef.current = false;
     setSyncError(null);
     setLastSuccessfulSyncAt(Date.now());
   }, []);
@@ -989,7 +994,7 @@ export function useOpticsStore() {
       const customerProbe = await probeOwnedDocExistence({
         id,
         knownIds: knownServerCustomerIds.current,
-        fetchSnap: () => getDocFromServer(customerRef),
+        fetchSnap: () => getDoc(customerRef),
         uid,
       });
 
@@ -1018,7 +1023,7 @@ export function useOpticsStore() {
       let probedTrackData: Record<string, unknown> | undefined;
       const trackProbe = await resolvePublicTrackOwnership({
         fetchSnap: async () => {
-          const s = await getDocFromServer(trackRef);
+          const s = await getDoc(trackRef);
           probedTrackData = s.exists() ? (s.data() as Record<string, unknown>) : undefined;
           return s;
         },
@@ -1253,7 +1258,7 @@ export function useOpticsStore() {
         let latestTrackData: Record<string, unknown> | undefined;
         const latestProbe = await resolvePublicTrackOwnership({
           fetchSnap: async () => {
-            const s = await getDocFromServer(targetTrackRef);
+            const s = await getDoc(targetTrackRef);
             latestTrackData = s.exists() ? (s.data() as Record<string, unknown>) : undefined;
             return s;
           },
@@ -1415,7 +1420,7 @@ export function useOpticsStore() {
       const probe = await probeOwnedDocExistence({
         id,
         knownIds: knownServerProfileIds.current,
-        fetchSnap: () => getDocFromServer(profileRef),
+        fetchSnap: () => getDoc(profileRef),
         uid,
       });
       if (probe === 'foreign' && options?.isAutoMigration) {
@@ -1494,7 +1499,7 @@ export function useOpticsStore() {
       const probe = await probeOwnedDocExistence({
         id,
         knownIds: knownServerFamilyIds.current,
-        fetchSnap: () => getDocFromServer(familyRef),
+        fetchSnap: () => getDoc(familyRef),
         uid,
       });
       if (probe === 'foreign' && options?.isAutoMigration) {
@@ -1568,7 +1573,7 @@ export function useOpticsStore() {
       const probe = await probeOwnedDocExistence({
         id,
         knownIds: knownServerPriceIds.current,
-        fetchSnap: () => getDocFromServer(priceRef),
+        fetchSnap: () => getDoc(priceRef),
         uid,
       });
       if (probe === 'foreign') {
@@ -1650,7 +1655,7 @@ export function useOpticsStore() {
       const repairProbe = await probeOwnedDocExistence({
         id,
         knownIds: knownServerRepairIds.current,
-        fetchSnap: () => getDocFromServer(repairRef),
+        fetchSnap: () => getDoc(repairRef),
         uid,
       });
 
@@ -1670,7 +1675,7 @@ export function useOpticsStore() {
       let trackProbeUnknown = false;
       let trackExists = existsOnServer;
       const trackProbe = await resolvePublicTrackOwnership({
-        fetchSnap: () => getDocFromServer(trackRef),
+        fetchSnap: () => getDoc(trackRef),
         uid,
         expectedRefField: 'repairId',
         expectedRefId: id,
@@ -1777,7 +1782,7 @@ export function useOpticsStore() {
 
       const ensureRepairTrackDocSynced = async () => {
         const latestProbe = await resolvePublicTrackOwnership({
-          fetchSnap: () => getDocFromServer(trackRef),
+          fetchSnap: () => getDoc(trackRef),
           uid,
           expectedRefField: 'repairId',
           expectedRefId: id,
@@ -1883,7 +1888,7 @@ export function useOpticsStore() {
       const probe = await probeOwnedDocExistence({
         id,
         knownIds: knownServerWebProductIds.current,
-        fetchSnap: () => getDocFromServer(productRef),
+        fetchSnap: () => getDoc(productRef),
         uid,
       });
       if (probe === 'foreign') {
@@ -2037,7 +2042,7 @@ export function useOpticsStore() {
 
   // Flush queued offline/pre-login ops when authenticated & online
   const flushPendingOps = useCallback(async () => {
-    if (!user || !user.emailVerified || !isOnline || isFlushing.current) return;
+    if (!user || !user.emailVerified || !isOnline || isFlushing.current || quotaPausedRef.current) return;
     if (
       pendingOps.length === 0 &&
       pendingProfileOps.length === 0 &&
@@ -2093,6 +2098,7 @@ export function useOpticsStore() {
     } | null = null;
     let droppedStaleCrossAccountCount = 0;
 
+    let quotaHit = false;
     const recordOpFailure = (
       opId: string,
       err: unknown,
@@ -2107,6 +2113,10 @@ export function useOpticsStore() {
         droppedStaleCrossAccountCount += 1;
         return;
       }
+      if (isFirestoreQuotaError(err)) {
+        quotaPausedRef.current = true;
+        quotaHit = true;
+      }
       const meta = parseErrMeta(err, fallbackPath, fallbackOp);
       if (!firstFailure) {
         firstFailure = { err, ...meta };
@@ -2118,6 +2128,7 @@ export function useOpticsStore() {
       const doneCustomerIds = new Set<string>();
       const rekeyedCustomers = new Map<string, CustomerRecord>();
       for (const op of opsToRun) {
+        if (quotaHit) break;
         if (inFlightCustomerUpsertsRef.current.has(op.customerId)) {
           continue;
         }
@@ -2183,9 +2194,10 @@ export function useOpticsStore() {
         applyPendingOpsUpdate((prev) => prev.filter((op) => !doneCustomerIds.has(op.id)));
       }
 
-      const profileOpsToRun = [...pendingProfileOps];
+      const profileOpsToRun = quotaHit ? [] : [...pendingProfileOps];
       const doneProfileIds = new Set<string>();
       for (const op of profileOpsToRun) {
+        if (quotaHit) break;
         if (shouldDropForeignMigrationOp(op.id, op.profile?.ownerId, user.uid)) {
           doneProfileIds.add(op.id);
           droppedStaleCrossAccountCount += 1;
@@ -2214,9 +2226,10 @@ export function useOpticsStore() {
         setPendingProfileOps((prev) => prev.filter((op) => !doneProfileIds.has(op.id)));
       }
 
-      const familyOpsToRun = [...pendingFamilyOps];
+      const familyOpsToRun = quotaHit ? [] : [...pendingFamilyOps];
       const doneFamilyIds = new Set<string>();
       for (const op of familyOpsToRun) {
+        if (quotaHit) break;
         if (shouldDropForeignMigrationOp(op.id, op.family?.ownerId, user.uid)) {
           doneFamilyIds.add(op.id);
           droppedStaleCrossAccountCount += 1;
@@ -2245,9 +2258,10 @@ export function useOpticsStore() {
         setPendingFamilyOps((prev) => prev.filter((op) => !doneFamilyIds.has(op.id)));
       }
 
-      const priceOpsToRun = [...pendingPriceOps];
+      const priceOpsToRun = quotaHit ? [] : [...pendingPriceOps];
       const donePriceOpIds = new Set<string>();
       for (const op of priceOpsToRun) {
+        if (quotaHit) break;
         if (shouldDropForeignMigrationOp(op.id, op.item?.ownerId, user.uid)) {
           donePriceOpIds.add(op.id);
           droppedStaleCrossAccountCount += 1;
@@ -2276,9 +2290,10 @@ export function useOpticsStore() {
         setPendingPriceOps((prev) => prev.filter((op) => !donePriceOpIds.has(op.id)));
       }
 
-      const repairOpsToRun = [...pendingRepairOpsRef.current];
+      const repairOpsToRun = quotaHit ? [] : [...pendingRepairOpsRef.current];
       const doneRepairOpIds = new Set<string>();
       for (const op of repairOpsToRun) {
+        if (quotaHit) break;
         if (inFlightRepairUpsertsRef.current.has(op.repairId)) {
           continue;
         }
@@ -2317,9 +2332,10 @@ export function useOpticsStore() {
         );
       }
 
-      const webProductOpsToRun = [...pendingWebProductOps];
+      const webProductOpsToRun = quotaHit ? [] : [...pendingWebProductOps];
       const doneWebProductOpIds = new Set<string>();
       for (const op of webProductOpsToRun) {
+        if (quotaHit) break;
         if (shouldDropForeignMigrationOp(op.id, op.product?.ownerId, user.uid)) {
           doneWebProductOpIds.add(op.id);
           droppedStaleCrossAccountCount += 1;
@@ -2350,9 +2366,10 @@ export function useOpticsStore() {
         );
       }
 
-      const webOrderOpsToRun = [...pendingWebOrderOps];
+      const webOrderOpsToRun = quotaHit ? [] : [...pendingWebOrderOps];
       const doneWebOrderOpIds = new Set<string>();
       for (const op of webOrderOpsToRun) {
+        if (quotaHit) break;
         if (shouldDropForeignMigrationOp(op.id, op.order?.ownerId, user.uid)) {
           doneWebOrderOpIds.add(op.id);
           droppedStaleCrossAccountCount += 1;
@@ -2463,6 +2480,36 @@ export function useOpticsStore() {
     }
 
     const uid = listenerUserUid;
+    const handleListenerFailure = (
+      err: unknown,
+      operationType: OperationType,
+      path: string
+    ) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      setSyncError(msg);
+      appendSyncErrorLog({
+        source: 'listener',
+        operationType,
+        path,
+        error: err,
+      });
+      if (isFirestoreQuotaError(err)) {
+        quotaPausedRef.current = true;
+        if (!quotaWarnedRef.current) {
+          quotaWarnedRef.current = true;
+          console.warn(
+            'Firestore daily free-tier read quota exceeded; running in offline-first local cache mode until quota resets or database is upgraded.'
+          );
+        }
+        return;
+      }
+      try {
+        handleFirestoreError(err, operationType, path);
+      } catch {
+        // Structured error logged in handleFirestoreError; keep app running offline-first
+      }
+    };
+
     const q = query(collection(db, 'customers'), where('ownerId', '==', uid), limit(500));
     let isFirstSnapshot = true;
 
@@ -2473,8 +2520,6 @@ export function useOpticsStore() {
         setFirestorePendingWrites(snapshot.metadata.hasPendingWrites);
         if (!snapshot.metadata.fromCache) {
           markSyncSuccess();
-        } else {
-          setSyncError(null);
         }
 
         const serverList: CustomerRecord[] = [];
@@ -2554,18 +2599,7 @@ export function useOpticsStore() {
         applyCustomersUpdate(sorted);
       },
       (err) => {
-        setSyncError(err.message);
-        appendSyncErrorLog({
-          source: 'listener',
-          operationType: OperationType.LIST,
-          path: 'customers',
-          error: err,
-        });
-        try {
-          handleFirestoreError(err, OperationType.LIST, 'customers');
-        } catch {
-          // Structured error logged in handleFirestoreError; keep app running offline-first
-        }
+        handleListenerFailure(err, OperationType.LIST, 'customers');
       }
     );
 
@@ -2573,6 +2607,9 @@ export function useOpticsStore() {
     const unsubSettings = onSnapshot(
       settingsRef,
       (snap) => {
+        if (!snap.metadata.fromCache) {
+          markSyncSuccess();
+        }
         if (snap.exists()) {
           const d = snap.data();
           const savedUrl = sanitizeWebsiteUrl(d.websiteUrl);
@@ -2599,18 +2636,7 @@ export function useOpticsStore() {
         }
       },
       (err) => {
-        setSyncError(err.message);
-        appendSyncErrorLog({
-          source: 'listener',
-          operationType: OperationType.GET,
-          path: `settings/${uid}`,
-          error: err,
-        });
-        try {
-          handleFirestoreError(err, OperationType.GET, `settings/${uid}`);
-        } catch {
-          // Structured error logged in handleFirestoreError; keep app running offline-first
-        }
+        handleListenerFailure(err, OperationType.GET, `settings/${uid}`);
       }
     );
 
@@ -2620,7 +2646,9 @@ export function useOpticsStore() {
     const unsubPrices = onSnapshot(
       pricesQuery,
       (snapshot) => {
-        setSyncError(null);
+        if (!snapshot.metadata.fromCache) {
+          markSyncSuccess();
+        }
         const serverPrices: PriceItem[] = [];
         const nextKnownPrices = new Set<string>();
 
@@ -2684,18 +2712,7 @@ export function useOpticsStore() {
         );
       },
       (err) => {
-        setSyncError(err.message);
-        appendSyncErrorLog({
-          source: 'listener',
-          operationType: OperationType.LIST,
-          path: 'prices',
-          error: err,
-        });
-        try {
-          handleFirestoreError(err, OperationType.LIST, 'prices');
-        } catch {
-          // Structured error logged in handleFirestoreError; keep app running offline-first
-        }
+        handleListenerFailure(err, OperationType.LIST, 'prices');
       }
     );
 
@@ -2706,7 +2723,9 @@ export function useOpticsStore() {
       repairsQuery,
       { includeMetadataChanges: true },
       (snapshot) => {
-        setSyncError(null);
+        if (!snapshot.metadata.fromCache) {
+          markSyncSuccess();
+        }
         const serverRepairs: RepairRecord[] = [];
         const nextKnownRepairs = new Set<string>();
 
@@ -2781,18 +2800,7 @@ export function useOpticsStore() {
         applyRepairsUpdate(sortedRepairs);
       },
       (err) => {
-        setSyncError(err.message);
-        appendSyncErrorLog({
-          source: 'listener',
-          operationType: OperationType.LIST,
-          path: 'repairs',
-          error: err,
-        });
-        try {
-          handleFirestoreError(err, OperationType.LIST, 'repairs');
-        } catch {
-          // Structured error logged in handleFirestoreError; keep app running offline-first
-        }
+        handleListenerFailure(err, OperationType.LIST, 'repairs');
       }
     );
 
@@ -2806,7 +2814,9 @@ export function useOpticsStore() {
     const unsubWebProducts = onSnapshot(
       webProductsQuery,
       (snapshot) => {
-        setSyncError(null);
+        if (!snapshot.metadata.fromCache) {
+          markSyncSuccess();
+        }
         const serverProducts: WebProduct[] = [];
         const nextKnownProducts = new Set<string>();
 
@@ -2870,18 +2880,7 @@ export function useOpticsStore() {
         );
       },
       (err) => {
-        setSyncError(err.message);
-        appendSyncErrorLog({
-          source: 'listener',
-          operationType: OperationType.LIST,
-          path: 'webProducts',
-          error: err,
-        });
-        try {
-          handleFirestoreError(err, OperationType.LIST, 'webProducts');
-        } catch {
-          // Structured error logged in handleFirestoreError; keep app running offline-first
-        }
+        handleListenerFailure(err, OperationType.LIST, 'webProducts');
       }
     );
 
@@ -2895,7 +2894,9 @@ export function useOpticsStore() {
     const unsubWebOrders = onSnapshot(
       webOrdersQuery,
       (snapshot) => {
-        setSyncError(null);
+        if (!snapshot.metadata.fromCache) {
+          markSyncSuccess();
+        }
         const serverOrders: WebOrder[] = [];
         const nextKnownOrders = new Set<string>();
 
@@ -2959,18 +2960,7 @@ export function useOpticsStore() {
         );
       },
       (err) => {
-        setSyncError(err.message);
-        appendSyncErrorLog({
-          source: 'listener',
-          operationType: OperationType.LIST,
-          path: 'webOrders',
-          error: err,
-        });
-        try {
-          handleFirestoreError(err, OperationType.LIST, 'webOrders');
-        } catch {
-          // Structured error logged in handleFirestoreError; keep app running offline-first
-        }
+        handleListenerFailure(err, OperationType.LIST, 'webOrders');
       }
     );
 
@@ -3025,7 +3015,9 @@ export function useOpticsStore() {
     const unsubProfiles = onSnapshot(
       profilesQuery,
       (snapshot) => {
-        setSyncError(null);
+        if (!snapshot.metadata.fromCache) {
+          markSyncSuccess();
+        }
         const serverProfiles: CustomerProfile[] = [];
         const nextKnownProfiles = new Set<string>();
 
@@ -3089,18 +3081,7 @@ export function useOpticsStore() {
         );
       },
       (err) => {
-        setSyncError(err.message);
-        appendSyncErrorLog({
-          source: 'listener',
-          operationType: OperationType.LIST,
-          path: 'customerProfiles',
-          error: err,
-        });
-        try {
-          handleFirestoreError(err, OperationType.LIST, 'customerProfiles');
-        } catch {
-          // Keep offline-first operation
-        }
+        handleListenerFailure(err, OperationType.LIST, 'customerProfiles');
       }
     );
 
@@ -3114,7 +3095,9 @@ export function useOpticsStore() {
     const unsubFamilies = onSnapshot(
       familiesQuery,
       (snapshot) => {
-        setSyncError(null);
+        if (!snapshot.metadata.fromCache) {
+          markSyncSuccess();
+        }
         const serverFamilies: FamilyGroup[] = [];
         const nextKnownFamilies = new Set<string>();
 
@@ -3178,18 +3161,7 @@ export function useOpticsStore() {
         );
       },
       (err) => {
-        setSyncError(err.message);
-        appendSyncErrorLog({
-          source: 'listener',
-          operationType: OperationType.LIST,
-          path: 'families',
-          error: err,
-        });
-        try {
-          handleFirestoreError(err, OperationType.LIST, 'families');
-        } catch {
-          // Keep offline-first operation
-        }
+        handleListenerFailure(err, OperationType.LIST, 'families');
       }
     );
 
@@ -4332,7 +4304,7 @@ export function useOpticsStore() {
       if (user && user.emailVerified) {
         const settingsRefDoc = doc(db, 'settings', user.uid);
         try {
-          const snap = await getDocFromServer(settingsRefDoc).catch(() => getDoc(settingsRefDoc));
+          const snap = await getDoc(settingsRefDoc);
           const payload = {
             ownerId: user.uid,
             shopName: next.shopName,
@@ -5480,6 +5452,8 @@ export function useOpticsStore() {
   }, [isOnline, checkCloudConnection]);
 
   const manualSync = useCallback(async () => {
+    quotaPausedRef.current = false;
+    quotaWarnedRef.current = false;
     await checkCloudConnection();
     await flushPendingOps();
   }, [checkCloudConnection, flushPendingOps]);
