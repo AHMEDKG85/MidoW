@@ -5,6 +5,12 @@ import App from './App.tsx';
 import './index.css';
 import './liquid-glass.css';
 
+try {
+  document.documentElement.dataset.lgTheme = localStorage.getItem('mido_theme_color') || '';
+} catch {
+  // التخزين غير متاح
+}
+
 // Install before React mounts so DOM mutations from browser translation
 // or extensions cannot make React's removeChild/insertBefore throw.
 installDomMutationGuard();
