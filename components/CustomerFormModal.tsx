@@ -1,0 +1,2075 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Calendar,
+  Camera,
+  Check,
+  Crown,
+  Glasses,
+  Minus,
+  Package,
+  Phone,
+  Plus,
+  Search,
+  Tag,
+  Trash2,
+  User,
+  Users,
+  X,
+} from 'lucide-react';
+import {
+  CustomerProfile,
+  CustomerRecord,
+  FamilyGroup,
+  FamilyRelationship,
+  InvoiceGlassesItem,
+  LensInventorySnapshot,
+  PriceItem,
+  USAGE_TYPE_LABELS,
+  UsageType,
+} from '../types/optics';
+import { CustomerInput } from '../hooks/useOpticsStore';
+import {
+  DEFAULT_MAIN_BRANCH_ID,
+  InvBranch,
+  InvBranchStock,
+  InvSaleLine,
+  InvSaleLink,
+  InvVariant,
+} from '../inventory/types';
+import { getBranchDisplayName, projectVariantsForBranch } from '../inventory/lib/branches';
+import { buildSaleLinesFromVariantSelection } from '../inventory/lib/saleIntegration';
+import { BarcodeScannerModal } from '../inventory/components/BarcodeScannerModal';
+import { compressFramePhotoFile } from '../utils/image';
+import {
+  calculateAutoTotal,
+  calculateRemaining,
+  createEmptyGlassesItem,
+  formatArabicDateTime,
+  summarizeGlassesItems,
+} from '../utils/optics';
+import {
+  formatFamilyRelationshipLabel,
+  getFamilyMembersWithStats,
+  hasRxTupleValues,
+} from '../utils/family';
+import {
+  evaluateAndPlanCustomerLensDeduction,
+  LensOrderLedgerEntry,
+} from '../utils/lensOrders';
+import { validateFrameLinesAvailability } from '../utils/invoiceCompletion';
+import { EyeLensStatusBadge } from './EyeLensStatusBadge';
+
+interface GlassesDraftItem {
+  id: string;
+  frame: string;
+  lens: string;
+  framePrice: string;
+  lensPrice: string;
+  usageType: UsageType;
+  rs: string;
+  rc: string;
+  ra: string;
+  ls: string;
+  lc: string;
+  la: string;
+  readingRs: string;
+  readingRc: string;
+  readingRa: string;
+  readingLs: string;
+  readingLc: string;
+  readingLa: string;
+  add: string;
+  ipd: string;
+  invVariantId?: string;
+  invQty?: number;
+}
+
+function draftFromInvoiceItem(item: InvoiceGlassesItem): GlassesDraftItem {
+  return {
+    id: item.id,
+    frame: item.frame || '',
+    lens: item.lens || '',
+    framePrice: item.framePrice > 0 ? String(item.framePrice) : '',
+    lensPrice: item.lensPrice > 0 ? String(item.lensPrice) : '',
+    usageType: item.usageType || '',
+    rs: item.r[0] === '-' ? '' : item.r[0],
+    rc: item.r[1] === '-' ? '' : item.r[1],
+    ra: item.r[2] === '-' ? '' : item.r[2],
+    ls: item.l[0] === '-' ? '' : item.l[0],
+    lc: item.l[1] === '-' ? '' : item.l[1],
+    la: item.l[2] === '-' ? '' : item.l[2],
+    readingRs: item.readingR && item.readingR[0] !== '-' ? item.readingR[0] : '',
+    readingRc: item.readingR && item.readingR[1] !== '-' ? item.readingR[1] : '',
+    readingRa: item.readingR && item.readingR[2] !== '-' ? item.readingR[2] : '',
+    readingLs: item.readingL && item.readingL[0] !== '-' ? item.readingL[0] : '',
+    readingLc: item.readingL && item.readingL[1] !== '-' ? item.readingL[1] : '',
+    readingLa: item.readingL && item.readingL[2] !== '-' ? item.readingL[2] : '',
+    add: item.add || '',
+    ipd: item.ipd || '',
+    invVariantId: item.invVariantId,
+    invQty: item.invVariantId ? Math.max(1, Math.trunc(Number(item.invQty) || 1)) : 0,
+  };
+}
+
+function emptyDraft(usageType: UsageType = ''): GlassesDraftItem {
+  const base = createEmptyGlassesItem(usageType);
+  return draftFromInvoiceItem(base);
+}
+
+function sumDraftsTotal(drafts: GlassesDraftItem[], servicesTotal: number): number {
+  const sumItems = drafts.reduce(
+    (sum, d) => sum + calculateAutoTotal(d.framePrice, d.lensPrice),
+    0
+  );
+  return Math.round((sumItems + Math.max(0, servicesTotal)) * 100) / 100;
+}
+
+interface CustomerFormModalProps {
+  isOpen: boolean;
+  editingCustomer: CustomerRecord | null;
+  customerProfiles?: CustomerProfile[];
+  families?: FamilyGroup[];
+  allCustomers?: CustomerRecord[];
+  preselectedProfile?: CustomerProfile | null;
+  lensInventory: LensInventorySnapshot | null;
+  priceItems: PriceItem[];
+  inventoryVariants?: InvVariant[];
+  branches?: InvBranch[];
+  branchStock?: InvBranchStock[];
+  defaultBranchId?: string;
+  inventoryImages?: Map<string, string>;
+  existingSaleLink?: InvSaleLink;
+  existingLensLedger?: LensOrderLedgerEntry | null;
+  initialInventoryVariant?: InvVariant | null;
+  onOpenPriceList?: () => void;
+  onOpenProfileModal?: (profileId: string) => void;
+  onClose: () => void;
+  onSave: (
+    input: CustomerInput,
+    inventoryLines?: InvSaleLine[],
+    branchId?: string
+  ) => void | Promise<void>;
+  onToast: (msg: string) => void;
+}
+
+export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
+  isOpen,
+  editingCustomer,
+  customerProfiles = [],
+  families = [],
+  allCustomers = [],
+  preselectedProfile = null,
+  lensInventory,
+  priceItems,
+  inventoryVariants = [],
+  branches = [],
+  branchStock = [],
+  defaultBranchId,
+  inventoryImages,
+  existingSaleLink,
+  existingLensLedger = null,
+  initialInventoryVariant,
+  onOpenPriceList,
+  onOpenProfileModal,
+  onClose,
+  onSave,
+  onToast,
+}) => {
+  const activeBranches = useMemo(
+    () =>
+      branches
+        .filter((b) => b.status === 'active')
+        .sort((a, b) => a.sortOrder - b.sortOrder),
+    [branches]
+  );
+
+  const [selectedProfileId, setSelectedProfileId] = useState<string>('');
+  const [selectedFamilyId, setSelectedFamilyId] = useState<string>('');
+  const [selectedFamilyRole, setSelectedFamilyRole] = useState<FamilyRelationship | ''>('');
+  const [showFamilyMembersViewer, setShowFamilyMembersViewer] = useState(false);
+
+  const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [total, setTotal] = useState('');
+  const [paid, setPaid] = useState('');
+  const [photo, setPhoto] = useState('');
+  const [birthday, setBirthday] = useState('');
+  const [clockText, setClockText] = useState('');
+  const [photoFromPriceList, setPhotoFromPriceList] = useState(false);
+  const [selectedBranchId, setSelectedBranchId] = useState(
+    defaultBranchId || DEFAULT_MAIN_BRANCH_ID
+  );
+  const [scannerTargetIdx, setScannerTargetIdx] = useState<number | null>(null);
+  const [servicesExtraTotal, setServicesExtraTotal] = useState(0);
+  const [completeImmediately, setCompleteImmediately] = useState(false);
+  const [variantSearchByIdx, setVariantSearchByIdx] = useState<Record<number, string>>({});
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const submittingRef = useRef(false);
+
+  const [glassesDrafts, setGlassesDrafts] = useState<GlassesDraftItem[]>([emptyDraft()]);
+
+  const branchProjectedVariants = useMemo(() => {
+    if (activeBranches.length === 0) return inventoryVariants;
+    return projectVariantsForBranch({
+      variants: inventoryVariants,
+      branchId: selectedBranchId || DEFAULT_MAIN_BRANCH_ID,
+      branchStock,
+    });
+  }, [activeBranches.length, inventoryVariants, selectedBranchId, branchStock]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    submittingRef.current = false;
+    setIsSubmitting(false);
+    setPhotoFromPriceList(false);
+    setScannerTargetIdx(null);
+    setShowFamilyMembersViewer(false);
+    setCompleteImmediately(false);
+    setVariantSearchByIdx({});
+    setSelectedBranchId(
+      existingSaleLink?.branchId ||
+        defaultBranchId ||
+        activeBranches[0]?.id ||
+        DEFAULT_MAIN_BRANCH_ID
+    );
+
+    if (editingCustomer) {
+      setSelectedProfileId(editingCustomer.customerProfileId || '');
+      setSelectedFamilyId(editingCustomer.familyId || '');
+      setSelectedFamilyRole(editingCustomer.familyRole || '');
+      setName(editingCustomer.name);
+      setPhone(editingCustomer.phone);
+      setTotal(String(editingCustomer.total));
+      setPaid(String(editingCustomer.paid));
+      setPhoto(editingCustomer.photo || '');
+      setBirthday(editingCustomer.birthday || '');
+      setClockText(formatArabicDateTime(editingCustomer.date));
+
+      let initialDrafts: GlassesDraftItem[];
+      if (editingCustomer.glassesItems && editingCustomer.glassesItems.length > 0) {
+        initialDrafts = editingCustomer.glassesItems.map(draftFromInvoiceItem);
+      } else {
+        initialDrafts = [
+          draftFromInvoiceItem({
+            id: `gl_${editingCustomer.id}_0`,
+            frame: editingCustomer.frame,
+            lens: editingCustomer.lens,
+            framePrice: editingCustomer.framePrice || 0,
+            lensPrice: editingCustomer.lensPrice || 0,
+            usageType: editingCustomer.usageType || '',
+            r: editingCustomer.r,
+            l: editingCustomer.l,
+            readingR: editingCustomer.readingR || null,
+            readingL: editingCustomer.readingL || null,
+            add: editingCustomer.add || '',
+            ipd: editingCustomer.ipd || '',
+          }),
+        ];
+      }
+
+      // Restore linked inventory variant & qty onto drafts when editing
+      if (existingSaleLink && existingSaleLink.lines.length > 0) {
+        const hasAnyDraftVariant = initialDrafts.some((d) => Boolean(d.invVariantId));
+        if (!hasAnyDraftVariant) {
+          initialDrafts[0] = {
+            ...initialDrafts[0],
+            invVariantId: existingSaleLink.lines[0].variantId,
+            invQty: existingSaleLink.lines[0].qty,
+          };
+        } else {
+          const lineQtyByVar = new Map<string, number>();
+          existingSaleLink.lines.forEach((l) => {
+            lineQtyByVar.set(l.variantId, (lineQtyByVar.get(l.variantId) || 0) + l.qty);
+          });
+          initialDrafts = initialDrafts.map((d) => {
+            if (!d.invVariantId) return d;
+            if (d.invQty && d.invQty > 0) return d;
+            return {
+              ...d,
+              invQty: lineQtyByVar.get(d.invVariantId) || 1,
+            };
+          });
+        }
+      }
+
+      setGlassesDrafts(initialDrafts);
+      const draftsBaseSum = sumDraftsTotal(initialDrafts, 0);
+      const preservedExtra = Math.max(
+        0,
+        Math.round(((Number(editingCustomer.total) || 0) - draftsBaseSum) * 100) / 100
+      );
+      setServicesExtraTotal(preservedExtra);
+      return;
+    }
+
+    setServicesExtraTotal(0);
+
+    // Creating new invoice
+    if (preselectedProfile) {
+      setSelectedProfileId(preselectedProfile.id);
+      setSelectedFamilyId(preselectedProfile.familyId || '');
+      setSelectedFamilyRole(preselectedProfile.familyRole || '');
+      setName(preselectedProfile.name);
+      setPhone(preselectedProfile.phone || '');
+      setBirthday(preselectedProfile.birthday || '');
+      const rx = preselectedProfile.defaultRx;
+      const firstDraft = emptyDraft(rx?.usageType || '');
+      if (rx) {
+        firstDraft.rs = rx.r[0] === '-' ? '' : rx.r[0];
+        firstDraft.rc = rx.r[1] === '-' ? '' : rx.r[1];
+        firstDraft.ra = rx.r[2] === '-' ? '' : rx.r[2];
+        firstDraft.ls = rx.l[0] === '-' ? '' : rx.l[0];
+        firstDraft.lc = rx.l[1] === '-' ? '' : rx.l[1];
+        firstDraft.la = rx.l[2] === '-' ? '' : rx.l[2];
+        firstDraft.readingRs = rx.readingR && rx.readingR[0] !== '-' ? rx.readingR[0] : '';
+        firstDraft.readingRc = rx.readingR && rx.readingR[1] !== '-' ? rx.readingR[1] : '';
+        firstDraft.readingRa = rx.readingR && rx.readingR[2] !== '-' ? rx.readingR[2] : '';
+        firstDraft.readingLs = rx.readingL && rx.readingL[0] !== '-' ? rx.readingL[0] : '';
+        firstDraft.readingLc = rx.readingL && rx.readingL[1] !== '-' ? rx.readingL[1] : '';
+        firstDraft.readingLa = rx.readingL && rx.readingL[2] !== '-' ? rx.readingL[2] : '';
+        firstDraft.add = rx.add || '';
+        firstDraft.ipd = rx.ipd || '';
+      }
+      setGlassesDrafts([firstDraft]);
+    } else {
+      setSelectedProfileId('');
+      setSelectedFamilyId('');
+      setSelectedFamilyRole('');
+      setName('');
+      setPhone('');
+      setBirthday('');
+      if (initialInventoryVariant) {
+        const preLabel = `${initialInventoryVariant.modelName} (${initialInventoryVariant.colorName})`.slice(0, 120);
+        const prePrice = Number(initialInventoryVariant.price) || 0;
+        const prePriceStr = prePrice > 0 ? String(Math.round(prePrice * 100) / 100) : '';
+        const preImgUrl =
+          initialInventoryVariant.imageId && inventoryImages
+            ? inventoryImages.get(initialInventoryVariant.imageId) || ''
+            : '';
+        const draft = emptyDraft();
+        draft.frame = preLabel;
+        draft.framePrice = prePriceStr;
+        draft.invVariantId = initialInventoryVariant.id;
+        draft.invQty = 1;
+        setGlassesDrafts([draft]);
+        setTotal(prePriceStr);
+        setPhoto(preImgUrl);
+        setPhotoFromPriceList(Boolean(preImgUrl));
+      } else {
+        setGlassesDrafts([emptyDraft()]);
+        setTotal('');
+        setPhoto('');
+      }
+    }
+
+    if (preselectedProfile) {
+      setTotal('');
+      setPhoto('');
+    }
+    setPaid('');
+
+    const updateClock = () =>
+      setClockText(
+        new Date().toLocaleString('ar-EG', { dateStyle: 'full', timeStyle: 'medium' })
+      );
+    updateClock();
+    const timer = window.setInterval(updateClock, 1000);
+    return () => window.clearInterval(timer);
+  }, [isOpen, editingCustomer, preselectedProfile, initialInventoryVariant]);
+
+  const linkedFamily = useMemo(() => {
+    const resolvedFamId =
+      selectedFamilyId ||
+      customerProfiles.find((p) => p.id === selectedProfileId)?.familyId ||
+      '';
+    if (resolvedFamId) {
+      const found = families.find((f) => f.id === resolvedFamId);
+      if (found) return found;
+    }
+    if (selectedProfileId) {
+      return families.find((f) => f.members.some((m) => m.customerId === selectedProfileId)) || null;
+    }
+    return null;
+  }, [selectedFamilyId, selectedProfileId, customerProfiles, families]);
+
+  const linkedFamilyMembers = useMemo(() => {
+    if (!linkedFamily) return [];
+    return getFamilyMembersWithStats(linkedFamily, customerProfiles, allCustomers);
+  }, [linkedFamily, customerProfiles, allCustomers]);
+
+  const currentRoleInFamily = useMemo(() => {
+    if (selectedFamilyRole) return selectedFamilyRole;
+    if (linkedFamily && selectedProfileId) {
+      return linkedFamily.members.find((m) => m.customerId === selectedProfileId)?.role || '';
+    }
+    return '';
+  }, [selectedFamilyRole, linkedFamily, selectedProfileId]);
+
+  const framePriceItems = useMemo(
+    () => priceItems.filter((item) => item.category === 'frame'),
+    [priceItems]
+  );
+  const lensPriceItems = useMemo(
+    () => priceItems.filter((item) => item.category === 'lens'),
+    [priceItems]
+  );
+  const servicePriceItems = useMemo(
+    () => priceItems.filter((item) => item.category === 'service'),
+    [priceItems]
+  );
+
+  const liveCompletionStockIssues = useMemo(() => {
+    if (!completeImmediately && !editingCustomer?.delivered) return [] as string[];
+    const builtItems: InvoiceGlassesItem[] = glassesDrafts.map((d) => {
+      const showReading = d.usageType === 'distance_reading';
+      const rTuple: [string, string, string] = [
+        d.rs.trim() || '-',
+        d.rc.trim() || '-',
+        d.ra.trim() || '-',
+      ];
+      const lTuple: [string, string, string] = [
+        d.ls.trim() || '-',
+        d.lc.trim() || '-',
+        d.la.trim() || '-',
+      ];
+      const readingRTuple: [string, string, string] | null = showReading
+        ? [d.readingRs.trim() || '-', d.readingRc.trim() || '-', d.readingRa.trim() || '-']
+        : null;
+      const readingLTuple: [string, string, string] | null = showReading
+        ? [d.readingLs.trim() || '-', d.readingLc.trim() || '-', d.readingLa.trim() || '-']
+        : null;
+      return {
+        id: d.id,
+        frame: d.frame.trim(),
+        lens: d.lens.trim(),
+        framePrice: Math.max(0, Number(d.framePrice) || 0),
+        lensPrice: Math.max(0, Number(d.lensPrice) || 0),
+        usageType: d.usageType,
+        r: rTuple,
+        l: lTuple,
+        readingR: readingRTuple && hasRxTupleValues(readingRTuple) ? readingRTuple : null,
+        readingL: readingLTuple && hasRxTupleValues(readingLTuple) ? readingLTuple : null,
+        ...(d.invVariantId
+          ? {
+              invVariantId: d.invVariantId,
+              invQty: Math.max(1, Math.trunc(Number(d.invQty) || 1)),
+            }
+          : {}),
+      };
+    });
+    const summary = summarizeGlassesItems(builtItems);
+    const previewCustomer: CustomerRecord = {
+      id: editingCustomer?.id || 'preview_cust',
+      name: name.trim() || 'عميل',
+      phone: phone.trim(),
+      frame: summary.frame,
+      lens: summary.lens,
+      framePrice: summary.framePrice,
+      lensPrice: summary.lensPrice,
+      total: Math.max(0, Number(total) || 0),
+      paid: Math.max(0, Number(paid) || 0),
+      photo,
+      date: editingCustomer?.date || new Date().toISOString(),
+      status: editingCustomer?.status ?? 0,
+      hist: editingCustomer?.hist || [],
+      delivered: Boolean(editingCustomer?.delivered),
+      tok: editingCustomer?.tok || 'preview',
+      pickupDate: editingCustomer?.pickupDate || '',
+      r: summary.r,
+      l: summary.l,
+      readingR: summary.readingR,
+      readingL: summary.readingL,
+      glassesItems: builtItems,
+      usageType: summary.usageType,
+    };
+    const issues: string[] = [];
+    const frameCheck = validateFrameLinesAvailability({
+      customer: previewCustomer,
+      variants: inventoryVariants,
+      branchStock,
+      branchId: selectedBranchId,
+      branches,
+      existingSaleLink,
+    });
+    if (!frameCheck.ok && frameCheck.shortageMessage) {
+      issues.push(frameCheck.shortageMessage);
+    }
+    const lensPlan = evaluateAndPlanCustomerLensDeduction({
+      customer: previewCustomer,
+      inventory: lensInventory,
+      previousLedgerEntry: editingCustomer ? existingLensLedger : null,
+      strictStockCheck: true,
+    });
+    if (lensPlan.blocked && lensPlan.shortageMessage) {
+      issues.push(lensPlan.shortageMessage);
+    }
+    return issues;
+  }, [
+    completeImmediately,
+    editingCustomer,
+    glassesDrafts,
+    name,
+    phone,
+    total,
+    paid,
+    inventoryVariants,
+    branchStock,
+    selectedBranchId,
+    branches,
+    existingSaleLink,
+    lensInventory,
+    existingLensLedger,
+  ]);
+
+  if (!isOpen) return null;
+
+  const rest = calculateRemaining(Number(total) || 0, Number(paid) || 0);
+
+  const syncTotalFromDrafts = (nextDrafts: GlassesDraftItem[], extraServices = servicesExtraTotal) => {
+    const hasAnyPrice =
+      extraServices > 0 ||
+      nextDrafts.some((d) => d.framePrice.trim() !== '' || d.lensPrice.trim() !== '');
+    if (!hasAnyPrice) {
+      setTotal('');
+    } else {
+      setTotal(String(sumDraftsTotal(nextDrafts, extraServices)));
+    }
+  };
+
+  const updateDraftAt = (index: number, patch: Partial<GlassesDraftItem>) => {
+    setGlassesDrafts((prev) => {
+      const next = prev.map((item, idx) => (idx === index ? { ...item, ...patch } : item));
+      if ('framePrice' in patch || 'lensPrice' in patch) {
+        syncTotalFromDrafts(next);
+      }
+      return next;
+    });
+  };
+
+  const handleSelectExistingProfile = (profileId: string) => {
+    setSelectedProfileId(profileId);
+    setShowFamilyMembersViewer(false);
+    if (!profileId) {
+      setSelectedFamilyId('');
+      setSelectedFamilyRole('');
+      setName('');
+      setPhone('');
+      setBirthday('');
+      return;
+    }
+    const found = customerProfiles.find((p) => p.id === profileId);
+    if (!found) return;
+    setName(found.name);
+    setPhone(found.phone || '');
+    setBirthday(found.birthday || '');
+    setSelectedFamilyId(found.familyId || '');
+    setSelectedFamilyRole(found.familyRole || '');
+    if (found.defaultRx) {
+      const rx = found.defaultRx;
+      setGlassesDrafts((prev) => {
+        const first = { ...prev[0] };
+        first.usageType = rx.usageType || first.usageType;
+        first.rs = rx.r[0] === '-' ? '' : rx.r[0];
+        first.rc = rx.r[1] === '-' ? '' : rx.r[1];
+        first.ra = rx.r[2] === '-' ? '' : rx.r[2];
+        first.ls = rx.l[0] === '-' ? '' : rx.l[0];
+        first.lc = rx.l[1] === '-' ? '' : rx.l[1];
+        first.la = rx.l[2] === '-' ? '' : rx.l[2];
+        first.readingRs = rx.readingR && rx.readingR[0] !== '-' ? rx.readingR[0] : '';
+        first.readingRc = rx.readingR && rx.readingR[1] !== '-' ? rx.readingR[1] : '';
+        first.readingRa = rx.readingR && rx.readingR[2] !== '-' ? rx.readingR[2] : '';
+        first.readingLs = rx.readingL && rx.readingL[0] !== '-' ? rx.readingL[0] : '';
+        first.readingLc = rx.readingL && rx.readingL[1] !== '-' ? rx.readingL[1] : '';
+        first.readingLa = rx.readingL && rx.readingL[2] !== '-' ? rx.readingL[2] : '';
+        first.add = rx.add || '';
+        first.ipd = rx.ipd || '';
+        return [first, ...prev.slice(1)];
+      });
+    }
+  };
+
+  const handlePhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const compressed = await compressFramePhotoFile(file);
+      setPhoto(compressed);
+      setPhotoFromPriceList(false);
+    } catch {
+      onToast('تعذر تحميل الصورة');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handlePickFrameFromPriceList = (idx: number, priceId: string) => {
+    const picked = framePriceItems.find((item) => item.id === priceId);
+    if (!picked) return;
+    const nextPriceStr = String(picked.price);
+    updateDraftAt(idx, {
+      frame: picked.name,
+      framePrice: nextPriceStr,
+      invVariantId: undefined,
+      invQty: 0,
+    });
+    if (picked.photo && idx === 0 && (!photo || photoFromPriceList)) {
+      setPhoto(picked.photo);
+      setPhotoFromPriceList(true);
+      onToast('تم تحديد سعر الشمبر وصورته تلقائياً من قائمة الأسعار');
+    } else {
+      onToast('تم تحديد سعر الشمبر من قائمة الأسعار');
+    }
+  };
+
+  const handleFrameNameChange = (idx: number, nextName: string) => {
+    const normalized = nextName.trim().toLowerCase();
+    const matched = normalized
+      ? framePriceItems.find((item) => item.name.trim().toLowerCase() === normalized)
+      : undefined;
+    if (matched) {
+      const nextPatch: Partial<GlassesDraftItem> = { frame: nextName };
+      if (!glassesDrafts[idx]?.framePrice.trim()) {
+        nextPatch.framePrice = String(matched.price);
+      }
+      updateDraftAt(idx, nextPatch);
+      if (idx === 0 && matched.photo && (!photo || photoFromPriceList)) {
+        setPhoto(matched.photo);
+        setPhotoFromPriceList(true);
+      }
+    } else {
+      updateDraftAt(idx, { frame: nextName });
+    }
+  };
+
+  const handlePickLensFromPriceList = (idx: number, priceId: string) => {
+    const picked = lensPriceItems.find((item) => item.id === priceId);
+    if (!picked) return;
+    updateDraftAt(idx, { lens: picked.name, lensPrice: String(picked.price) });
+  };
+
+  const handlePickServiceFromPriceList = (priceId: string) => {
+    const picked = servicePriceItems.find((item) => item.id === priceId);
+    if (!picked) return;
+    const nextExtra = Math.round((servicesExtraTotal + picked.price) * 100) / 100;
+    setServicesExtraTotal(nextExtra);
+    setGlassesDrafts((prev) => {
+      const first = prev[0];
+      if (!first) return prev;
+      const curLens = first.lens.trim();
+      const nextLensText = curLens
+        ? curLens.includes(picked.name)
+          ? curLens
+          : `${curLens} + ${picked.name}`.slice(0, 120)
+        : picked.name;
+      const next = [{ ...first, lens: nextLensText }, ...prev.slice(1)];
+      syncTotalFromDrafts(next, nextExtra);
+      return next;
+    });
+    onToast(`تمت إضافة «${picked.name}» (${picked.price} ج.م)`);
+  };
+
+  const getMaxAllowedQtyForVariant = (variantId: string): number => {
+    const projected = branchProjectedVariants.find((v) => v.id === variantId);
+    const branchQty = projected
+      ? Math.max(0, Math.trunc(projected.qty))
+      : Math.max(0, Math.trunc(inventoryVariants.find((v) => v.id === variantId)?.qty ?? 0));
+    const sameDeductedBranch =
+      existingSaleLink?.state === 'deducted' &&
+      (existingSaleLink.branchId || DEFAULT_MAIN_BRANCH_ID) ===
+        (selectedBranchId || DEFAULT_MAIN_BRANCH_ID);
+    const alreadyDeducted = sameDeductedBranch
+      ? existingSaleLink.lines
+          .filter((l) => l.variantId === variantId)
+          .reduce((sum, l) => sum + Math.max(0, Math.trunc(l.qty)), 0)
+      : 0;
+    return branchQty + alreadyDeducted;
+  };
+
+  const getSelectedQtyAcrossDrafts = (variantId: string, excludeIdx?: number): number =>
+    glassesDrafts.reduce((sum, d, i) => {
+      if (i === excludeIdx || d.invVariantId !== variantId) return sum;
+      return sum + Math.max(1, Math.trunc(Number(d.invQty) || 1));
+    }, 0);
+
+  const handleAssignInventoryVariantToCard = (idx: number, variantId: string) => {
+    if (!variantId) {
+      updateDraftAt(idx, { invVariantId: undefined, invQty: 0 });
+      return;
+    }
+    const v =
+      branchProjectedVariants.find((item) => item.id === variantId) ||
+      inventoryVariants.find((item) => item.id === variantId);
+    if (!v) return;
+
+    const currentDraft = glassesDrafts[idx];
+    const desiredQty =
+      currentDraft?.invVariantId === v.id
+        ? Math.max(1, Math.trunc(Number(currentDraft.invQty) || 1)) + 1
+        : 1;
+    const otherQty = getSelectedQtyAcrossDrafts(v.id, idx);
+    const maxAllowed = getMaxAllowedQtyForVariant(v.id);
+
+    if (otherQty + desiredQty > maxAllowed) {
+      onToast(
+        `الرصيد غير كافٍ للشمبر ${v.modelName} (${v.colorName}): المتاح ${Math.max(0, maxAllowed - otherQty)}`
+      );
+      return;
+    }
+
+    const label = `${v.modelName} (${v.colorName})${desiredQty > 1 ? ` ×${desiredQty}` : ''}`.slice(0, 120);
+    const priceVal = Math.round((Number(v.price) || 0) * desiredQty * 100) / 100;
+
+    updateDraftAt(idx, {
+      invVariantId: v.id,
+      invQty: desiredQty,
+      frame: label,
+      ...(priceVal > 0 ? { framePrice: String(priceVal) } : {}),
+    });
+
+    const imgUrl = v.imageId && inventoryImages ? inventoryImages.get(v.imageId) : undefined;
+    if (imgUrl && (!photo || photoFromPriceList)) {
+      setPhoto(imgUrl);
+      setPhotoFromPriceList(true);
+    }
+    onToast(`تم ربط الشمبر من المخزون لنظارة #${idx + 1}: ${v.modelName} (${v.colorName})`);
+  };
+
+  const handleAdjustDraftInventoryQty = (idx: number, nextQty: number) => {
+    const draft = glassesDrafts[idx];
+    if (!draft?.invVariantId) return;
+    const v =
+      branchProjectedVariants.find((item) => item.id === draft.invVariantId) ||
+      inventoryVariants.find((item) => item.id === draft.invVariantId);
+    if (!v) return;
+
+    if (nextQty <= 0) {
+      updateDraftAt(idx, { invVariantId: undefined, invQty: 0 });
+      return;
+    }
+
+    const otherQty = getSelectedQtyAcrossDrafts(v.id, idx);
+    const maxAllowed = getMaxAllowedQtyForVariant(v.id);
+    if (otherQty + nextQty > maxAllowed) {
+      onToast(
+        `لا يمكن تجاوز الرصيد المتاح للشمبر ${v.modelName} (${v.colorName}): الحد الأقصى المتاح ${Math.max(0, maxAllowed - otherQty)}`
+      );
+      return;
+    }
+
+    const label = `${v.modelName} (${v.colorName})${nextQty > 1 ? ` ×${nextQty}` : ''}`.slice(0, 120);
+    const priceVal = Math.round((Number(v.price) || 0) * nextQty * 100) / 100;
+    updateDraftAt(idx, {
+      invQty: nextQty,
+      frame: label,
+      ...(priceVal > 0 ? { framePrice: String(priceVal) } : {}),
+    });
+  };
+
+  const handleInventoryBarcodeDetected = (code: string) => {
+    const targetIdx = scannerTargetIdx ?? 0;
+    setScannerTargetIdx(null);
+    const clean = code.trim().toUpperCase();
+    const matched = branchProjectedVariants.find(
+      (v) => v.barcode.toUpperCase() === clean || v.sku.toUpperCase() === clean
+    );
+    if (!matched) {
+      onToast(`لا يوجد شمبر نشط في المخزون بهذا الباركود: ${clean}`);
+      return;
+    }
+    handleAssignInventoryVariantToCard(targetIdx, matched.id);
+  };
+
+  const handleAddGlassesItem = () => {
+    if (glassesDrafts.length >= 15) {
+      onToast('الحد الأقصى 15 نظارة في الفاتورة الواحدة');
+      return;
+    }
+    setGlassesDrafts((prev) => [...prev, emptyDraft()]);
+  };
+
+  const handleRemoveGlassesItem = (idx: number) => {
+    if (glassesDrafts.length <= 1) return;
+    setGlassesDrafts((prev) => {
+      const next = prev.filter((_, i) => i !== idx);
+      syncTotalFromDrafts(next);
+      return next;
+    });
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (submittingRef.current) return;
+    const trimmedName = name.trim();
+    if (!trimmedName) {
+      onToast('اكتب اسم العميل أولاً');
+      return;
+    }
+
+    // Validate branch stock caps across all linked glasses cards before saving
+    const qtyByVariant = new Map<string, number>();
+    for (const d of glassesDrafts) {
+      if (!d.invVariantId) continue;
+      const q = Math.max(1, Math.trunc(Number(d.invQty) || 1));
+      qtyByVariant.set(d.invVariantId, (qtyByVariant.get(d.invVariantId) || 0) + q);
+    }
+
+    const selections: Array<{ variant: InvVariant; qty: number }> = [];
+    for (const [vid, reqQty] of qtyByVariant.entries()) {
+      const v =
+        branchProjectedVariants.find((item) => item.id === vid) ||
+        inventoryVariants.find((item) => item.id === vid);
+      if (!v) {
+        onToast('أحد الشمبرات المرتبطة غير موجود في المخزون');
+        return;
+      }
+      const maxAllowed = getMaxAllowedQtyForVariant(vid);
+      if (reqQty > maxAllowed) {
+        onToast(
+          `الرصيد غير كافٍ للشمبر ${v.modelName} (${v.colorName}): المطلوب ${reqQty} والمتاح ${maxAllowed}`
+        );
+        return;
+      }
+      selections.push({ variant: v, qty: reqQty });
+    }
+
+    const builtItems: InvoiceGlassesItem[] = glassesDrafts.map((d) => {
+      const showReading = d.usageType === 'distance_reading';
+      const rTuple: [string, string, string] = [
+        d.rs.trim() || '-',
+        d.rc.trim() || '-',
+        d.ra.trim() || '-',
+      ];
+      const lTuple: [string, string, string] = [
+        d.ls.trim() || '-',
+        d.lc.trim() || '-',
+        d.la.trim() || '-',
+      ];
+      const readingRTuple: [string, string, string] | null = showReading
+        ? [d.readingRs.trim() || '-', d.readingRc.trim() || '-', d.readingRa.trim() || '-']
+        : null;
+      const readingLTuple: [string, string, string] | null = showReading
+        ? [d.readingLs.trim() || '-', d.readingLc.trim() || '-', d.readingLa.trim() || '-']
+        : null;
+      const hasReadR = readingRTuple && hasRxTupleValues(readingRTuple);
+      const hasReadL = readingLTuple && hasRxTupleValues(readingLTuple);
+
+      return {
+        id: d.id,
+        frame: d.frame.trim().slice(0, 120),
+        lens: d.lens.trim().slice(0, 120),
+        framePrice: Math.max(0, Number(d.framePrice) || 0),
+        lensPrice: Math.max(0, Number(d.lensPrice) || 0),
+        usageType: d.usageType,
+        r: rTuple,
+        l: lTuple,
+        readingR: hasReadR ? readingRTuple : null,
+        readingL: hasReadL ? readingLTuple : null,
+        ...(d.add.trim() ? { add: d.add.trim().slice(0, 16) } : {}),
+        ...(d.ipd.trim() ? { ipd: d.ipd.trim().slice(0, 16) } : {}),
+        ...(d.invVariantId
+          ? {
+              invVariantId: d.invVariantId,
+              invQty: Math.max(1, Math.trunc(Number(d.invQty) || 1)),
+            }
+          : {}),
+      };
+    });
+
+    const summary = summarizeGlassesItems(builtItems);
+    const totalLensWithServices =
+      Math.round((summary.lensPrice + Math.max(0, servicesExtraTotal)) * 100) / 100;
+
+    const saleLines =
+      selections.length > 0 || Boolean(existingSaleLink)
+        ? buildSaleLinesFromVariantSelection(selections)
+        : undefined;
+
+    const shouldValidateCompleteNow =
+      Boolean(completeImmediately && !editingCustomer?.delivered) ||
+      Boolean(editingCustomer?.delivered);
+
+    if (shouldValidateCompleteNow) {
+      const candidateForValidation: CustomerRecord = {
+        id: editingCustomer?.id || 'pending_new',
+        name: trimmedName,
+        phone: phone.trim(),
+        frame: summary.frame,
+        lens: summary.lens,
+        framePrice: summary.framePrice,
+        lensPrice: totalLensWithServices,
+        total: Math.max(0, Number(total) || 0),
+        paid: Math.max(0, Number(paid) || 0),
+        photo,
+        date: editingCustomer?.date || new Date().toISOString(),
+        status: editingCustomer?.status ?? 0,
+        hist: editingCustomer?.hist || [],
+        delivered: Boolean(editingCustomer?.delivered),
+        tok: editingCustomer?.tok || 'pending',
+        pickupDate: editingCustomer?.pickupDate || '',
+        r: summary.r,
+        l: summary.l,
+        readingR: summary.readingR,
+        readingL: summary.readingL,
+        glassesItems: builtItems,
+        usageType: summary.usageType,
+      };
+      const frameCheck = validateFrameLinesAvailability({
+        customer: candidateForValidation,
+        variants: inventoryVariants,
+        branchStock,
+        branchId: selectedBranchId,
+        branches,
+        explicitLines: saleLines,
+        existingSaleLink,
+      });
+      if (!frameCheck.ok) {
+        onToast(frameCheck.shortageMessage || 'رصيد الشمبر غير كافٍ لإتمام الفاتورة');
+        return;
+      }
+      const lensCheck = evaluateAndPlanCustomerLensDeduction({
+        customer: candidateForValidation,
+        inventory: lensInventory,
+        previousLedgerEntry: editingCustomer ? existingLensLedger : null,
+        strictStockCheck: true,
+      });
+      if (lensCheck.blocked) {
+        onToast(lensCheck.shortageMessage || 'رصيد العدسات غير كافٍ لإتمام الفاتورة');
+        return;
+      }
+    }
+
+    submittingRef.current = true;
+    setIsSubmitting(true);
+    try {
+      await onSave(
+        {
+          id: editingCustomer?.id,
+          name: trimmedName,
+          phone: phone.trim(),
+          frame: summary.frame,
+          lens: summary.lens,
+          framePrice: summary.framePrice,
+          lensPrice: totalLensWithServices,
+          total: Math.max(0, Number(total) || 0),
+          paid: Math.max(0, Number(paid) || 0),
+          photo,
+          r: summary.r,
+          l: summary.l,
+          readingR: summary.readingR,
+          readingL: summary.readingL,
+          glassesItems: builtItems,
+          customerProfileId: selectedProfileId || editingCustomer?.customerProfileId,
+          familyId: linkedFamily?.id || selectedFamilyId || editingCustomer?.familyId,
+          familyRole: currentRoleInFamily || editingCustomer?.familyRole,
+          add: summary.add,
+          ipd: summary.ipd,
+          birthday: birthday.trim(),
+          usageType: summary.usageType,
+          ...(editingCustomer?.trackingPin ? { trackingPin: editingCustomer.trackingPin } : {}),
+          pickupDate: editingCustomer?.pickupDate || '',
+          completeImmediately: Boolean(completeImmediately && !editingCustomer?.delivered),
+        },
+        saleLines,
+        selectedBranchId
+      );
+    } finally {
+      submittingRef.current = false;
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="customer-modal-title"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-2.5 sm:p-4"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-2xl max-h-[93vh] overflow-y-auto rounded-3xl bg-white dark:bg-[#15232f] border border-slate-200 dark:border-slate-800 shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Modal Header */}
+        <div className="bg-gradient-to-br from-[#e8cf8b] via-[#c9a24b] to-[#a8832f] text-white px-5 py-4 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <Glasses className="w-7 h-7 shrink-0" />
+            <div className="min-w-0">
+              <h2 id="customer-modal-title" className="text-lg font-extrabold truncate">
+                {editingCustomer ? 'تعديل فاتورة العميل' : 'إنشاء فاتورة / عميل جديد'}
+              </h2>
+              <p className="text-xs opacity-90 flex items-center gap-1.5 mt-0.5 truncate">
+                <Calendar className="w-3.5 h-3.5 shrink-0" />
+                <span>{clockText}</span>
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="إغلاق النافذة"
+            className="min-h-[38px] min-w-[38px] rounded-xl bg-white/20 hover:bg-white/30 text-white grid place-items-center cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Form Body */}
+        <form onSubmit={handleSubmit} className="p-4 sm:p-5 space-y-4">
+          {/* Existing Individual Customer Picker (only for new invoice) */}
+          {!editingCustomer && customerProfiles.length > 0 && (
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-[#f3f9fd] dark:bg-[#1b3042]/65 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="invoice-existing-profile"
+                  className="text-xs font-extrabold text-[#1b3042] dark:text-[#e8cf8b] flex items-center gap-1.5"
+                >
+                  <User className="w-3.5 h-3.5 text-[#c9a24b]" />
+                  <span>اختيار عميل مسجل (أو اتركه لعميل جديد)</span>
+                </label>
+                {selectedProfileId && (
+                  <button
+                    type="button"
+                    onClick={() => handleSelectExistingProfile('')}
+                    className="text-[11px] font-bold text-[#8f6c1e] dark:text-[#e8cf8b] underline cursor-pointer"
+                  >
+                    عميل جديد
+                  </button>
+                )}
+              </div>
+              <select
+                id="invoice-existing-profile"
+                value={selectedProfileId}
+                onChange={(e) => handleSelectExistingProfile(e.target.value)}
+                className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-xs font-semibold focus:outline-none focus:border-[#c9a24b]"
+              >
+                <option value="">— عميل جديد غير مسجل —</option>
+                {customerProfiles.map((p) => {
+                  const fam = p.familyId ? families.find((f) => f.id === p.familyId) : null;
+                  return (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                      {p.phone ? ` · ${p.phone}` : ''}
+                      {fam ? ` (${fam.name})` : ''}
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+          )}
+
+          {/* Linked Family Info Card (stays strictly assigned to the selected individual) */}
+          {linkedFamily && (
+            <div className="rounded-2xl border border-[#c9a24b]/60 bg-[#fbf6ea] dark:bg-[#1a2936] p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="space-y-0.5 min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <Users className="w-4 h-4 text-[#c9a24b] shrink-0" />
+                    <span className="text-xs font-extrabold text-[#8f6c1e] dark:text-[#e8cf8b]">
+                      مرتبط بالعائلة: {linkedFamily.name}
+                    </span>
+                    {currentRoleInFamily && (
+                      <span className="px-2 py-0.5 rounded-md bg-white dark:bg-[#0d1722] border border-[#c9a24b]/40 text-[11px] font-bold text-[#8f6c1e] dark:text-[#e8cf8b]">
+                        {formatFamilyRelationshipLabel(currentRoleInFamily)}
+                      </span>
+                    )}
+                    {linkedFamily.primaryCustomerId === selectedProfileId && (
+                      <span className="px-2 py-0.5 rounded-md bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white text-[10px] font-bold inline-flex items-center gap-1">
+                        <Crown className="w-3 h-3" />
+                        <span>الأساسي</span>
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                    هذه الفاتورة مسجّلة باسم <strong>{name || 'العميل المحدد'}</strong> فقط دون دمجها مع فواتير باقي أفراد العائلة.
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setShowFamilyMembersViewer((v) => !v)}
+                    className="min-h-[34px] px-3 rounded-xl bg-white dark:bg-[#0d1722] border border-[#c9a24b]/60 text-[11px] font-bold text-[#8f6c1e] dark:text-[#e8cf8b] cursor-pointer"
+                  >
+                    {showFamilyMembersViewer
+                      ? 'إخفاء أفراد العائلة'
+                      : `عرض أفراد العائلة (${linkedFamilyMembers.length})`}
+                  </button>
+                  {selectedProfileId && onOpenProfileModal && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenProfileModal(selectedProfileId)}
+                      className="min-h-[34px] px-2.5 rounded-xl bg-[#1b3042] text-white text-[11px] font-bold cursor-pointer"
+                    >
+                      سجل العائلة
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {showFamilyMembersViewer && (
+                <div className="rounded-xl bg-white dark:bg-[#0d1722] border border-slate-200 dark:border-slate-700 p-2.5 space-y-1.5">
+                  <p className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                    أفراد العائلة الآخرون (للاطلاع فقط — الفاتورة تظل باسم العميل المختار):
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    {linkedFamilyMembers.map((m) => (
+                      <div
+                        key={m.profile.id}
+                        className="rounded-lg border border-slate-100 dark:border-slate-800 px-2.5 py-1.5 text-[11px] flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-bold text-slate-800 dark:text-slate-100 truncate">
+                            {m.profile.name} ({m.roleLabel})
+                          </div>
+                          <div className="text-slate-500 dark:text-slate-400 font-mono-num">
+                            {m.profile.phone || 'بدون هاتف'} · {m.finances.invoiceCount} فاتورة
+                          </div>
+                        </div>
+                        {m.isPrimary && (
+                          <Crown className="w-3.5 h-3.5 text-[#c9a24b] shrink-0" />
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Individual Info */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div>
+              <label
+                htmlFor="cust-name"
+                className="text-xs font-semibold text-slate-600 dark:text-slate-300 flex items-center gap-1.5 mb-1"
+              >
+                <User className="w-3.5 h-3.5 text-[#c9a24b]" />
+                <span>اسم العميل *</span>
+              </label>
+              <input
+                id="cust-name"
+                required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                className="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-sm focus:outline-none focus:border-[#c9a24b]"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="cust-phone"
+                className="text-xs font-semibold text-slate-600 dark:text-slate-300 flex items-center gap-1.5 mb-1"
+              >
+                <Phone className="w-3.5 h-3.5 text-[#c9a24b]" />
+                <span>رقم الهاتف (لواتساب المتابعة)</span>
+              </label>
+              <input
+                id="cust-phone"
+                type="tel"
+                inputMode="tel"
+                dir="ltr"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                className="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-sm text-right font-mono-num focus:outline-none focus:border-[#c9a24b]"
+              />
+            </div>
+          </div>
+
+          {/* Glasses Builder (supports 1 or multiple glasses & mixed usage types in one invoice) */}
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-extrabold text-[#1b3042] dark:text-[#e8cf8b] flex items-center gap-1.5">
+                <Glasses className="w-4 h-4 text-[#c9a24b]" />
+                <span>النظارات والمقاسات ({glassesDrafts.length})</span>
+              </h3>
+              <button
+                type="button"
+                onClick={handleAddGlassesItem}
+                className="min-h-[36px] px-3 rounded-xl bg-[#e3f2fb] dark:bg-[#1b3042] hover:border-[#c9a24b] border border-[#c9a24b]/40 text-xs font-bold text-[#1b3042] dark:text-[#e8cf8b] inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5 text-[#c9a24b]" />
+                <span>إضافة نظارة أخرى</span>
+              </button>
+            </div>
+
+            {glassesDrafts.map((item, idx) => {
+              const itemSubtotal = calculateAutoTotal(item.framePrice, item.lensPrice);
+              const showReadingRx = item.usageType === 'distance_reading';
+              return (
+                <div
+                  key={item.id}
+                  data-testid={`glasses-item-${idx}`}
+                  className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-[#f3f9fd]/50 dark:bg-[#0d1722]/55 p-3.5 space-y-3.5"
+                >
+                  {/* Glasses Header */}
+                  <div className="flex items-center justify-between gap-2 border-b border-slate-200/80 dark:border-slate-800 pb-2">
+                    <div className="flex items-center gap-2">
+                      <span className="px-2.5 py-0.5 rounded-lg bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white text-xs font-extrabold">
+                        نظارة #{idx + 1}
+                      </span>
+                      {item.usageType && (
+                        <span className="text-xs font-bold text-[#8f6c1e] dark:text-[#e8cf8b]">
+                          {USAGE_TYPE_LABELS[item.usageType]}
+                        </span>
+                      )}
+                      {itemSubtotal > 0 && (
+                        <span className="text-xs font-bold text-slate-600 dark:text-slate-300 tabular-nums">
+                          · {itemSubtotal} ج.م
+                        </span>
+                      )}
+                    </div>
+                    {glassesDrafts.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveGlassesItem(idx)}
+                        className="min-h-[30px] px-2.5 rounded-lg border border-rose-200 dark:border-rose-900/50 text-rose-600 dark:text-rose-400 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>حذف النظارة</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Frame + Lens + Prices */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-2">
+                      <div>
+                        <label
+                          htmlFor={idx === 0 ? 'cust-frame' : `cust-frame-${idx}`}
+                          className="text-xs font-semibold text-slate-600 dark:text-slate-300 block mb-1"
+                        >
+                          نوع الشمبر
+                        </label>
+                        <input
+                          id={idx === 0 ? 'cust-frame' : `cust-frame-${idx}`}
+                          list={framePriceItems.length > 0 ? 'saved-frames-datalist' : undefined}
+                          value={item.frame}
+                          onChange={(e) => handleFrameNameChange(idx, e.target.value)}
+                          className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-sm focus:outline-none focus:border-[#c9a24b]"
+                        />
+                        {framePriceItems.length > 0 && (
+                          <select
+                            aria-label={`اختيار شمبر من قائمة الأسعار لنظارة ${idx + 1}`}
+                            value=""
+                            onChange={(e) => handlePickFrameFromPriceList(idx, e.target.value)}
+                            className="mt-1.5 w-full min-h-[34px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#e3f2fb]/70 dark:bg-[#1b3042] text-xs font-semibold text-[#8f6c1e] dark:text-[#e8cf8b] focus:outline-none focus:border-[#c9a24b]"
+                          >
+                            <option value="">— اختر شمبر من قائمة الأسعار —</option>
+                            {framePriceItems.map((pi) => (
+                              <option key={pi.id} value={pi.id}>
+                                {pi.name} ({pi.price} ج.م){pi.photo ? ' · بصورة' : ''}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor={idx === 0 ? 'cust-frame-price' : `cust-frame-price-${idx}`}
+                          className="text-xs font-semibold text-slate-600 dark:text-slate-300 block mb-1"
+                        >
+                          سعر الشمبر (جنيه)
+                        </label>
+                        <input
+                          id={idx === 0 ? 'cust-frame-price' : `cust-frame-price-${idx}`}
+                          type="number"
+                          min="0"
+                          step="any"
+                          value={item.framePrice}
+                          onChange={(e) => updateDraftAt(idx, { framePrice: e.target.value })}
+                          className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-sm tabular-nums focus:outline-none focus:border-[#c9a24b]"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      <div>
+                        <label
+                          htmlFor={idx === 0 ? 'cust-lens' : `cust-lens-${idx}`}
+                          className="text-xs font-semibold text-slate-600 dark:text-slate-300 block mb-1"
+                        >
+                          نوع العدسات
+                        </label>
+                        <input
+                          id={idx === 0 ? 'cust-lens' : `cust-lens-${idx}`}
+                          value={item.lens}
+                          onChange={(e) => updateDraftAt(idx, { lens: e.target.value })}
+                          className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-sm focus:outline-none focus:border-[#c9a24b]"
+                        />
+                        {lensInventory && lensInventory.sheetOrder.some((id) => lensInventory.sheets[id]) && (
+                          <select
+                            aria-label={`اختيار نوع العدسة من المخزن لنظارة ${idx + 1}`}
+                            value={lensInventory.sheetOrder.some((id) => lensInventory.sheets[id]?.name === item.lens) ? item.lens : ''}
+                            onChange={(e) => {
+                              const selectedSheet = lensInventory.sheetOrder
+                                .map((id) => lensInventory.sheets[id])
+                                .find((sheet) => sheet?.name === e.target.value);
+                              if (selectedSheet) updateDraftAt(idx, { lens: selectedSheet.name });
+                            }}
+                            className="mt-1.5 w-full min-h-[36px] px-2.5 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/20 text-xs font-semibold text-emerald-800 dark:text-emerald-200 focus:outline-none focus:border-emerald-500"
+                          >
+                            <option value="">— اختر نوع العدسة من صفحات المخزن —</option>
+                            {lensInventory.sheetOrder.map((sheetId) => {
+                              const sheet = lensInventory.sheets[sheetId];
+                              if (!sheet) return null;
+                              const available = Object.values(sheet.q).reduce((sum, qty) => sum + Math.max(0, Number(qty) || 0), 0);
+                              return (
+                                <option key={sheet.id} value={sheet.name}>
+                                  {sheet.name} · {available} قطعة متاحة
+                                </option>
+                              );
+                            })}
+                          </select>
+                        )}
+                        {lensPriceItems.length > 0 && (
+                          <select
+                            aria-label={`اختيار سعر العدسات من قائمة الأسعار لنظارة ${idx + 1}`}
+                            value=""
+                            onChange={(e) => handlePickLensFromPriceList(idx, e.target.value)}
+                            className="mt-1.5 w-full min-h-[34px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#e3f2fb]/70 dark:bg-[#1b3042] text-xs font-semibold text-[#8f6c1e] dark:text-[#e8cf8b] focus:outline-none focus:border-[#c9a24b]"
+                          >
+                            <option value="">— اختيار سعر من قائمة الأسعار —</option>
+                            {lensPriceItems.map((pi) => (
+                              <option key={pi.id} value={pi.id}>
+                                {pi.name} ({pi.price} ج.م)
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor={idx === 0 ? 'cust-lens-price' : `cust-lens-price-${idx}`}
+                          className="text-xs font-semibold text-slate-600 dark:text-slate-300 block mb-1"
+                        >
+                          سعر العدسات (جنيه)
+                        </label>
+                        <input
+                          id={idx === 0 ? 'cust-lens-price' : `cust-lens-price-${idx}`}
+                          type="number"
+                          min="0"
+                          step="any"
+                          value={item.lensPrice}
+                          onChange={(e) => updateDraftAt(idx, { lensPrice: e.target.value })}
+                          className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-sm tabular-nums focus:outline-none focus:border-[#c9a24b]"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Per-Glasses Inventory Frame Linking (supports all glasses items in invoice) */}
+                  {inventoryVariants.length > 0 && (
+                    <div className="rounded-xl border border-[#c9a24b]/50 bg-[#fbf6ea] dark:bg-[#1a2936] p-2.5 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-[#8f6c1e] dark:text-[#e8cf8b] inline-flex items-center gap-1">
+                          <Package className="w-3.5 h-3.5" />
+                          <span>ربط شمبر من المخزون (نظارة #{idx + 1} · اختياري)</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setScannerTargetIdx(idx)}
+                          className="text-[11px] font-bold text-[#8f6c1e] dark:text-[#e8cf8b] inline-flex items-center gap-1 cursor-pointer hover:underline"
+                        >
+                          <Camera className="w-3 h-3" />
+                          <span>مسح باركود</span>
+                        </button>
+                      </div>
+
+                      {idx === 0 && activeBranches.length > 1 && (
+                        <div className="flex items-center gap-2">
+                          <label
+                            htmlFor="cust-inv-branch"
+                            className="text-[11px] font-bold text-[#8f6c1e] dark:text-[#e8cf8b] whitespace-nowrap"
+                          >
+                            الفرع:
+                          </label>
+                          <select
+                            id="cust-inv-branch"
+                            aria-label="فرع الخصم من المخزون"
+                            value={selectedBranchId}
+                            onChange={(e) => setSelectedBranchId(e.target.value)}
+                            className="flex-1 min-h-[34px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-xs font-semibold"
+                          >
+                            {activeBranches.map((b) => (
+                              <option key={b.id} value={b.id}>
+                                [{b.code}] {getBranchDisplayName(b, 'ar')}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+
+                      {idx === 0 && existingSaleLink?.state === 'deducted' && (
+                        <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                          تم خصم المخزون عند التسليم ({existingSaleLink.lines.map((l) => `${l.modelName} ${l.colorName} ×${l.qty}`).join(' · ')}) — يمكنك التعديل وسيتم تسوية الفرق تلقائياً عند الحفظ.
+                        </p>
+                      )}
+                      {idx === 0 && existingSaleLink?.state === 'shortfall' && (
+                        <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                          يوجد عجز مخزون سابق ({existingSaleLink.shortfallNote || 'عدّل الشمبر أو الكمية للمتابعة'}).
+                        </p>
+                      )}
+                      {idx === 0 && existingSaleLink?.state === 'cancelled' && (
+                        <p className="text-[11px] font-semibold text-slate-500">
+                          تم إلغاء ربط المخزون سابقاً — اختيار شمبر جديد سيعيد ربط الفاتورة.
+                        </p>
+                      )}
+
+                      <div className="relative">
+                        <Search className="w-3.5 h-3.5 text-[#c9a24b] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="search"
+                          value={variantSearchByIdx[idx] || ''}
+                          onChange={(e) =>
+                            setVariantSearchByIdx((prev) => ({
+                              ...prev,
+                              [idx]: e.target.value,
+                            }))
+                          }
+                          placeholder="بحث برقم الكود (SKU) أو الباركود أو اسم الموديل..."
+                          aria-label={`بحث في المخزون لنظارة ${idx + 1}`}
+                          className="w-full min-h-[34px] pr-8 pl-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-xs focus:outline-none focus:border-[#c9a24b]"
+                        />
+                      </div>
+
+                      <select
+                        aria-label={`اختيار شمبر من المخزون للنظارة ${idx + 1}`}
+                        value={item.invVariantId || ''}
+                        onChange={(e) => handleAssignInventoryVariantToCard(idx, e.target.value)}
+                        className="w-full min-h-[36px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-xs font-semibold"
+                      >
+                        <option value="">— اختر شمبر/لون من المخزون —</option>
+                        {branchProjectedVariants
+                          .filter((v) => {
+                            const q = (variantSearchByIdx[idx] || '').trim().toLowerCase();
+                            if (!q) return true;
+                            if (item.invVariantId === v.id) return true;
+                            return (
+                              v.modelName.toLowerCase().includes(q) ||
+                              v.colorName.toLowerCase().includes(q) ||
+                              v.sku.toLowerCase().includes(q) ||
+                              v.barcode.toLowerCase().includes(q) ||
+                              v.id.toLowerCase().includes(q)
+                            );
+                          })
+                          .map((v) => {
+                            const maxAllowed = getMaxAllowedQtyForVariant(v.id);
+                            const otherUsed = getSelectedQtyAcrossDrafts(v.id, idx);
+                            const remaining = Math.max(0, maxAllowed - otherUsed);
+                            const isCurrent = item.invVariantId === v.id;
+                            return (
+                              <option key={v.id} value={v.id} disabled={remaining <= 0 && !isCurrent}>
+                                {v.modelName} · {v.colorName} ({v.sku} · {v.barcode} · متاح {remaining} · {v.price} ج.م)
+                              </option>
+                            );
+                          })}
+                      </select>
+
+                      {item.invVariantId && (() => {
+                        const linkedVar =
+                          branchProjectedVariants.find((v) => v.id === item.invVariantId) ||
+                          inventoryVariants.find((v) => v.id === item.invVariantId);
+                        if (!linkedVar) return null;
+                        const curQty = Math.max(1, Math.trunc(Number(item.invQty) || 1));
+                        const maxForCard = Math.max(
+                          0,
+                          getMaxAllowedQtyForVariant(linkedVar.id) -
+                            getSelectedQtyAcrossDrafts(linkedVar.id, idx)
+                        );
+                        return (
+                          <div className="flex items-center justify-between gap-2 text-[11px] bg-white dark:bg-[#0d1722] rounded-lg px-2 py-1.5 border border-slate-200 dark:border-slate-700">
+                            <span className="font-bold truncate">
+                              {linkedVar.modelName} · {linkedVar.colorName}
+                              <span className="text-slate-400 font-normal ms-1.5">
+                                (الحد المتاح: {maxForCard})
+                              </span>
+                            </span>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                aria-label={`إنقاص كمية ${linkedVar.modelName} ${linkedVar.colorName}`}
+                                onClick={() => handleAdjustDraftInventoryQty(idx, curQty - 1)}
+                                className="w-6 h-6 rounded border border-slate-200 dark:border-slate-700 grid place-items-center cursor-pointer"
+                              >
+                                <Minus className="w-3 h-3" />
+                              </button>
+                              <span className="font-bold tabular-nums px-1.5">{curQty}</span>
+                              <button
+                                type="button"
+                                aria-label={`زيادة كمية ${linkedVar.modelName} ${linkedVar.colorName}`}
+                                disabled={curQty >= maxForCard}
+                                onClick={() => handleAdjustDraftInventoryQty(idx, curQty + 1)}
+                                className="w-6 h-6 rounded border border-slate-200 dark:border-slate-700 grid place-items-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                              >
+                                <Plus className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={`إزالة ${linkedVar.modelName} ${linkedVar.colorName}`}
+                                onClick={() => handleAdjustDraftInventoryQty(idx, 0)}
+                                className="w-6 h-6 rounded text-rose-600 grid place-items-center cursor-pointer"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })()}
+                    </div>
+                  )}
+
+                  {/* 3-Option Usage Selector */}
+                  <div className="rounded-xl bg-white dark:bg-[#15232f] border border-slate-200 dark:border-slate-700 p-3">
+                    <span className="text-xs font-bold text-[#8f6c1e] dark:text-[#e8cf8b] block mb-2">
+                      نوع النظارة / الاستخدام
+                    </span>
+                    <div
+                      role="group"
+                      aria-label={`نوع الاستخدام للنظارة ${idx + 1}`}
+                      className="grid grid-cols-1 sm:grid-cols-3 gap-2"
+                    >
+                      {(
+                        [
+                          { id: 'distance', label: 'مسافات' },
+                          { id: 'reading', label: 'قراءة' },
+                          { id: 'distance_reading', label: 'مسافات وقراءة' },
+                        ] as const
+                      ).map((option) => {
+                        const active = item.usageType === option.id;
+                        return (
+                          <button
+                            key={option.id}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() =>
+                              updateDraftAt(idx, {
+                                usageType: active ? '' : option.id,
+                              })
+                            }
+                            className={`min-h-[40px] px-3 rounded-xl border text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                              active
+                                ? 'bg-gradient-to-br from-[#d9b65c] to-[#a8832f] border-[#a8832f] text-white shadow-sm'
+                                : 'bg-[#f3f9fd] dark:bg-[#0d1722] border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-[#c9a24b]'
+                            }`}
+                          >
+                            {active && <Check className="w-4 h-4 shrink-0" />}
+                            <span>{option.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Primary / Distance Prescription (R & L) */}
+                  <div className="space-y-2.5">
+                    {showReadingRx && (
+                      <div className="flex items-center justify-between gap-2 px-1">
+                        <span className="text-xs font-extrabold text-[#1b3042] dark:text-[#e8cf8b]">
+                          مقاس المسافات (Distance)
+                        </span>
+                      </div>
+                    )}
+
+                    {/* Right Eye */}
+                    <div className="rounded-xl bg-white dark:bg-[#15232f] border border-slate-200 dark:border-slate-700 p-3">
+                      <div className="flex items-center gap-2 mb-2 font-bold text-xs text-[#8f6c1e] dark:text-[#e8cf8b]">
+                        <span className="w-5 h-5 rounded-full bg-[#c9a24b] text-white text-[11px] grid place-items-center">
+                          R
+                        </span>
+                        <span>
+                          {showReadingRx ? 'العين اليمين — مسافات' : 'العين اليمين'}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-2" dir="ltr">
+                        {(
+                          [
+                            ['r-sph', 'SPH', item.rs, 'rs'],
+                            ['r-cyl', 'CYL', item.rc, 'rc'],
+                            ['r-axis', 'AXIS', item.ra, 'ra'],
+                          ] as const
+                        ).map(([suffix, lbl, val, field]) => {
+                          const inputId = idx === 0 ? suffix : `${suffix}-${idx}`;
+                          return (
+                            <div key={inputId}>
+                              <label
+                                htmlFor={inputId}
+                                className="block text-center text-[11px] font-bold text-[#8f6c1e] dark:text-[#e8cf8b] mb-1"
+                              >
+                                {lbl}
+                              </label>
+                              <input
+                                id={inputId}
+                                value={val}
+                                onChange={(e) => updateDraftAt(idx, { [field]: e.target.value })}
+                                className="w-full min-h-[38px] px-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#f3f9fd]/50 dark:bg-[#0d1722] text-center font-mono-num text-sm focus:outline-none focus:border-[#c9a24b]"
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
+                      <div className="mt-2">
+                        <EyeLensStatusBadge
+                          eye="R"
+                          tuple={[item.rs.trim() || '-', item.rc.trim() || '-', item.ra.trim() || '-']}
+                          inventory={lensInventory}
+                          preferredLensName={item.lens}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Left Eye */}
+                    <div className="rounded-xl bg-white dark:bg-[#15232f] border border-slate-200 dark:border-slate-700 p-3">
+                      <div className="flex items-center gap-2 mb-2 font-bold text-xs text-[#8f6c1e] dark:text-[#e8cf8b]">
+                        <span className="w-5 h-5 rounded-full bg-[#c9a24b] text-white text-[11px] grid place-items-center">
+                          L
+                        </span>
+                        <span>
+                          {showReadingRx ? 'العين الشمال — مسافات' : 'العين الشمال'}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-2" dir="ltr">
+                        {(
+                          [
+                            ['l-sph', 'SPH', item.ls, 'ls'],
+                            ['l-cyl', 'CYL', item.lc, 'lc'],
+                            ['l-axis', 'AXIS', item.la, 'la'],
+                          ] as const
+                        ).map(([suffix, lbl, val, field]) => {
+                          const inputId = idx === 0 ? suffix : `${suffix}-${idx}`;
+                          return (
+                            <div key={inputId}>
+                              <label
+                                htmlFor={inputId}
+                                className="block text-center text-[11px] font-bold text-[#8f6c1e] dark:text-[#e8cf8b] mb-1"
+                              >
+                                {lbl}
+                              </label>
+                              <input
+                                id={inputId}
+                                value={val}
+                                onChange={(e) => updateDraftAt(idx, { [field]: e.target.value })}
+                                className="w-full min-h-[38px] px-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#f3f9fd]/50 dark:bg-[#0d1722] text-center font-mono-num text-sm focus:outline-none focus:border-[#c9a24b]"
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <div className="mt-2.5 flex flex-wrap items-center justify-end gap-2.5" dir="ltr">
+                        <div className="w-24 sm:w-28">
+                          <label
+                            htmlFor={idx === 0 ? 'l-add' : `l-add-${idx}`}
+                            className="block text-center text-[11px] font-bold text-[#8f6c1e] dark:text-[#e8cf8b] mb-1"
+                          >
+                            ADD
+                          </label>
+                          <input
+                            id={idx === 0 ? 'l-add' : `l-add-${idx}`}
+                            maxLength={16}
+                            placeholder="+0.00"
+                            value={item.add}
+                            onChange={(e) => updateDraftAt(idx, { add: e.target.value })}
+                            className="w-full min-h-[36px] px-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#f3f9fd]/50 dark:bg-[#0d1722] text-center font-mono-num text-xs focus:outline-none focus:border-[#c9a24b]"
+                          />
+                        </div>
+                        <div className="w-24 sm:w-28">
+                          <label
+                            htmlFor={idx === 0 ? 'l-ipd' : `l-ipd-${idx}`}
+                            className="block text-center text-[11px] font-bold text-[#8f6c1e] dark:text-[#e8cf8b] mb-1"
+                          >
+                            IPD
+                          </label>
+                          <input
+                            id={idx === 0 ? 'l-ipd' : `l-ipd-${idx}`}
+                            maxLength={16}
+                            placeholder="62"
+                            value={item.ipd}
+                            onChange={(e) => updateDraftAt(idx, { ipd: e.target.value })}
+                            className="w-full min-h-[36px] px-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#f3f9fd]/50 dark:bg-[#0d1722] text-center font-mono-num text-xs focus:outline-none focus:border-[#c9a24b]"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="mt-2">
+                        <EyeLensStatusBadge
+                          eye="L"
+                          tuple={[item.ls.trim() || '-', item.lc.trim() || '-', item.la.trim() || '-']}
+                          inventory={lensInventory}
+                          preferredLensName={item.lens}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Separate Reading Prescription (shown when Distance + Reading is active) */}
+                  {showReadingRx && (
+                    <div
+                      data-testid={`reading-rx-section-${idx}`}
+                      className="rounded-2xl border border-[#c9a24b]/60 bg-[#fbf6ea] dark:bg-[#1a2936] p-3 space-y-2.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-extrabold text-[#8f6c1e] dark:text-[#e8cf8b]">
+                          مقاس القراءة (Reading — منفصل)
+                        </span>
+                        <span className="text-[11px] text-slate-600 dark:text-slate-300">
+                          يُحفظ بشكل مستقل للعين اليمين والشمال
+                        </span>
+                      </div>
+
+                      {/* Reading Right Eye */}
+                      <div className="rounded-xl bg-white dark:bg-[#0d1722] border border-slate-200 dark:border-slate-700 p-2.5">
+                        <div className="flex items-center gap-2 mb-2 font-bold text-xs text-[#8f6c1e] dark:text-[#e8cf8b]">
+                          <span className="w-5 h-5 rounded-full bg-[#1b3042] text-[#e8cf8b] text-[11px] grid place-items-center">
+                            R
+                          </span>
+                          <span>العين اليمين — قراءة</span>
+                        </div>
+                        <div className="grid grid-cols-3 gap-2" dir="ltr">
+                          {(
+                            [
+                              ['reading-r-sph', 'SPH', item.readingRs, 'readingRs'],
+                              ['reading-r-cyl', 'CYL', item.readingRc, 'readingRc'],
+                              ['reading-r-axis', 'AXIS', item.readingRa, 'readingRa'],
+                            ] as const
+                          ).map(([suffix, lbl, val, field]) => {
+                            const inputId = idx === 0 ? suffix : `${suffix}-${idx}`;
+                            return (
+                              <div key={inputId}>
+                                <label
+                                  htmlFor={inputId}
+                                  className="block text-center text-[11px] font-bold text-[#8f6c1e] dark:text-[#e8cf8b] mb-1"
+                                >
+                                  {lbl}
+                                </label>
+                                <input
+                                  id={inputId}
+                                  value={val}
+                                  onChange={(e) => updateDraftAt(idx, { [field]: e.target.value })}
+                                  className="w-full min-h-[38px] px-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#f3f9fd]/50 dark:bg-[#15232f] text-center font-mono-num text-sm focus:outline-none focus:border-[#c9a24b]"
+                                />
+                              </div>
+                            );
+                          })}
+                        </div>
+                        <div className="mt-2">
+                          <EyeLensStatusBadge
+                            eye="R"
+                            tuple={[
+                              item.readingRs.trim() || '-',
+                              item.readingRc.trim() || '-',
+                              item.readingRa.trim() || '-',
+                            ]}
+                            inventory={lensInventory}
+                            preferredLensName={item.lens}
+                          />
+                        </div>
+                      </div>
+
+                      {/* Reading Left Eye */}
+                      <div className="rounded-xl bg-white dark:bg-[#0d1722] border border-slate-200 dark:border-slate-700 p-2.5">
+                        <div className="flex items-center gap-2 mb-2 font-bold text-xs text-[#8f6c1e] dark:text-[#e8cf8b]">
+                          <span className="w-5 h-5 rounded-full bg-[#1b3042] text-[#e8cf8b] text-[11px] grid place-items-center">
+                            L
+                          </span>
+                          <span>العين الشمال — قراءة</span>
+                        </div>
+                        <div className="grid grid-cols-3 gap-2" dir="ltr">
+                          {(
+                            [
+                              ['reading-l-sph', 'SPH', item.readingLs, 'readingLs'],
+                              ['reading-l-cyl', 'CYL', item.readingLc, 'readingLc'],
+                              ['reading-l-axis', 'AXIS', item.readingLa, 'readingLa'],
+                            ] as const
+                          ).map(([suffix, lbl, val, field]) => {
+                            const inputId = idx === 0 ? suffix : `${suffix}-${idx}`;
+                            return (
+                              <div key={inputId}>
+                                <label
+                                  htmlFor={inputId}
+                                  className="block text-center text-[11px] font-bold text-[#8f6c1e] dark:text-[#e8cf8b] mb-1"
+                                >
+                                  {lbl}
+                                </label>
+                                <input
+                                  id={inputId}
+                                  value={val}
+                                  onChange={(e) => updateDraftAt(idx, { [field]: e.target.value })}
+                                  className="w-full min-h-[38px] px-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#f3f9fd]/50 dark:bg-[#15232f] text-center font-mono-num text-sm focus:outline-none focus:border-[#c9a24b]"
+                                />
+                              </div>
+                            );
+                          })}
+                        </div>
+                        <div className="mt-2">
+                          <EyeLensStatusBadge
+                            eye="L"
+                            tuple={[
+                              item.readingLs.trim() || '-',
+                              item.readingLc.trim() || '-',
+                              item.readingLa.trim() || '-',
+                            ]}
+                            inventory={lensInventory}
+                            preferredLensName={item.lens}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {framePriceItems.length > 0 && (
+            <datalist id="saved-frames-datalist">
+              {framePriceItems.map((pi) => (
+                <option key={pi.id} value={pi.name} />
+              ))}
+            </datalist>
+          )}
+
+          {/* Optional Service & Price List Helper */}
+          {servicePriceItems.length > 0 && (
+            <div>
+              <label
+                htmlFor="cust-service-ref"
+                className="text-xs font-semibold text-slate-600 dark:text-slate-300 flex items-center gap-1.5 mb-1"
+              >
+                <Tag className="w-3.5 h-3.5 text-[#c9a24b]" />
+                <span>إضافة خدمة أو صيانة من قائمة الأسعار (اختياري)</span>
+              </label>
+              <select
+                id="cust-service-ref"
+                aria-label="إضافة خدمة من قائمة الأسعار"
+                value=""
+                onChange={(e) => handlePickServiceFromPriceList(e.target.value)}
+                className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#f3f9fd] dark:bg-[#1b3042] text-xs font-semibold text-[#8f6c1e] dark:text-[#e8cf8b] focus:outline-none focus:border-[#c9a24b]"
+              >
+                <option value="">— اختر خدمة لإضافتها تلقائياً إلى السعر —</option>
+                {servicePriceItems.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name} (+{item.price} ج.م)
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {priceItems.length === 0 && onOpenPriceList && (
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#f3f9fd] dark:bg-[#1b3042]/60 px-3 py-2 text-xs text-slate-600 dark:text-slate-300">
+              <span>أضف أسعار الشمبرات والعدسات في «قائمة الأسعار» لاستخدامها كمرجع سريع هنا.</span>
+              <button
+                type="button"
+                onClick={onOpenPriceList}
+                className="font-bold text-[#8f6c1e] dark:text-[#e8cf8b] underline whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                فتح قائمة الأسعار
+              </button>
+            </div>
+          )}
+
+          {/* Financial Totals & Payment */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+            <div>
+              <label
+                htmlFor="cust-total"
+                className="text-xs font-semibold text-slate-600 dark:text-slate-300 block mb-1"
+              >
+                المبلغ الكلي (جنيه)
+              </label>
+              <input
+                id="cust-total"
+                type="number"
+                min="0"
+                step="any"
+                value={total}
+                onChange={(e) => setTotal(e.target.value)}
+                className="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-sm font-bold tabular-nums focus:outline-none focus:border-[#c9a24b]"
+              />
+              {(glassesDrafts.some((d) => d.framePrice.trim() !== '' || d.lensPrice.trim() !== '') ||
+                servicesExtraTotal > 0) && (
+                <p className="text-[11px] text-[#8f6c1e] dark:text-[#e8cf8b] mt-1 tabular-nums">
+                  {servicesExtraTotal > 0
+                    ? `يحسب تلقائياً من جميع النظارات + خدمات إضافية (${servicesExtraTotal} ج.م)`
+                    : 'يحسب تلقائياً من جميع النظارات والخدمات'}
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label
+                htmlFor="cust-paid"
+                className="text-xs font-semibold text-slate-600 dark:text-slate-300 block mb-1"
+              >
+                المبلغ المدفوع (جنيه)
+              </label>
+              <input
+                id="cust-paid"
+                type="number"
+                min="0"
+                step="any"
+                value={paid}
+                onChange={(e) => setPaid(e.target.value)}
+                className="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-sm tabular-nums focus:outline-none focus:border-[#c9a24b]"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="cust-rest"
+                className="text-xs font-semibold text-slate-600 dark:text-slate-300 block mb-1"
+              >
+                الباقي
+              </label>
+              <input
+                id="cust-rest"
+                readOnly
+                value={rest}
+                className="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#e3f2fb] dark:bg-[#1b3042] text-sm font-bold tabular-nums"
+              />
+            </div>
+          </div>
+
+          {/* Birthday & Frame Photo */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-start">
+            <div>
+              <label
+                htmlFor="l-birthday"
+                className="text-xs font-semibold text-slate-600 dark:text-slate-300 block mb-1"
+              >
+                عيد الميلاد (اختياري)
+              </label>
+              <input
+                id="l-birthday"
+                type="date"
+                value={birthday}
+                onChange={(e) => setBirthday(e.target.value)}
+                className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-sm font-mono-num focus:outline-none focus:border-[#c9a24b]"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="cust-photo"
+                className="text-xs font-semibold text-slate-600 dark:text-slate-300 block mb-1"
+              >
+                صورة الشمبر (اختياري)
+              </label>
+              <input
+                id="cust-photo"
+                type="file"
+                accept="image/*"
+                onChange={(e) => void handlePhotoChange(e)}
+                className="w-full text-xs file:ml-3 file:py-2 file:px-3.5 file:rounded-lg file:border-0 file:bg-[#e3f2fb] dark:file:bg-[#1b3042] file:text-[#8f6c1e] dark:file:text-[#e8cf8b] file:font-semibold file:cursor-pointer"
+              />
+              {photo && (
+                <div className="mt-2 relative inline-block">
+                  <img
+                    src={photo}
+                    alt="معاينة الشمبر"
+                    referrerPolicy="no-referrer"
+                    className="max-h-32 rounded-xl border border-slate-200 dark:border-slate-700 object-contain"
+                  />
+                  {photoFromPriceList && (
+                    <p className="mt-1 text-[11px] font-semibold text-[#8f6c1e] dark:text-[#e8cf8b]">
+                      صورة تلقائية من قائمة الأسعار
+                    </p>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPhoto('');
+                      setPhotoFromPriceList(false);
+                    }}
+                    className="mt-1 block text-xs text-rose-600 dark:text-rose-400 underline cursor-pointer"
+                  >
+                    إزالة الصورة
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Immediate Invoice Completion & Inventory Deduction Option */}
+          {!editingCustomer?.delivered && (
+            <div className="rounded-2xl border border-[#c9a24b]/60 bg-[#fbf6ea] dark:bg-[#1a2936] p-3.5 space-y-2">
+              <label
+                htmlFor="cust-complete-immediately"
+                className="flex items-start gap-2.5 cursor-pointer select-none"
+              >
+                <input
+                  id="cust-complete-immediately"
+                  type="checkbox"
+                  checked={completeImmediately}
+                  onChange={(e) => setCompleteImmediately(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 accent-[#a8832f] cursor-pointer"
+                />
+                <div className="space-y-0.5">
+                  <span className="text-xs sm:text-sm font-extrabold text-[#8f6c1e] dark:text-[#e8cf8b] block">
+                    إتمام الفاتورة وتسليم النظارة الآن (خصم المخزون فوراً)
+                  </span>
+                  <span className="text-[11px] text-slate-600 dark:text-slate-300 block">
+                    عند التفعيل يتم إتمام الفاتورة وتسويتها وخصم الشمبر والعدسات مباشرة عند الحفظ بعد التحقق من الرصيد؛ وعند تركها غير مفعّلة تُحفظ قيد التجهيز ويتم الخصم عند الضغط على «استلام النظارة».
+                  </span>
+                </div>
+              </label>
+            </div>
+          )}
+
+          {liveCompletionStockIssues.length > 0 && (
+            <div
+              role="alert"
+              className="rounded-2xl border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 p-3 text-xs text-rose-800 dark:text-rose-200 space-y-1"
+            >
+              <div className="font-extrabold flex items-center gap-1.5">
+                <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+                <span>لا يمكن إتمام الفاتورة لعدم كفاية الرصيد:</span>
+              </div>
+              <ul className="list-disc ps-5 space-y-0.5">
+                {liveCompletionStockIssues.map((msg, i) => (
+                  <li key={i}>{msg}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          <div className="flex items-center gap-3 pt-2">
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className="flex-1 min-h-[46px] px-5 rounded-xl bg-gradient-to-br from-[#d9b65c] to-[#a8832f] hover:from-[#e3c26e] hover:to-[#977427] disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-bold inline-flex items-center justify-center gap-2 shadow-sm transition-all active:scale-[0.99] cursor-pointer"
+            >
+              <Check className="w-4 h-4" />
+              <span>
+                {isSubmitting
+                  ? 'جاري الحفظ...'
+                  : editingCustomer
+                    ? 'حفظ التعديلات'
+                    : completeImmediately
+                      ? 'إتمام الفاتورة وخصم المخزون'
+                      : 'حفظ الفاتورة والعميل'}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="min-h-[46px] px-5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#192b3b] hover:border-slate-300 dark:hover:border-slate-600 text-slate-700 dark:text-slate-200 text-sm font-semibold transition-colors cursor-pointer"
+            >
+              إلغاء
+            </button>
+          </div>
+        </form>
+      </div>
+      <BarcodeScannerModal
+        isOpen={scannerTargetIdx !== null}
+        lang="ar"
+        onDetected={handleInventoryBarcodeDetected}
+        onClose={() => setScannerTargetIdx(null)}
+      />
+    </div>
+  );
+};
