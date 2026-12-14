@@ -9,6 +9,7 @@ import {
   CloudOff,
   Copy,
   Database,
+  ExternalLink,
   LogIn,
   RefreshCw,
   ShieldAlert,
@@ -208,6 +209,32 @@ export const SyncStatusPage: React.FC<SyncStatusPageProps> = ({
 
   const StatusIcon = statusBadge.icon;
 
+  const isQuotaText = (text?: string | null) => {
+    if (!text) return false;
+    const lower = text.toLowerCase();
+    return (
+      lower.includes('resource-exhausted') ||
+      lower.includes('quota limit exceeded') ||
+      lower.includes('quota exceeded')
+    );
+  };
+
+  const hasActiveQuotaError = isQuotaText(syncError);
+  const hasLoggedQuotaError = syncErrorLogs.some(
+    (log) => log.code === 'resource-exhausted' || isQuotaText(log.message)
+  );
+  const latestErrorTimestamp = syncErrorLogs[0]?.timestamp ?? 0;
+  const errorsAreHistorical =
+    syncState === 'synced' &&
+    Boolean(lastSuccessfulSyncAt) &&
+    Number(lastSuccessfulSyncAt) > latestErrorTimestamp &&
+    syncErrorLogs.length > 0 &&
+    !syncError;
+
+  const upgradeDatabaseUrl = `https://console.firebase.google.com/project/${encodeURIComponent(
+    firebaseProjectId
+  )}/firestore/databases/${encodeURIComponent(firestoreDatabaseId)}/data?openUpgradeDialog=true`;
+
   return (
     <section aria-label="حالة وتشخيص المزامنة" className="space-y-5">
       {/* Top Diagnostic Header & Controls */}
@@ -287,6 +314,54 @@ export const SyncStatusPage: React.FC<SyncStatusPageProps> = ({
               <p className="break-words font-mono text-xs" dir="ltr">
                 {syncError}
               </p>
+            </div>
+          </div>
+        )}
+
+        {(hasActiveQuotaError || hasLoggedQuotaError) && (
+          <div
+            role="note"
+            className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50/90 dark:bg-amber-950/35 px-4 py-3 text-xs sm:text-sm text-amber-950 dark:text-amber-100 space-y-2"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="font-extrabold flex items-center gap-1.5">
+                <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                <span>
+                  {hasActiveQuotaError
+                    ? 'تم الوصول إلى الحد اليومي المجاني لقراءات Firestore'
+                    : errorsAreHistorical
+                    ? 'تنبيه سجل سابق: تم استهلاك الحصة المجانية سابقاً وتجددت الآن'
+                    : 'تنبيه الحصة اليومية المجانية لـ Firestore'}
+                </span>
+              </p>
+              {errorsAreHistorical && (
+                <span className="px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 text-[11px] font-bold">
+                  المزامنة تعمل الآن بشكل سليم
+                </span>
+              )}
+            </div>
+            <p className="leading-relaxed text-amber-900 dark:text-amber-200">
+              تعتمد قاعدة البيانات المجانية (خطة Spark ضمن إصدار Enterprise) على حد يومي من وحدات القراءة (تُحسب كل 4 كيلوبايت من المستندات والصور المضمّنة كوحدة قراءة). تتجدد الحصة تلقائياً كل يوم في منتصف الليل بتوقيت المحيط الهادئ (Pacific).
+            </p>
+            <div className="flex flex-wrap items-center gap-3 pt-0.5 text-xs font-bold">
+              <a
+                href={upgradeDatabaseUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-[#8f6d21] dark:text-[#e7c772] underline hover:opacity-80"
+              >
+                <span>ترقية قاعدة البيانات في Firebase Console</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+              <a
+                href="https://firebase.google.com/pricing#cloud-firestore"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-slate-700 dark:text-slate-300 underline hover:opacity-80"
+              >
+                <span>تفاصيل حدود خطة Spark المجانية</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
             </div>
           </div>
         )}
@@ -495,9 +570,16 @@ export const SyncStatusPage: React.FC<SyncStatusPageProps> = ({
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#15232f] p-4 sm:p-5 space-y-3 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
-              سجل أخطاء Firestore التفصيلي ({syncErrorLogs.length})
-            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
+                سجل أخطاء Firestore التفصيلي ({syncErrorLogs.length})
+              </h2>
+              {errorsAreHistorical && (
+                <span className="px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 text-[11px] font-bold">
+                  أخطاء سابقة — تعافت المزامنة لاحقاً
+                </span>
+              )}
+            </div>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               يُحفظ آخر 50 خطأ بالترتيب الزمني (الأحدث أولاً) مع تحليل السبب والمسار ونوع العملية.
             </p>

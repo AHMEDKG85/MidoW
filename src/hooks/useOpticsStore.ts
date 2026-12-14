@@ -6,6 +6,7 @@ import {
   doc,
   getDoc,
   getDocFromServer,
+  limit,
   onSnapshot,
   query,
   serverTimestamp,
@@ -2445,9 +2446,12 @@ export function useOpticsStore() {
     void flushPendingOps();
   }, [flushPendingOps]);
 
+  const listenerUserUid = user?.uid || null;
+  const listenerEmailVerified = Boolean(user?.emailVerified);
+
   // Attach real-time Firestore listeners once authenticated
   useEffect(() => {
-    if (!authReady || !user || !user.emailVerified) {
+    if (!authReady || !listenerUserUid || !listenerEmailVerified) {
       knownServerCustomerIds.current.clear();
       knownServerProfileIds.current.clear();
       knownServerFamilyIds.current.clear();
@@ -2458,7 +2462,8 @@ export function useOpticsStore() {
       return;
     }
 
-    const q = query(collection(db, 'customers'), where('ownerId', '==', user.uid));
+    const uid = listenerUserUid;
+    const q = query(collection(db, 'customers'), where('ownerId', '==', uid), limit(500));
     let isFirstSnapshot = true;
 
     const unsubCustomers = onSnapshot(
@@ -2488,7 +2493,7 @@ export function useOpticsStore() {
         // If cloud is empty on first sign-in and device has local records, queue them for upload!
         if (isFirstSnapshot && serverList.length === 0) {
           const localOnly = readLocalCustomers().filter(
-            (c) => !c.ownerId || c.ownerId === 'local' || c.ownerId === user.uid
+            (c) => !c.ownerId || c.ownerId === 'local' || c.ownerId === uid
           );
           if (localOnly.length > 0) {
             isFirstSnapshot = false;
@@ -2500,7 +2505,7 @@ export function useOpticsStore() {
                   id: `migrate_${c.id}_${Date.now()}`,
                   type: 'upsert',
                   customerId: c.id,
-                  record: { ...c, ownerId: user.uid },
+                  record: { ...c, ownerId: uid },
                   tok: c.tok,
                   queuedAt: Date.now(),
                 }));
@@ -2533,7 +2538,7 @@ export function useOpticsStore() {
             (!op.id.startsWith('migrate_') ||
               !op.record.ownerId ||
               op.record.ownerId === 'local' ||
-              op.record.ownerId === user.uid)
+              op.record.ownerId === uid)
           ) {
             pendingUpserts.set(op.customerId, op.record);
           }
@@ -2564,7 +2569,7 @@ export function useOpticsStore() {
       }
     );
 
-    const settingsRef = doc(db, 'settings', user.uid);
+    const settingsRef = doc(db, 'settings', uid);
     const unsubSettings = onSnapshot(
       settingsRef,
       (snap) => {
@@ -2598,23 +2603,22 @@ export function useOpticsStore() {
         appendSyncErrorLog({
           source: 'listener',
           operationType: OperationType.GET,
-          path: `settings/${user.uid}`,
+          path: `settings/${uid}`,
           error: err,
         });
         try {
-          handleFirestoreError(err, OperationType.GET, `settings/${user.uid}`);
+          handleFirestoreError(err, OperationType.GET, `settings/${uid}`);
         } catch {
           // Structured error logged in handleFirestoreError; keep app running offline-first
         }
       }
     );
 
-    const pricesQuery = query(collection(db, 'prices'), where('ownerId', '==', user.uid));
+    const pricesQuery = query(collection(db, 'prices'), where('ownerId', '==', uid), limit(300));
     let isFirstPriceSnapshot = true;
 
     const unsubPrices = onSnapshot(
       pricesQuery,
-      { includeMetadataChanges: true },
       (snapshot) => {
         setSyncError(null);
         const serverPrices: PriceItem[] = [];
@@ -2632,7 +2636,7 @@ export function useOpticsStore() {
 
         if (isFirstPriceSnapshot && serverPrices.length === 0) {
           const localOnlyPrices = readLocalPriceItems().filter(
-            (item) => !item.ownerId || item.ownerId === 'local' || item.ownerId === user.uid
+            (item) => !item.ownerId || item.ownerId === 'local' || item.ownerId === uid
           );
           if (localOnlyPrices.length > 0) {
             isFirstPriceSnapshot = false;
@@ -2644,7 +2648,7 @@ export function useOpticsStore() {
                   id: `migrate_price_${item.id}_${Date.now()}`,
                   type: 'upsert',
                   priceId: item.id,
-                  item: { ...item, ownerId: user.uid },
+                  item: { ...item, ownerId: uid },
                   queuedAt: Date.now(),
                 }));
               return additions.length ? [...prev, ...additions] : prev;
@@ -2695,7 +2699,7 @@ export function useOpticsStore() {
       }
     );
 
-    const repairsQuery = query(collection(db, 'repairs'), where('ownerId', '==', user.uid));
+    const repairsQuery = query(collection(db, 'repairs'), where('ownerId', '==', uid), limit(300));
     let isFirstRepairSnapshot = true;
 
     const unsubRepairs = onSnapshot(
@@ -2718,7 +2722,7 @@ export function useOpticsStore() {
 
         if (isFirstRepairSnapshot && serverRepairs.length === 0) {
           const localOnlyRepairs = readLocalRepairs().filter(
-            (r) => !r.ownerId || r.ownerId === 'local' || r.ownerId === user.uid
+            (r) => !r.ownerId || r.ownerId === 'local' || r.ownerId === uid
           );
           if (localOnlyRepairs.length > 0) {
             isFirstRepairSnapshot = false;
@@ -2730,7 +2734,7 @@ export function useOpticsStore() {
                   id: `migrate_rep_${r.id}_${Date.now()}`,
                   type: 'upsert',
                   repairId: r.id,
-                  record: { ...r, ownerId: user.uid },
+                  record: { ...r, ownerId: uid },
                   tok: r.tok,
                   queuedAt: Date.now(),
                 }));
@@ -2761,7 +2765,7 @@ export function useOpticsStore() {
             (!op.id.startsWith('migrate_') ||
               !op.record.ownerId ||
               op.record.ownerId === 'local' ||
-              op.record.ownerId === user.uid)
+              op.record.ownerId === uid)
           ) {
             pendingUpserts.set(op.repairId, op.record);
           }
@@ -2794,13 +2798,13 @@ export function useOpticsStore() {
 
     const webProductsQuery = query(
       collection(db, 'webProducts'),
-      where('ownerId', '==', user.uid)
+      where('ownerId', '==', uid),
+      limit(250)
     );
     let isFirstWebProductSnapshot = true;
 
     const unsubWebProducts = onSnapshot(
       webProductsQuery,
-      { includeMetadataChanges: true },
       (snapshot) => {
         setSyncError(null);
         const serverProducts: WebProduct[] = [];
@@ -2818,7 +2822,7 @@ export function useOpticsStore() {
 
         if (isFirstWebProductSnapshot && serverProducts.length === 0) {
           const localOnlyProducts = readLocalWebProducts().filter(
-            (item) => !item.ownerId || item.ownerId === 'local' || item.ownerId === user.uid
+            (item) => !item.ownerId || item.ownerId === 'local' || item.ownerId === uid
           );
           if (localOnlyProducts.length > 0) {
             isFirstWebProductSnapshot = false;
@@ -2830,7 +2834,7 @@ export function useOpticsStore() {
                   id: `migrate_wp_${item.id}_${Date.now()}`,
                   type: 'upsert',
                   productId: item.id,
-                  product: { ...item, ownerId: user.uid },
+                  product: { ...item, ownerId: uid },
                   queuedAt: Date.now(),
                 }));
               return additions.length ? [...prev, ...additions] : prev;
@@ -2883,13 +2887,13 @@ export function useOpticsStore() {
 
     const webOrdersQuery = query(
       collection(db, 'webOrders'),
-      where('ownerId', '==', user.uid)
+      where('ownerId', '==', uid),
+      limit(250)
     );
     let isFirstWebOrderSnapshot = true;
 
     const unsubWebOrders = onSnapshot(
       webOrdersQuery,
-      { includeMetadataChanges: true },
       (snapshot) => {
         setSyncError(null);
         const serverOrders: WebOrder[] = [];
@@ -2907,7 +2911,7 @@ export function useOpticsStore() {
 
         if (isFirstWebOrderSnapshot && serverOrders.length === 0) {
           const localOnlyOrders = readLocalWebOrders().filter(
-            (item) => !item.ownerId || item.ownerId === 'local' || item.ownerId === user.uid
+            (item) => !item.ownerId || item.ownerId === 'local' || item.ownerId === uid
           );
           if (localOnlyOrders.length > 0) {
             isFirstWebOrderSnapshot = false;
@@ -2919,7 +2923,7 @@ export function useOpticsStore() {
                   id: `migrate_wo_${item.id}_${Date.now()}`,
                   type: 'upsert',
                   orderId: item.id,
-                  order: { ...item, ownerId: user.uid },
+                  order: { ...item, ownerId: uid },
                   queuedAt: Date.now(),
                 }));
               return additions.length ? [...prev, ...additions] : prev;
@@ -2972,11 +2976,11 @@ export function useOpticsStore() {
 
     const feedbacksQuery = query(
       collection(db, 'orderFeedback'),
-      where('ownerId', '==', user.uid)
+      where('ownerId', '==', uid),
+      limit(300)
     );
     const unsubFeedbacks = onSnapshot(
       feedbacksQuery,
-      { includeMetadataChanges: true },
       (snapshot) => {
         const serverFeedbacks: OrderFeedbackRecord[] = [];
         for (const docSnap of snapshot.docs) {
@@ -2989,7 +2993,7 @@ export function useOpticsStore() {
         setOrderFeedbacks((prev) => {
           const merged = new Map<string, OrderFeedbackRecord>();
           for (const localItem of prev) {
-            if (!fromServer || !localItem.ownerId || localItem.ownerId !== user.uid) {
+            if (!fromServer || !localItem.ownerId || localItem.ownerId !== uid) {
               merged.set(localItem.tok, localItem);
             }
           }
@@ -3013,13 +3017,13 @@ export function useOpticsStore() {
 
     const profilesQuery = query(
       collection(db, 'customerProfiles'),
-      where('ownerId', '==', user.uid)
+      where('ownerId', '==', uid),
+      limit(500)
     );
     let isFirstProfileSnapshot = true;
 
     const unsubProfiles = onSnapshot(
       profilesQuery,
-      { includeMetadataChanges: true },
       (snapshot) => {
         setSyncError(null);
         const serverProfiles: CustomerProfile[] = [];
@@ -3037,7 +3041,7 @@ export function useOpticsStore() {
 
         if (isFirstProfileSnapshot && serverProfiles.length === 0) {
           const localOnlyProfiles = readLocalCustomerProfiles().filter(
-            (p) => !p.ownerId || p.ownerId === 'local' || p.ownerId === user.uid
+            (p) => !p.ownerId || p.ownerId === 'local' || p.ownerId === uid
           );
           if (localOnlyProfiles.length > 0) {
             isFirstProfileSnapshot = false;
@@ -3049,7 +3053,7 @@ export function useOpticsStore() {
                   id: `migrate_cp_${p.id}_${Date.now()}`,
                   type: 'upsert',
                   profileId: p.id,
-                  profile: { ...p, ownerId: user.uid },
+                  profile: { ...p, ownerId: uid },
                   queuedAt: Date.now(),
                 }));
               return additions.length ? [...prev, ...additions] : prev;
@@ -3102,13 +3106,13 @@ export function useOpticsStore() {
 
     const familiesQuery = query(
       collection(db, 'families'),
-      where('ownerId', '==', user.uid)
+      where('ownerId', '==', uid),
+      limit(300)
     );
     let isFirstFamilySnapshot = true;
 
     const unsubFamilies = onSnapshot(
       familiesQuery,
-      { includeMetadataChanges: true },
       (snapshot) => {
         setSyncError(null);
         const serverFamilies: FamilyGroup[] = [];
@@ -3126,7 +3130,7 @@ export function useOpticsStore() {
 
         if (isFirstFamilySnapshot && serverFamilies.length === 0) {
           const localOnlyFamilies = readLocalFamilies().filter(
-            (f) => !f.ownerId || f.ownerId === 'local' || f.ownerId === user.uid
+            (f) => !f.ownerId || f.ownerId === 'local' || f.ownerId === uid
           );
           if (localOnlyFamilies.length > 0) {
             isFirstFamilySnapshot = false;
@@ -3138,7 +3142,7 @@ export function useOpticsStore() {
                   id: `migrate_fam_${f.id}_${Date.now()}`,
                   type: 'upsert',
                   familyId: f.id,
-                  family: { ...f, ownerId: user.uid },
+                  family: { ...f, ownerId: uid },
                   queuedAt: Date.now(),
                 }));
               return additions.length ? [...prev, ...additions] : prev;
@@ -3202,7 +3206,8 @@ export function useOpticsStore() {
     };
   }, [
     authReady,
-    user,
+    listenerUserUid,
+    listenerEmailVerified,
     appendSyncErrorLog,
     markSyncSuccess,
     applyCustomersUpdate,

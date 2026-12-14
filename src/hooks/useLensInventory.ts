@@ -142,12 +142,14 @@ export function useLensInventory(shopUser: User | null = null) {
     return unsub;
   }, []);
 
+  const lensUserUid = lensUser?.uid || null;
+  const lensUserVerified = Boolean(lensUser?.emailVerified);
   useEffect(() => {
-    if (!lensUser || !lensUser.emailVerified) return;
+    if (!lensUserUid || !lensUserVerified) return;
     setSyncError(null);
 
     const unsub = subscribeToLensInventoryCloud(
-      lensUser.uid,
+      lensUserUid,
       (snapshot) => {
         inventoryRef.current = snapshot;
         setInventory(snapshot);
@@ -160,12 +162,14 @@ export function useLensInventory(shopUser: User | null = null) {
     );
 
     return unsub;
-  }, [lensUser]);
+  }, [lensUserUid, lensUserVerified]);
 
   // Subscribe to persistent shop Firestore lens ledgers, movements, and JSON-mode snapshot
+  const shopUserUid = shopUser?.uid || null;
+  const shopUserVerified = Boolean(shopUser?.emailVerified);
   useEffect(() => {
-    if (!shopUser || !shopUser.emailVerified) return;
-    const unsub = subscribeToLensOrdersFirestore(shopUser.uid, {
+    if (!shopUserUid || !shopUserVerified) return;
+    const unsub = subscribeToLensOrdersFirestore(shopUserUid, {
       onLedgers: (cloudLedgers) => {
         const next: LensOrdersState = {
           ...ordersStateRef.current,
@@ -212,7 +216,7 @@ export function useLensInventory(shopUser: User | null = null) {
       },
     });
     return unsub;
-  }, [shopUser]);
+  }, [shopUserUid, shopUserVerified]);
 
   const connectCloud = useCallback(async (): Promise<boolean> => {
     setConnecting(true);

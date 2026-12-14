@@ -339,9 +339,10 @@ export function useInventoryStore(source: InvSource) {
   );
 
   // Cloud Firestore real-time listeners
+  const userUid = user?.uid || null;
   useEffect(() => {
-    if (!isCloudActive || !user) return;
-    const uid = user.uid;
+    if (!isCloudActive || !userUid) return;
+    const uid = userUid;
     const unsubs: Array<() => void> = [];
 
     const markSynced = () => {
@@ -356,7 +357,7 @@ export function useInventoryStore(source: InvSource) {
 
     unsubs.push(
       onSnapshot(
-        query(invCol('branches'), where('ownerId', '==', uid)),
+        query(invCol('branches'), where('ownerId', '==', uid), limit(50)),
         (snap) => {
           const list = snap.docs
             .map((d) => d.data() as InvBranch)
@@ -376,7 +377,7 @@ export function useInventoryStore(source: InvSource) {
 
     unsubs.push(
       onSnapshot(
-        query(invCol('branchStock'), where('ownerId', '==', uid)),
+        query(invCol('branchStock'), where('ownerId', '==', uid), limit(500)),
         (snap) => {
           setCloudBranchStock(snap.docs.map((d) => d.data() as InvBranchStock));
           markSynced();
@@ -387,7 +388,7 @@ export function useInventoryStore(source: InvSource) {
 
     unsubs.push(
       onSnapshot(
-        query(invCol('categories'), where('ownerId', '==', uid)),
+        query(invCol('categories'), where('ownerId', '==', uid), limit(100)),
         (snap) => {
           const list = snap.docs
             .map((d) => d.data() as InvCategory)
@@ -407,7 +408,7 @@ export function useInventoryStore(source: InvSource) {
 
     unsubs.push(
       onSnapshot(
-        query(invCol('models'), where('ownerId', '==', uid)),
+        query(invCol('models'), where('ownerId', '==', uid), limit(500)),
         (snap) => {
           setCloudModels(snap.docs.map((d) => d.data() as InvModel));
           markSynced();
@@ -418,7 +419,7 @@ export function useInventoryStore(source: InvSource) {
 
     unsubs.push(
       onSnapshot(
-        query(invCol('variants'), where('ownerId', '==', uid)),
+        query(invCol('variants'), where('ownerId', '==', uid), limit(600)),
         (snap) => {
           setCloudVariants(snap.docs.map((d) => d.data() as InvVariant));
           markSynced();
@@ -429,7 +430,7 @@ export function useInventoryStore(source: InvSource) {
 
     unsubs.push(
       onSnapshot(
-        query(invCol('images'), where('ownerId', '==', uid)),
+        query(invCol('images'), where('ownerId', '==', uid), limit(300)),
         (snap) => {
           setCloudImages(snap.docs.map((d) => d.data() as InvImage));
         },
@@ -439,7 +440,7 @@ export function useInventoryStore(source: InvSource) {
 
     unsubs.push(
       onSnapshot(
-        query(invCol('saleLinks'), where('ownerId', '==', uid)),
+        query(invCol('saleLinks'), where('ownerId', '==', uid), limit(400)),
         (snap) => {
           setCloudSaleLinks(snap.docs.map((d) => d.data() as InvSaleLink));
           markSynced();
@@ -470,18 +471,19 @@ export function useInventoryStore(source: InvSource) {
     const subscribePaginated = <T extends { createdAtMs?: number; startedAtMs?: number }>(
       colName: 'movements' | 'purchases' | 'counts' | 'backups',
       orderField: 'createdAtMs' | 'startedAtMs',
+      maxRows: number,
       setter: (rows: T[]) => void
     ) => {
       let fallbackUnsub: (() => void) | null = null;
       const primaryUnsub = onSnapshot(
-        query(invCol(colName), where('ownerId', '==', uid), orderBy(orderField, 'desc'), limit(300)),
+        query(invCol(colName), where('ownerId', '==', uid), orderBy(orderField, 'desc'), limit(maxRows)),
         (snap) => {
           setter(snap.docs.map((d) => d.data() as T));
         },
         () => {
           // Fallback without composite index
           fallbackUnsub = onSnapshot(
-            query(invCol(colName), where('ownerId', '==', uid), limit(300)),
+            query(invCol(colName), where('ownerId', '==', uid), limit(maxRows)),
             (snap) => {
               const items = snap.docs.map((d) => d.data() as T);
               items.sort((a, b) => ((b[orderField] as number) || 0) - ((a[orderField] as number) || 0));
@@ -497,28 +499,28 @@ export function useInventoryStore(source: InvSource) {
       });
     };
 
-    subscribePaginated<InvMovement>('movements', 'createdAtMs', setCloudMovements);
-    subscribePaginated<InvPurchase>('purchases', 'createdAtMs', setCloudPurchases);
-    subscribePaginated<InvCountSession>('counts', 'startedAtMs', setCloudCounts);
-    subscribePaginated<InvBackupRecord>('backups', 'createdAtMs', setCloudBackups);
+    subscribePaginated<InvMovement>('movements', 'createdAtMs', 100, setCloudMovements);
+    subscribePaginated<InvPurchase>('purchases', 'createdAtMs', 50, setCloudPurchases);
+    subscribePaginated<InvCountSession>('counts', 'startedAtMs', 50, setCloudCounts);
+    subscribePaginated<InvBackupRecord>('backups', 'createdAtMs', 15, setCloudBackups);
 
     return () => {
       unsubs.forEach((u) => u());
     };
-  }, [isCloudActive, user]);
+  }, [isCloudActive, userUid]);
 
   // Active counting session items listener when cloud-active
   useEffect(() => {
-    if (!isCloudActive || !user || !activeCountSessionId) return;
+    if (!isCloudActive || !userUid || !activeCountSessionId) return;
     const unsub = onSnapshot(
-      query(invCountItemsCol(activeCountSessionId), where('ownerId', '==', user.uid)),
+      query(invCountItemsCol(activeCountSessionId), where('ownerId', '==', userUid), limit(500)),
       (snap) => {
         const rows = snap.docs.map((d) => d.data() as InvCountItem);
         setCloudCountItems((prev) => ({ ...prev, [activeCountSessionId]: rows }));
       }
     );
     return () => unsub();
-  }, [isCloudActive, user, activeCountSessionId]);
+  }, [isCloudActive, userUid, activeCountSessionId]);
 
   const branches = isCloudActive
     ? cloudBranches.length > 0

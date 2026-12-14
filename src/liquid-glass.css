@@ -45,9 +45,9 @@
     -webkit-backdrop-filter: blur(18px) saturate(180%); backdrop-filter: blur(18px) saturate(180%); }
   .lg-tabbar button { z-index: 1; }
   .lg-tab-thumb { position: absolute; top: 0; bottom: 0; width: 25%; border-radius: 999px; pointer-events: none;
-    background: linear-gradient(180deg, rgba(255,255,255,.75), rgba(255,255,255,.4)); border: 1px solid var(--lg-edge);
-    box-shadow: inset 0 1px 1px rgba(255,255,255,.6), 0 4px 12px -6px rgba(0,0,0,.35);
-    transition: inset-inline-start .45s var(--lg-spring); }
+    background: linear-gradient(180deg, rgba(255,255,255,.78), rgba(255,255,255,.42)); border: 1px solid var(--lg-edge);
+    box-shadow: inset 0 1px 1px rgba(255,255,255,.65), 0 4px 12px -6px rgba(0,0,0,.35);
+    transition: inset-inline-start .45s var(--lg-spring); will-change: transform, inset-inline-start; }
   :root.dark .lg-tab-thumb { background: linear-gradient(180deg, rgba(255,255,255,.17), rgba(255,255,255,.07)); }
 
   /* dialogs, sheets, menus, toasts */
@@ -80,8 +80,81 @@
   [dir="rtl"] :is(h1,h2,h3,p,label,button,th) { letter-spacing: 0; }
   @media (max-width:640px) { input, select, textarea { font-size: 16px; } }
 
+  :root.dark { color-scheme: dark; }
+
+  /* desktop top bar: glass capsule, icon above label */
+  .lg-top-thumb { display: none; }
+  @media (min-width: 768px) {
+    .lg-topbar { position: relative; display: grid; grid-template-columns: repeat(4, 112px); gap: 0; padding: 4px;
+      border-radius: 999px; border: 1px solid var(--lg-line); background: rgba(255,255,255,.3);
+      box-shadow: inset 0 1px 1px rgba(255,255,255,.4), 0 8px 24px -12px rgba(0,0,0,.4);
+      touch-action: none; user-select: none; -webkit-user-select: none; }
+    :root.dark .lg-topbar { background: rgba(255,255,255,.06); }
+    .lg-top-thumb { display: block; position: absolute; top: 4px; bottom: 4px; width: calc((100% - 8px) / 4); border-radius: 999px; pointer-events: none;
+      background: rgba(20,40,80,.1); box-shadow: inset 0 1px 1px rgba(255,255,255,.35);
+      transition: inset-inline-start .45s var(--lg-spring); will-change: transform, inset-inline-start; }
+    :root.dark .lg-top-thumb { background: rgba(255,255,255,.13); }
+    .lg-topbar .lg-top-item { position: relative; z-index: 1; width: 100%; height: 46px; min-height: 0; padding: 0 4px; display: flex;
+      flex-direction: column; justify-content: center; align-items: center; gap: 2px; font-size: 12px; line-height: 1.2;
+      border: 0 !important; border-radius: 999px; background: transparent !important; box-shadow: none; }
+    .lg-top-item > span[class*="bg-amber"] { position: absolute; top: 1px; inset-inline-end: 18px; }
+  }
+
+  /* liquid lens while moving or dragging */
+  .lg-tabbar, .lg-tabbar button { touch-action: none; user-select: none; -webkit-user-select: none; }
+  .lg-tabbar .lg-tab-thumb.is-lens, .lg-topbar .lg-top-thumb.is-lens { z-index: 2; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.55);
+    box-shadow: inset 0 0 14px rgba(255,255,255,.32), inset 3px 0 7px rgba(105,185,255,.45), inset -3px 0 7px rgba(255,185,110,.38), 0 12px 28px -8px rgba(0,0,0,.48);
+    -webkit-backdrop-filter: brightness(1.18) saturate(160%); backdrop-filter: brightness(1.18) saturate(160%); }
+  .lg-tabbar .lg-tab-thumb.is-pressed, .lg-tab-thumb.is-dragging,
+  .lg-topbar .lg-top-thumb.is-pressed, .lg-topbar .lg-top-thumb.is-dragging { transform: scale(1.3, 1.5); }
+  .lg-tab-thumb.is-pressed, .lg-top-thumb.is-pressed { transition: inset-inline-start .3s var(--lg-spring), transform .2s ease-out; }
+  .lg-tabbar .lg-tab-thumb.is-dragging, .lg-topbar .lg-top-thumb.is-dragging { transition: none; }
+  :is(.lg-tabbar button, .lg-top-item) .lucide { transition: transform .35s var(--lg-spring), fill .25s; }
+  .lg-tabbar button:is([aria-current="page"],[aria-expanded="true"]) .lucide { transform: scale(1.14); fill: color-mix(in srgb, currentColor 28%, transparent); }
+  .lg-top-item[aria-current="page"] .lucide { fill: color-mix(in srgb, currentColor 28%, transparent); }
+
+  /* فلاتر الطلبات: كبسولة صغيرة بمؤشر زجاجي سائل */
+  .lg-filters { position: relative; display: grid; grid-template-columns: repeat(4, 1fr); padding: 3px; border-radius: 999px;
+    border: 1px solid var(--lg-edge); background: var(--lg-surface); box-shadow: var(--lg-shadow);
+    touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+  .lg-filters button { position: relative; z-index: 1; display: flex; align-items: center; justify-content: center; gap: 4px;
+    height: 34px; min-width: 0; border-radius: 999px; font-size: 11.5px; font-weight: 600; white-space: nowrap; opacity: .72; cursor: pointer; }
+  .lg-filters button[aria-pressed="true"] { opacity: 1; font-weight: 700; }
+  .lg-filters button span { font-size: 10.5px; color: var(--lg-gold); }
+  .lg-filter-thumb { position: absolute; top: 3px; bottom: 3px; width: calc((100% - 6px) / 4); border-radius: 999px; pointer-events: none;
+    background: linear-gradient(180deg, rgba(255,255,255,.9), rgba(255,255,255,.45)); border: 1px solid rgba(30,58,100,.14);
+    box-shadow: inset 0 1px 1px #fff, inset 0 -6px 10px -6px rgba(120,160,230,.35), 0 5px 14px -7px rgba(30,58,100,.45);
+    transition: inset-inline-start .45s var(--lg-spring), transform .2s ease-out; will-change: transform, inset-inline-start; }
+  :root.dark .lg-filter-thumb { background: linear-gradient(180deg, rgba(255,255,255,.2), rgba(255,255,255,.05) 55%, rgba(255,255,255,.11));
+    border-color: rgba(255,255,255,.28);
+    box-shadow: inset 0 1px 1px rgba(255,255,255,.5), inset 2px 0 6px rgba(120,190,255,.25), inset -2px 0 6px rgba(255,190,120,.2), 0 6px 16px -8px #000; }
+  .lg-filters .lg-filter-thumb.is-lens { z-index: 2; background: rgba(255,255,255,.08); border-color: rgba(255,255,255,.55);
+    box-shadow: inset 0 0 12px rgba(255,255,255,.32), inset 2px 0 6px rgba(120,190,255,.45), inset -2px 0 6px rgba(255,190,120,.38), 0 8px 20px -8px rgba(0,0,0,.45);
+    -webkit-backdrop-filter: brightness(1.18) saturate(160%); backdrop-filter: brightness(1.18) saturate(160%); }
+  .lg-filters .lg-filter-thumb.is-pressed, .lg-filters .lg-filter-thumb.is-dragging { transform: scale(1.1, 1.3); }
+  .lg-filters .lg-filter-thumb.is-dragging { transition: none; }
+
+  /* هيدر زجاجي عائم */
+  header.sticky.lg-header { top: calc(8px + env(safe-area-inset-top, 0px)); width: calc(100% - 20px); max-width: 80rem;
+    margin: 8px auto 0; border: 0; border-radius: 999px; }
+  header.sticky.lg-header::before { border: 1px solid var(--lg-line);
+    box-shadow: inset 0 1px 1px rgba(255,255,255,.35), inset 0 -1px 1px rgba(255,255,255,.1), 0 12px 30px -16px rgba(0,0,0,.55);
+    -webkit-backdrop-filter: blur(24px) saturate(190%); backdrop-filter: blur(24px) saturate(190%); }
+
+  /* عدسة الانكسار: محتوى مكبر ومنكسر عند الحواف داخل المؤشر أثناء الحركة */
+  .has-lens { background: color-mix(in srgb, #ffffff 88%, var(--lg-bg)) !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+  :root.dark .has-lens { background: color-mix(in srgb, #14223d 84%, #3b63a8) !important; }
+  .lg-lens-view { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; pointer-events: none; }
+  .has-lens::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 3;
+    background: linear-gradient(180deg, rgba(255,255,255,.32) 0%, rgba(255,255,255,.04) 42%, rgba(255,255,255,0) 70%, rgba(255,255,255,.14) 100%);
+    box-shadow: inset 0 1.5px 2px rgba(255,255,255,.85), inset 0 -1.5px 2px rgba(255,255,255,.45), inset 4px 0 8px -2px rgba(85,175,255,.6), inset -4px 0 8px -2px rgba(255,175,90,.55), inset 0 0 14px rgba(255,255,255,.22); }
+  :root.dark .has-lens::after {
+    background: linear-gradient(180deg, rgba(255,255,255,.18) 0%, rgba(255,255,255,0) 48%, rgba(255,255,255,.06) 100%);
+    box-shadow: inset 0 1.5px 2px rgba(255,255,255,.65), inset 0 -1.5px 2px rgba(255,255,255,.3), inset 4px 0 8px -2px rgba(95,180,255,.55), inset -4px 0 8px -2px rgba(255,180,95,.48), inset 0 0 14px rgba(255,255,255,.16); }
+
   @keyframes lg-fade { from { opacity: 0; } }
   @keyframes lg-rise { from { opacity: 0; transform: translateY(14px) scale(.97); } }
 
   @media (prefers-reduced-transparency: reduce) { :root, :root.dark { --lg-surface: var(--lg-bg); --lg-raised: var(--lg-bg); } }
 }
+

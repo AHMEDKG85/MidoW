@@ -1042,6 +1042,10 @@ test('classifyFirestoreSyncError identifies unverified email, permission-denied,
   const tooLarge = classifyFirestoreSyncError({ code: 'invalid-argument', message: 'exceeds the maximum size' }, true);
   assert.equal(tooLarge.code, 'invalid-argument');
   assert.match(tooLarge.diagnosis, /حجم الصورة/);
+
+  const quota = classifyFirestoreSyncError({ code: 'resource-exhausted', message: 'Quota limit exceeded.' }, true);
+  assert.equal(quota.code, 'resource-exhausted');
+  assert.match(quota.diagnosis, /الحصة اليومية/);
 });
 
 test('sanitizeBirthday, isBirthdayToday, collectTodaysBirthdays, and buildBirthdayWhatsAppDispatch handle birthdays cleanly', () => {

@@ -2836,7 +2836,9 @@ export function classifyFirestoreSyncError(error: unknown, emailVerified?: boole
   const lower = `${rawCode} ${rawMessage}`.toLowerCase();
 
   if (!rawCode) {
-    if (lower.includes('permission-denied') || lower.includes('insufficient permissions')) {
+    if (lower.includes('resource-exhausted') || lower.includes('quota limit exceeded') || lower.includes('quota exceeded')) {
+      rawCode = 'resource-exhausted';
+    } else if (lower.includes('permission-denied') || lower.includes('insufficient permissions')) {
       rawCode = 'permission-denied';
     } else if (lower.includes('unauthenticated')) {
       rawCode = 'unauthenticated';
@@ -2852,6 +2854,8 @@ export function classifyFirestoreSyncError(error: unknown, emailVerified?: boole
   let diagnosis = 'حدث خطأ غير متوقع أثناء المزامنة مع السحابة — راجع الرسالة التقنية أو افحص الاتصال.';
   if (emailVerified === false) {
     diagnosis = 'البريد الإلكتروني للحساب غير مُفعّل (emailVerified = false)، وقواعد الأمان ترفض القراءة والكتابة.';
+  } else if (rawCode === 'resource-exhausted' || lower.includes('quota')) {
+    diagnosis = 'تم استهلاك الحصة اليومية المجانية لقراءات/كتابات Firestore. تتجدد الحصة تلقائياً في منتصف الليل بتوقيت المحيط الهادئ (Pacific)، وخلال ذلك يحفظ التطبيق عملك محلياً.';
   } else if (rawCode === 'permission-denied') {
     diagnosis = 'تم رفض الوصول من قواعد الأمان (Firestore Rules) — تأكد من تسجيل الدخول بنفس حساب المالك المُفعّل وصلاحية المسار.';
   } else if (rawCode === 'unauthenticated') {

@@ -2,6 +2,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  limit,
   onSnapshot,
   query,
   runTransaction,
@@ -51,7 +52,8 @@ export function subscribeToLensOrdersFirestore(
 
   const ledgersQ = query(
     collection(db, LENS_LEDGERS_COLLECTION),
-    where('ownerId', '==', uid)
+    where('ownerId', '==', uid),
+    limit(400)
   );
   const unsubLedgers = onSnapshot(
     ledgersQ,
@@ -82,7 +84,8 @@ export function subscribeToLensOrdersFirestore(
 
   const movementsQ = query(
     collection(db, LENS_MOVEMENTS_COLLECTION),
-    where('ownerId', '==', uid)
+    where('ownerId', '==', uid),
+    limit(150)
   );
   const unsubMovements = onSnapshot(
     movementsQ,

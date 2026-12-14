@@ -97,7 +97,20 @@ export interface ConnectionTestResult {
 export async function testConnection(): Promise<ConnectionTestResult> {
   const startedAt = Date.now();
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
+    let timerId: ReturnType<typeof setTimeout> | undefined;
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timerId = setTimeout(() => {
+        reject(new Error('انتهت مهلة فحص الاتصال بخادم Firestore'));
+      }, 6000);
+    });
+    try {
+      await Promise.race([
+        getDocFromServer(doc(db, 'test', 'connection')),
+        timeoutPromise,
+      ]);
+    } finally {
+      if (timerId !== undefined) clearTimeout(timerId);
+    }
     return {
       status: 'connected',
       checkedAt: Date.now(),
@@ -123,8 +136,6 @@ export async function testConnection(): Promise<ConnectionTestResult> {
     };
   }
 }
-
-void testConnection();
 
 export async function signInWithGoogle(): Promise<User> {
   const provider = new GoogleAuthProvider();

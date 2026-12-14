@@ -12,6 +12,7 @@ import {
   Firestore,
   getFirestore,
   initializeFirestore,
+  limit,
   onSnapshot,
   query,
   runTransaction,
@@ -121,7 +122,8 @@ export function subscribeToLensInventoryCloud(
 
   const sheetsQuery = query(
     collection(lensDb, 'inventories', uid, 'sheets'),
-    where('ownerId', '==', uid)
+    where('ownerId', '==', uid),
+    limit(50)
   );
 
   const unsubSheets = onSnapshot(

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { LiquidThumb } from './LiquidThumb';
 import {
   Activity,
   Archive,
@@ -184,7 +185,7 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <>
-      <header className="sticky top-0 z-30 border-b border-slate-200/80 dark:border-slate-800 bg-white/95 dark:bg-[#101c28]/95 backdrop-blur-md">
+      <header className="lg-header sticky z-30">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-5">
           {/* Zone 1: Brand Wordmark */}
           <a
@@ -195,17 +196,23 @@ export const Header: React.FC<HeaderProps> = ({
             }}
             className="flex items-center gap-2 text-base sm:text-lg lg:text-xl font-extrabold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0"
           >
-            <span className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#e8cf8b] via-[#c9a24b] to-[#a8832f] text-white grid place-items-center shadow-sm">
+            <span className="w-9 h-9 rounded-full bg-gradient-to-br from-[#e8cf8b] via-[#c9a24b] to-[#a8832f] text-white grid place-items-center shadow-sm">
               <Glasses className="w-5 h-5" />
             </span>
             <span>{shopName || 'Mido Optics'}</span>
           </a>
 
           {/* Zone 2: Top Navigation (ONLY 3 primary items) + Hamburger Menu Button */}
-          <div className="flex items-center gap-2 sm:gap-4 min-w-0">
+          <div className="lg-topbar flex items-center gap-2 sm:gap-4 min-w-0">
+            <LiquidThumb
+              className="lg-top-thumb"
+              items=".lg-top-item"
+              pad={4}
+              index={menuOpen || activeMenuItem ? 3 : PRIMARY_NAV_ITEMS.findIndex((item) => item.id === activePage)}
+            />
             <nav
               aria-label="التنقل الرئيسي"
-              className="hidden md:flex items-center gap-4 lg:gap-6 text-xs lg:text-sm font-semibold"
+              className="hidden md:contents text-xs font-semibold"
             >
               {PRIMARY_NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
@@ -221,13 +228,13 @@ export const Header: React.FC<HeaderProps> = ({
                       handleSelectPage(item.id);
                     }}
                     aria-current={isActive ? 'page' : undefined}
-                    className={`py-1.5 border-b-2 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                    className={`lg-top-item py-1.5 border-b-2 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
                       isActive
                         ? 'border-[#c9a24b] text-[#a8832f] dark:text-[#e8cf8b] font-bold'
                         : 'border-transparent text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                     }`}
                   >
-                    <Icon className="w-3.5 h-3.5 lg:w-4 lg:h-4 shrink-0 opacity-85" />
+                    <Icon className="w-5 h-5 shrink-0" />
                     <span>{item.label}</span>
                     {showReviewsBadge && (
                       <span className="min-w-[18px] h-[18px] px-1 rounded-md bg-amber-600 text-white text-[10px] font-extrabold inline-flex items-center justify-center tabular-nums">
@@ -255,16 +262,16 @@ export const Header: React.FC<HeaderProps> = ({
                 aria-label="القائمة"
                 aria-expanded={menuOpen}
                 aria-haspopup="menu"
-                className={`min-h-[40px] px-2.5 sm:px-3.5 py-2 rounded-xl border text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`lg-top-item max-md:!hidden min-h-[40px] px-2.5 sm:px-3.5 py-2 rounded-xl border text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                   activeMenuItem || menuOpen
                     ? 'border-[#c9a24b] bg-[#f9f3e3] dark:bg-[#1f2b36] text-[#8f6c1e] dark:text-[#e8cf8b] shadow-xs'
                     : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] text-slate-700 dark:text-slate-200 hover:border-[#c9a24b]/70'
                 }`}
               >
                 {menuOpen ? (
-                  <X className="w-4 h-4 shrink-0" />
+                  <X className="w-4 h-4 md:w-5 md:h-5 shrink-0" />
                 ) : (
-                  <Menu className="w-4 h-4 shrink-0" />
+                  <Menu className="w-4 h-4 md:w-5 md:h-5 shrink-0" />
                 )}
                 <span className="hidden sm:inline">
                   {activeMenuItem ? activeMenuItem.shortLabel : 'القائمة'}
@@ -275,7 +282,7 @@ export const Header: React.FC<HeaderProps> = ({
                   </span>
                 )}
                 <ChevronDown
-                  className={`hidden sm:inline w-3.5 h-3.5 transition-transform ${
+                  className={`hidden sm:inline md:hidden w-3.5 h-3.5 transition-transform ${
                     menuOpen ? 'rotate-180' : ''
                   }`}
                 />
@@ -285,7 +292,7 @@ export const Header: React.FC<HeaderProps> = ({
                 <div
                   role="menu"
                   aria-label="قائمة الصفحات"
-                  className="fixed inset-x-3 top-16 md:inset-x-auto md:absolute md:left-0 md:top-[calc(100%+0.5rem)] md:w-80 max-h-[75vh] overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] shadow-xl p-2 z-50 space-y-1"
+                  className="fixed inset-x-3 top-[72px] md:inset-x-auto md:absolute md:left-0 md:top-[calc(100%+0.5rem)] md:w-80 max-h-[75vh] overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] shadow-xl p-2 z-50 space-y-1"
                 >
                   <div className="px-3 py-1.5 text-[11px] font-bold text-slate-400 dark:text-slate-500 flex items-center justify-between">
                     <span>أقسام النظام</span>
@@ -366,7 +373,7 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               type="button"
               onClick={onAddCustomer}
-              className="min-h-[40px] px-3 sm:px-4 py-2 rounded-xl bg-gradient-to-br from-[#d9b65c] to-[#a8832f] hover:from-[#e3c26e] hover:to-[#977427] text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 shadow-sm transition-all active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-h-[40px] px-3.5 sm:px-4 py-2 rounded-full bg-gradient-to-br from-[#d9b65c] to-[#a8832f] hover:from-[#e3c26e] hover:to-[#977427] text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 shadow-sm transition-all active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>إضافة عميل</span>
@@ -381,14 +388,12 @@ export const Header: React.FC<HeaderProps> = ({
         className="lg-tabbar md:hidden print:hidden fixed z-40"
       >
         <div className="relative grid grid-cols-4 h-full">
-          {/* الكبسولة الزجاجية التي تنزلق تحت التبويب النشط */}
-          {(() => {
-            const primary = PRIMARY_NAV_ITEMS.findIndex((item) => item.id === activePage);
-            const index = menuOpen || activeMenuItem ? 3 : primary;
-            return index < 0 ? null : (
-              <span aria-hidden="true" className="lg-tab-thumb" style={{ insetInlineStart: `${index * 25}%` }} />
-            );
-          })()}
+          {/* الكبسولة الزجاجية السائلة التي تنزلق وتنكسر تحت التبويب النشط */}
+          <LiquidThumb
+            className="lg-tab-thumb"
+            items="button"
+            index={menuOpen || activeMenuItem ? 3 : PRIMARY_NAV_ITEMS.findIndex((item) => item.id === activePage)}
+          />
           {PRIMARY_NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive = activePage === item.id;
