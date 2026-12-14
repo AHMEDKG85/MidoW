@@ -1,0 +1,76 @@
+/* Mido Liquid Glass: unlayered, so it wins over Tailwind utilities. Screen only; thermal print is untouched. */
+@media screen {
+  :root {
+    --lg-bg: #edf2f9; --lg-ink: #14213a;
+    --lg-surface: rgba(255,255,255,.66); --lg-raised: rgba(255,255,255,.86);
+    --lg-inset: rgba(225,235,249,.6); --lg-line: rgba(255,255,255,.85); --lg-edge: rgba(30,58,100,.13);
+    --lg-shadow: inset 0 1px 0 rgba(255,255,255,.9), 0 10px 30px -14px rgba(30,58,100,.28);
+    --lg-gold: #b08a35; --lg-spring: cubic-bezier(.34,1.45,.5,1);
+    --lg-a1: rgba(78,132,220,.22); --lg-a2: rgba(201,162,75,.18);
+  }
+  :root.dark {
+    --lg-bg: #070d1a; --lg-ink: #eef2fa;
+    --lg-surface: rgba(30,47,79,.5); --lg-raised: rgba(21,33,58,.86);
+    --lg-inset: rgba(10,18,34,.55); --lg-line: rgba(190,212,255,.13); --lg-edge: rgba(190,212,255,.16);
+    --lg-shadow: inset 0 1px 0 rgba(255,255,255,.09), 0 16px 40px -18px rgba(0,0,0,.7);
+    --lg-gold: #e3c577; --lg-a1: rgba(48,98,200,.28); --lg-a2: rgba(201,162,75,.13);
+  }
+  body, .dark body { color: var(--lg-ink); background: var(--lg-bg)
+    radial-gradient(60vmax 50vmax at 100% 0, var(--lg-a1), transparent 70%) fixed; }
+  body::after { content:""; position:fixed; inset:0; z-index:-1; pointer-events:none;
+    background: radial-gradient(50vmax 45vmax at 0 100%, var(--lg-a2), transparent 70%); }
+
+  /* page canvases become clear so the ambient light shows through */
+  .min-h-screen[class*="bg-"] { background-color: transparent !important; }
+
+  /* glass cards */
+  :is(.bg-white,[class*="dark:bg-[#15232f]"]):is(.rounded-xl,.rounded-2xl,.rounded-3xl),
+  :root.dark [class*="dark:bg-[#15232f]"] {
+    background-color: var(--lg-surface); border-color: var(--lg-line); box-shadow: var(--lg-shadow); }
+  :is(.rounded-2xl,.rounded-3xl).border { border-radius: 1.6rem; }
+  [class*="bg-[#f3f9fd]"]:not(.min-h-screen), :root.dark [class*="dark:bg-[#0d1722]"]:not(.min-h-screen),
+  :root.dark :is([class*="dark:bg-[#101c28]"],[class*="dark:bg-[#192b3b]"],[class*="dark:bg-[#1b3042]"],[class*="dark:bg-[#1a2936]"],[class*="dark:bg-[#1f2c39]"]) {
+    background-color: var(--lg-inset); }
+
+  /* floating navigation; blur sits on a pseudo-element so fixed menus inside keep working */
+  header.sticky, :root.dark header.sticky { background: transparent !important; border-color: var(--lg-line); }
+  header.sticky::before, nav.fixed::before { content:""; position:absolute; inset:0; z-index:-1; border-radius:inherit;
+    background: var(--lg-surface); box-shadow: var(--lg-shadow);
+    -webkit-backdrop-filter: blur(20px) saturate(170%); backdrop-filter: blur(20px) saturate(170%); }
+  nav.fixed, :root.dark nav.fixed { background: transparent !important; border-color: var(--lg-line); }
+
+  /* dialogs, sheets, menus, toasts */
+  .fixed.inset-0[class*="bg-"] { -webkit-backdrop-filter: blur(10px) saturate(130%); backdrop-filter: blur(10px) saturate(130%); animation: lg-fade .2s ease-out both; }
+  .fixed.inset-0 > :is(.rounded-xl,.rounded-2xl,.rounded-3xl,[class*="rounded-t-"]), [role="dialog"]:not(.inset-0), [role="menu"], [role="listbox"] {
+    background-color: var(--lg-raised) !important; border: 1px solid var(--lg-line); box-shadow: var(--lg-shadow), 0 30px 70px -20px rgba(0,0,0,.45);
+    animation: lg-rise .38s var(--lg-spring) backwards; }
+  [role="status"], [role="alert"] { animation: lg-rise .35s var(--lg-spring) backwards; }
+
+  /* fields */
+  :is(input:not([type=checkbox],[type=radio],[type=range],[type=color],[type=file]), select, textarea) {
+    background-color: var(--lg-inset); border-color: var(--lg-edge); border-radius: .9rem;
+    transition: border-color .2s, box-shadow .2s; }
+  :is(input,select,textarea):focus-visible { border-color: var(--lg-gold); box-shadow: 0 0 0 3px color-mix(in srgb, var(--lg-gold) 25%, transparent); outline: 2px solid transparent; }
+  option { background: var(--lg-bg); color: var(--lg-ink); }
+  :is(button,a):focus-visible { outline: 2px solid var(--lg-gold); outline-offset: 2px; }
+
+  /* press and hover */
+  button, [role="button"] { transition: transform .3s var(--lg-spring), background-color .2s, color .2s, box-shadow .2s, opacity .2s; touch-action: manipulation; }
+  button:not(:disabled):active { transform: scale(.96); }
+  [class*="bg-[#c9a24b]"]:is(button,a) { box-shadow: inset 0 1px 0 rgba(255,255,255,.45), 0 8px 18px -10px rgba(201,162,75,.8); }
+  @media (hover:hover) { button:not(:disabled):hover { filter: brightness(1.06); } button .lucide { transition: transform .3s var(--lg-spring); } button:hover .lucide:not(.animate-spin) { transform: scale(1.1); } }
+
+  /* tables, icons, page entry */
+  thead th { background-color: var(--lg-inset); }
+  tbody tr { transition: background-color .15s; }
+  tbody tr:hover { background-color: var(--lg-inset); }
+  .lucide { stroke-width: 1.8; }
+  main { animation: lg-fade .35s ease-out; } /* opacity only: transforms would trap fixed modals */
+  [dir="rtl"] :is(h1,h2,h3,p,label,button,th) { letter-spacing: 0; }
+  @media (max-width:640px) { input, select, textarea { font-size: 16px; } }
+
+  @keyframes lg-fade { from { opacity: 0; } }
+  @keyframes lg-rise { from { opacity: 0; transform: translateY(14px) scale(.97); } }
+
+  @media (prefers-reduced-transparency: reduce) { :root, :root.dark { --lg-surface: var(--lg-bg); --lg-raised: var(--lg-bg); } }
+}
