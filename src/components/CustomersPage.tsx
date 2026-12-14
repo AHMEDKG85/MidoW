@@ -228,7 +228,7 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
             <button
               type="button"
               onClick={onOpenFamiliesHub}
-              min-h-[44px] px-3.5 py-2 rounded-2xl border border-white/50 dark:border-white/10 bg-white/55 dark:bg-white/[0.07] backdrop-blur-2xl shadow-[0_8px_24px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.65)] dark:shadow-[0_8px_24px_rgba(0,0,0,0.22),inset_0_1px_0_rgba(255,255,255,0.08)] hover:border-[#c9a24b]/70 hover:bg-white/75 dark:hover:bg-white/[0.11] text-slate-800 dark:text-slate-100 text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all duration-300 ease-out hover:-translate-y-0.5 active:scale-[0.97] cursor-pointer whitespace-nowrap shrink-0 text-[#8f6c1e] dark:text-[#e8cf8b]
+              className="min-h-[44px] px-3.5 py-2 rounded-2xl border border-white/50 dark:border-white/10 bg-white/55 dark:bg-white/[0.07] backdrop-blur-2xl shadow-[0_8px_24px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.65)] dark:shadow-[0_8px_24px_rgba(0,0,0,0.22),inset_0_1px_0_rgba(255,255,255,0.08)] hover:border-[#c9a24b]/70 hover:bg-white/75 dark:hover:bg-white/[0.11] text-slate-800 dark:text-slate-100 text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all duration-300 ease-out hover:-translate-y-0.5 active:scale-[0.97] cursor-pointer whitespace-nowrap shrink-0 text-[#8f6c1e] dark:text-[#e8cf8b]"
             >
               <Users className="w-4 h-4 text-[#c9a24b]" />
               <span>العائلات والملفات</span>
@@ -243,7 +243,7 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
           <button
             type="button"
             onClick={handleExport}
-            min-h-[44px] px-3.5 py-2 rounded-2xl border border-white/50 dark:border-white/10 bg-white/55 dark:bg-white/[0.07] backdrop-blur-2xl shadow-[0_8px_24px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.65)] dark:shadow-[0_8px_24px_rgba(0,0,0,0.22),inset_0_1px_0_rgba(255,255,255,0.08)] hover:border-[#c9a24b]/70 hover:bg-white/75 dark:hover:bg-white/[0.11] text-slate-800 dark:text-slate-100 text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all duration-300 ease-out hover:-translate-y-0.5 active:scale-[0.97] cursor-pointer whitespace-nowrap shrink-0
+            className="min-h-[44px] px-3.5 py-2 rounded-2xl border border-white/50 dark:border-white/10 bg-white/55 dark:bg-white/[0.07] backdrop-blur-2xl shadow-[0_8px_24px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.65)] dark:shadow-[0_8px_24px_rgba(0,0,0,0.22),inset_0_1px_0_rgba(255,255,255,0.08)] hover:border-[#c9a24b]/70 hover:bg-white/75 dark:hover:bg-white/[0.11] text-slate-800 dark:text-slate-100 text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all duration-300 ease-out hover:-translate-y-0.5 active:scale-[0.97] cursor-pointer whitespace-nowrap shrink-0"
           >
             <Download className="w-4 h-4 text-[#c9a24b]" />
             <span>حفظ نسخة</span>
@@ -252,7 +252,7 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            min-h-[44px] px-3.5 py-2 rounded-2xl border border-white/50 dark:border-white/10 bg-white/55 dark:bg-white/[0.07] backdrop-blur-2xl shadow-[0_8px_24px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.65)] dark:shadow-[0_8px_24px_rgba(0,0,0,0.22),inset_0_1px_0_rgba(255,255,255,0.08)] hover:border-[#c9a24b]/70 hover:bg-white/75 dark:hover:bg-white/[0.11] text-slate-800 dark:text-slate-100 text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all duration-300 ease-out hover:-translate-y-0.5 active:scale-[0.97] cursor-pointer whitespace-nowrap shrink-0
+            className="min-h-[44px] px-3.5 py-2 rounded-2xl border border-white/50 dark:border-white/10 bg-white/55 dark:bg-white/[0.07] backdrop-blur-2xl shadow-[0_8px_24px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.65)] dark:shadow-[0_8px_24px_rgba(0,0,0,0.22),inset_0_1px_0_rgba(255,255,255,0.08)] hover:border-[#c9a24b]/70 hover:bg-white/75 dark:hover:bg-white/[0.11] text-slate-800 dark:text-slate-100 text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all duration-300 ease-out hover:-translate-y-0.5 active:scale-[0.97] cursor-pointer whitespace-nowrap shrink-0"
           >
             <Upload className="w-4 h-4 text-[#c9a24b]" />
             <span>استرجاع</span>
