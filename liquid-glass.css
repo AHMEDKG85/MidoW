@@ -106,7 +106,8 @@
   .lg-tabbar .lg-tab-thumb.is-lens, .lg-topbar .lg-top-thumb.is-lens { z-index: 2; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.45);
     box-shadow: inset 0 0 14px rgba(255,255,255,.28), inset 2px 0 6px rgba(120,190,255,.35), inset -2px 0 6px rgba(255,190,120,.3), 0 10px 24px -8px rgba(0,0,0,.45);
     -webkit-backdrop-filter: brightness(1.18) saturate(160%); backdrop-filter: brightness(1.18) saturate(160%); }
-  .lg-tab-thumb.is-dragging { transform: scale(1.25,1.3); }
+  .lg-tabbar .lg-tab-thumb.is-pressed, .lg-tab-thumb.is-dragging { transform: scale(1.3,1.5); }
+  .lg-tab-thumb.is-pressed { transition: inset-inline-start .3s var(--lg-spring), transform .2s ease-out; }
   .lg-tabbar .lg-tab-thumb.is-dragging, .lg-topbar .lg-top-thumb.is-dragging { transition: none; }
   :is(.lg-tabbar button, .lg-top-item) .lucide { transition: transform .35s var(--lg-spring), fill .25s; }
   .lg-tabbar button:is([aria-current="page"],[aria-expanded="true"]) .lucide { transform: scale(1.14); fill: color-mix(in srgb, currentColor 28%, transparent); }
