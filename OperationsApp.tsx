@@ -48,7 +48,7 @@ import { usePickupNotifications } from './hooks/usePickupNotifications';
 import { useInventoryStore } from './inventory/hooks/useInventoryStore';
 import { InventorySection } from './inventory/InventorySection';
 import { InvSaleLine, InvVariant } from './inventory/types';
-import firebaseConfig from '../firebase-applet-config.json';
+import firebaseConfig from './firebase-applet-config.json';
 import { auth, signInWithGoogle, signOutUser } from './lib/firebase';
 import {
   CustomerProfile,
