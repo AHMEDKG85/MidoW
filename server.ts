@@ -21,8 +21,8 @@ import {
   rankGitHubInventoryFiles,
   sanitizeGitHubRelativePath,
   type GitHubCatalogCandidateItem,
-} from './inventory/lib/githubImport';
-import type { InvBackupPayload } from './inventory/types';
+} from './src/inventory/lib/githubImport';
+import type { InvBackupPayload } from './src/inventory/types';
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';

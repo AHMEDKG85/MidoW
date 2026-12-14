@@ -14,7 +14,7 @@ import {
   verifyPinAgainstHash,
   verifyTrackingOrder,
   type StoredTrackingOrderRecord,
-} from '../server/trackingService';
+} from '../../server/trackingService';
 
 test('normalizeTrackingCode blocks path traversal and normalizes uppercase codes', () => {
   assert.equal(normalizeTrackingCode(' mdo-2048 '), 'MDO-2048');

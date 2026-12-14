@@ -1,0 +1,31 @@
+name: Nightly Inventory Backup
+
+on:
+  schedule:
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Export inventory backup JSON
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          BACKUP_OUTPUT_DIR: backups
+        run: node scripts/backup-inventory.mjs
+
+      - name: Upload encrypted/private workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mido-inventory-backup-${{ github.run_id }}
+          path: backups/*.json
+          retention-days: 30

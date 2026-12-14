@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test utils/optics.test.ts utils/lensOrders.test.ts utils/invoiceCompletion.test.ts utils/trackingSync.test.ts utils/firestoreWriteGuard.test.ts utils/adminAuth.test.ts utils/appRoutes.test.ts inventory/inventory.test.ts inventory/lib/frameSize.test.ts tracking/tracking.test.ts"
+    "test": "tsx --test src/utils/optics.test.ts src/utils/lensOrders.test.ts src/utils/invoiceCompletion.test.ts src/utils/trackingSync.test.ts src/utils/firestoreWriteGuard.test.ts src/utils/adminAuth.test.ts src/utils/appRoutes.test.ts src/inventory/inventory.test.ts src/inventory/lib/frameSize.test.ts src/tracking/tracking.test.ts"
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",
