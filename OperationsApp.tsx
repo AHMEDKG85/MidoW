@@ -18,6 +18,7 @@ import {
   Sun,
 } from 'lucide-react';
 import { Header } from './components/Header';
+import { moveToTrash } from './components/SafetyPanel';
 import { SyncToolbar } from './components/SyncToolbar';
 import { CustomersPage } from './components/CustomersPage';
 import {
@@ -1422,7 +1423,10 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
               saleLinksByCustomerId={saleLinksByCustomerId}
               onAddCustomer={handleOpenAdd}
               onEditCustomer={handleOpenEdit}
-              onDeleteCustomer={store.deleteCustomer}
+              onDeleteCustomer={(id) => {
+                moveToTrash(store.customers.find((c) => c.id === id));
+                store.deleteCustomer(id);
+              }}
               onCancelSaleAndDeleteCustomer={handleCancelSaleAndDeleteCustomer}
               onChangeStage={handleAdvanceStage}
               onOpenOrder={(c) => {
