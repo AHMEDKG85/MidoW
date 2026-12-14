@@ -107,3 +107,123 @@ export function attachLens(thumb: HTMLElement): () => void {
     stop();
   };
 }
+
+const GENIE_STEPS = 8;
+
+function clampNum(v: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, v));
+}
+
+function buildGeniePolygon(p: number, u: number, fromBottom: boolean): string {
+  const clampedP = clampNum(p, 0, 1);
+  if (clampedP <= 0.001) {
+    // مسار مستقيم مطابق لعدد النقاط لتجنب القفزة عند اكتمال الفتح
+    const right: string[] = [];
+    const left: string[] = [];
+    for (let k = 0; k <= GENIE_STEPS; k++) {
+      const yPct = ((k / GENIE_STEPS) * 100).toFixed(2);
+      right.push(`100% ${yPct}%`);
+    }
+    for (let k = GENIE_STEPS; k >= 0; k--) {
+      const yPct = ((k / GENIE_STEPS) * 100).toFixed(2);
+      left.push(`0% ${yPct}%`);
+    }
+    return `polygon(${[...right, ...left].join(', ')})`;
+  }
+
+  const uPct = u * 100;
+  const edgeProgress = clampNum(clampedP * 1.48, 0, 1);
+  const farProgress = clampNum((clampedP - 0.24) / 0.76, 0, 1);
+  const right: string[] = [];
+  const left: string[] = [];
+
+  const coords = (k: number) => {
+    const y = k / GENIE_STEPS;
+    const d = fromBottom ? y : 1 - y;
+    const localP = farProgress + (edgeProgress - farProgress) * Math.pow(d, 1.35);
+    const s = localP * localP * (3 - 2 * localP);
+    const minHalf = 2.6;
+    const xL = clampNum(s * (uPct - minHalf), 0, uPct - minHalf);
+    const xR = clampNum(100 - s * (100 - uPct - minHalf), uPct + minHalf, 100);
+    return { xL: xL.toFixed(2), xR: xR.toFixed(2), yPct: (y * 100).toFixed(2) };
+  };
+
+  for (let k = 0; k <= GENIE_STEPS; k++) {
+    const { xR, yPct } = coords(k);
+    right.push(`${xR}% ${yPct}%`);
+  }
+  for (let k = GENIE_STEPS; k >= 0; k--) {
+    const { xL, yPct } = coords(k);
+    left.push(`${xL}% ${yPct}%`);
+  }
+  return `polygon(${[...right, ...left].join(', ')})`;
+}
+
+/**
+ * أنيميشن Genie Effect مثل macOS: تنكمش أو تنبثق القائمة بشكل قمعي منحني نحو زر القائمة بدقة.
+ */
+export function animateGenieMenu(
+  menuEl: HTMLElement,
+  triggerEl: HTMLElement | null,
+  mode: 'open' | 'close',
+): Animation | null {
+  if (typeof window === 'undefined') return null;
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return null;
+
+  const m = menuEl.getBoundingClientRect();
+  if (!m.width || !m.height) return null;
+
+  const b = triggerEl?.getBoundingClientRect();
+  const hasBtn = Boolean(b && b.width > 0 && b.height > 0);
+  const btnCx = hasBtn ? b!.left + b!.width / 2 : m.left + m.width * 0.14;
+  const btnCy = hasBtn
+    ? b!.top + b!.height / 2
+    : window.matchMedia('(min-width: 768px)').matches
+    ? m.top - 24
+    : m.bottom + 36;
+
+  const fromBottom = btnCy > m.top + m.height / 2;
+  const rawU = (btnCx - m.left) / m.width;
+  const u = clampNum(rawU, 0.06, 0.94);
+  const remX = btnCx - (m.left + u * m.width);
+  const gapY = btnCy - (fromBottom ? m.bottom : m.top);
+
+  menuEl.style.transformOrigin = `${(u * 100).toFixed(2)}% ${fromBottom ? '100%' : '0%'}`;
+
+  const progressStops =
+    mode === 'open'
+      ? [1, 0.84, 0.64, 0.44, 0.25, 0.1, 0.02, 0]
+      : [0, 0.08, 0.22, 0.42, 0.64, 0.84, 1];
+
+  const keyframes: Keyframe[] = progressStops.map((p, idx) => {
+    const isLast = idx === progressStops.length - 1;
+    const isOpenSettle = mode === 'open' && idx === progressStops.length - 2;
+    const tx = remX * Math.pow(p, 1.25);
+    const ty = gapY * Math.pow(p, 1.18);
+    const sx = isOpenSettle
+      ? 1.015
+      : p > 0.72
+      ? 1 - 0.74 * Math.pow((p - 0.72) / 0.28, 1.3)
+      : 1;
+    const sy = isOpenSettle ? 1.02 : 1 - 0.92 * Math.pow(p, 1.5);
+    const opacity = p > 0.78 ? clampNum(1 - (p - 0.78) / 0.22, 0, 1) : 1;
+    const blur = p > 0.82 ? ((p - 0.82) / 0.18) * 5 : 0;
+
+    return {
+      clipPath: buildGeniePolygon(p, u, fromBottom),
+      transform: isLast && mode === 'open'
+        ? 'translate3d(0px, 0px, 0) scale(1, 1)'
+        : `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`,
+      opacity,
+      filter: blur > 0.1 ? `blur(${blur.toFixed(1)}px)` : 'blur(0px)',
+    };
+  });
+
+  const anim = menuEl.animate(keyframes, {
+    duration: mode === 'open' ? 430 : 330,
+    easing: mode === 'open' ? 'cubic-bezier(0.22, 1, 0.36, 1)' : 'cubic-bezier(0.42, 0, 0.65, 1)',
+    fill: mode === 'close' ? 'forwards' : 'none',
+  });
+
+  return anim;
+}

@@ -1,5 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { LiquidThumb } from './LiquidThumb';
+import { animateGenieMenu } from './lensEffect';
 import {
   Activity,
   Archive,
@@ -124,17 +125,29 @@ export const Header: React.FC<HeaderProps> = ({
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuClosing, setMenuClosing] = useState(false);
   const closeTimerRef = useRef<number | null>(null);
+  const menuAnimRef = useRef<Animation | null>(null);
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const desktopMenuBtnRef = useRef<HTMLButtonElement | null>(null);
   const mobileMoreBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const menuRendered = menuOpen || menuClosing;
   const activeMenuItem = MENU_NAV_ITEMS.find((item) => item.id === activePage) ?? null;
+
+  const getActiveTriggerBtn = () => {
+    if (typeof window !== 'undefined' && window.matchMedia('(min-width: 768px)').matches) {
+      return desktopMenuBtnRef.current;
+    }
+    return mobileMoreBtnRef.current || desktopMenuBtnRef.current;
+  };
 
   const openMenu = () => {
     if (closeTimerRef.current !== null) {
       window.clearTimeout(closeTimerRef.current);
       closeTimerRef.current = null;
     }
+    menuAnimRef.current?.cancel();
+    menuAnimRef.current = null;
     setMenuClosing(false);
     setMenuOpen(true);
   };
@@ -151,13 +164,31 @@ export const Header: React.FC<HeaderProps> = ({
     }
     setMenuOpen(false);
     setMenuClosing(true);
+    menuAnimRef.current?.cancel();
+    menuAnimRef.current = null;
     if (closeTimerRef.current !== null) {
       window.clearTimeout(closeTimerRef.current);
-    }
-    closeTimerRef.current = window.setTimeout(() => {
-      setMenuClosing(false);
       closeTimerRef.current = null;
-    }, 200);
+    }
+    const finishClose = () => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+      setMenuClosing(false);
+    };
+    const menuEl = menuRef.current;
+    if (menuEl) {
+      const anim = animateGenieMenu(menuEl, getActiveTriggerBtn(), 'close');
+      if (anim) {
+        menuAnimRef.current = anim;
+        anim.onfinish = () => {
+          if (menuAnimRef.current === anim) menuAnimRef.current = null;
+          finishClose();
+        };
+      }
+    }
+    closeTimerRef.current = window.setTimeout(finishClose, 380);
   };
 
   const toggleMenu = () => {
@@ -165,8 +196,21 @@ export const Header: React.FC<HeaderProps> = ({
     else openMenu();
   };
 
+  useLayoutEffect(() => {
+    if (!menuOpen || !menuRef.current) return;
+    menuAnimRef.current?.cancel();
+    const anim = animateGenieMenu(menuRef.current, getActiveTriggerBtn(), 'open');
+    menuAnimRef.current = anim;
+    if (anim) {
+      anim.onfinish = () => {
+        if (menuAnimRef.current === anim) menuAnimRef.current = null;
+      };
+    }
+  }, [menuOpen]);
+
   useEffect(() => {
     return () => {
+      menuAnimRef.current?.cancel();
       if (closeTimerRef.current !== null) {
         window.clearTimeout(closeTimerRef.current);
       }
@@ -310,6 +354,7 @@ export const Header: React.FC<HeaderProps> = ({
             {/* Hamburger Menu Button + Dropdown Drawer */}
             <div ref={menuContainerRef} className="relative">
               <button
+                ref={desktopMenuBtnRef}
                 type="button"
                 onClick={toggleMenu}
                 aria-label="القائمة"
@@ -343,6 +388,7 @@ export const Header: React.FC<HeaderProps> = ({
 
               {menuRendered && (
                 <div
+                  ref={menuRef}
                   role="menu"
                   aria-label="قائمة الصفحات"
                   className={`lg-menu ${menuClosing ? 'is-closing' : ''} fixed inset-x-3 bottom-[calc(86px+env(safe-area-inset-bottom,0px))] top-auto max-h-[min(68vh,500px)] sm:right-auto sm:w-[340px] md:inset-x-auto md:bottom-auto md:absolute md:left-0 md:top-[calc(100%+0.65rem)] md:w-80 md:max-h-[75vh] overflow-y-auto p-2.5 z-50 space-y-1`}
