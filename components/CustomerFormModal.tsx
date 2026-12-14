@@ -939,6 +939,29 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
       }
     }
 
+    // منع تكرار العملاء
+    const sameName = (a: string) => a.trim().replace(/\s+/g, ' ');
+    const twin = !editingCustomer && !preselectedProfile && phone.trim()
+      ? allCustomers?.find((c) => c.phone === phone.trim())
+      : undefined;
+    if (twin && !window.confirm(
+      sameName(twin.name) === sameName(trimmedName)
+        ? `${twin.name} متسجل قبل كده بنفس الرقم. تعمل طلب جديد ليه؟`
+        : `الرقم ده متسجل باسم ${twin.name}. تكمل؟`
+    )) return;
+
+    // مراجعة المقاسات
+    const warnings: string[] = [];
+    for (const [eye, v] of [['اليمين', summary.r], ['الشمال', summary.l]] as const) {
+      const cyl = Number(v?.[1]) || 0;
+      const axis = String(v?.[2] ?? '').trim();
+      const hasAxis = axis !== '' && axis !== '-';
+      if (cyl && !hasAxis) warnings.push(`${eye}: فيه أسطوانة من غير محور`);
+      if (!cyl && hasAxis && Number(axis)) warnings.push(`${eye}: فيه محور من غير أسطوانة`);
+      if (hasAxis && (Number(axis) < 0 || Number(axis) > 180)) warnings.push(`${eye}: المحور لازم من 0 لـ 180`);
+    }
+    if (warnings.length && !window.confirm(`راجع المقاسات:\n${warnings.join('\n')}\n\nتحفظ زي ما هي؟`)) return;
+
     submittingRef.current = true;
     setIsSubmitting(true);
     try {

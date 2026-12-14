@@ -12,7 +12,11 @@ import {
   Trash2,
   Upload,
   Users,
+  Mic,
 } from 'lucide-react';
+import { TodayPanel } from './TodayPanel';
+import { SafetyPanel } from './SafetyPanel';
+import { ToolsPanel } from './ToolsPanel';
 import {
   CustomerProfile,
   CustomerRecord,
@@ -108,6 +112,17 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
         prof?.familyRole
     );
     return { profileId, family, role };
+  };
+
+  const startVoice = () => {
+    const w = window as any;
+    const Recognition = w.SpeechRecognition || w.webkitSpeechRecognition;
+    if (!Recognition) return onToast('المتصفح ده مش بيدعم البحث بالصوت');
+    const rec = new Recognition();
+    rec.lang = 'ar-EG';
+    rec.onresult = (e: any) => setQuery(e.results[0][0].transcript.replace(/[.؟]$/, ''));
+    rec.onerror = () => onToast('ماسمعتش كويس، جرب تاني');
+    rec.start();
   };
 
   const trimmed = query.trim().toLowerCase();
@@ -209,6 +224,12 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
 
   return (
     <section aria-label="إدارة العملاء" className="space-y-4">
+      <ToolsPanel customers={customers} onNew={onAddCustomer} onProfile={onOpenCustomerProfile} />
+
+      <TodayPanel customers={customers} onPick={setQuery} />
+
+      <SafetyPanel customers={customers} onRestore={onImportCustomers} />
+
       {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative flex-1 min-w-[220px]">
@@ -219,8 +240,11 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
             onChange={(e) => setQuery(e.target.value)}
             placeholder="بحث بالاسم أو الهاتف أو نوع الشمبر..."
             aria-label="بحث في العملاء"
-            className="w-full min-h-[44px] pr-10 pl-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-[#c9a24b]"
+            className="w-full min-h-[44px] pr-10 pl-12 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-[#c9a24b]"
           />
+          <button type="button" onClick={startVoice} aria-label="بحث بالصوت" className="absolute left-1.5 top-1/2 -translate-y-1/2 w-9 h-9 grid place-items-center text-[#c9a24b]">
+            <Mic className="w-4 h-4" />
+          </button>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">

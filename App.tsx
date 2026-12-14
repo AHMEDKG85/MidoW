@@ -1,5 +1,6 @@
 import { lazy, Suspense } from 'react';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { isBlockedCustomerDevice } from './utils/customerGuard';
 import { parsePublicTrackingTarget, resolveAppSurface } from './utils/appRoutes';
 
 const Operations = lazy(() => import('./OperationsApp').then((m) => ({ default: m.OperationsApp })));
@@ -9,6 +10,9 @@ const Inventory = lazy(() => import('./inventory/InventoryApp').then((m) => ({ d
 function AppSurface() {
   const { pathname, search, hash, hostname } = window.location;
   const surface = resolveAppSurface({ pathname, search, hash, hostname });
+  if (isBlockedCustomerDevice(surface, pathname)) {
+    return <p className="min-h-screen grid place-items-center p-6 text-center">افتح رابط المتابعة اللي وصلك من المحل تاني.</p>;
+  }
   if (surface === 'inventory') return <Inventory />;
   if (surface === 'operations') return <Operations />;
 

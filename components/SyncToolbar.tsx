@@ -99,17 +99,20 @@ export const SyncToolbar: React.FC<SyncToolbarProps> = ({
         return {
           icon: Cloud,
           text: 'متزامن مع كل الأجهزة',
+          short: 'متزامن',
           tone: 'text-emerald-700 dark:text-emerald-400',
         };
       case 'syncing':
         return {
           icon: RefreshCw,
+          short: 'جاري المزامنة',
           text: pendingCount > 0 ? `جاري مزامنة ${pendingCount} عملية...` : 'جاري المزامنة...',
           tone: 'text-amber-700 dark:text-amber-400',
         };
       case 'offline':
         return {
           icon: CloudOff,
+          short: 'بدون إنترنت',
           text:
             pendingCount > 0
               ? `بدون إنترنت · ${pendingCount} تعديل محفوظ محلياً`
@@ -120,11 +123,13 @@ export const SyncToolbar: React.FC<SyncToolbarProps> = ({
         return {
           icon: CloudOff,
           text: 'تعذر الاتصال بالسحابة · محفوظ محلياً',
+          short: 'تعذرت المزامنة',
           tone: 'text-rose-700 dark:text-rose-400',
         };
       default:
         return {
           icon: CloudOff,
+          short: 'محفوظ محلياً',
           text:
             pendingCount > 0
               ? `محفوظ على هذا الجهاز (${pendingCount} بانتظار تسجيل الدخول)`
@@ -139,105 +144,82 @@ export const SyncToolbar: React.FC<SyncToolbarProps> = ({
 
   return (
     <>
-      <div className="border-b border-slate-200/70 dark:border-slate-800/80 bg-[#e9f4fb]/70 dark:bg-[#13212e]/70">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-          {/* Real connectivity & Firebase sync telemetry */}
-          <div className={`flex items-center gap-2 font-medium ${syncInfo.tone}`}>
-            <SyncIcon
-              className={`w-4 h-4 shrink-0 ${syncState === 'syncing' ? 'animate-spin' : ''}`}
-            />
-            <span>{syncInfo.text}</span>
-            {user && syncState !== 'offline' && (
-              <button
-                type="button"
-                disabled={manualSyncing || syncState === 'syncing'}
-                onClick={() => void handleManualSyncClick()}
-                className="inline-flex items-center gap-1 underline hover:opacity-80 disabled:opacity-50 font-semibold cursor-pointer whitespace-nowrap"
-              >
-                <RefreshCw className={`w-3 h-3 ${manualSyncing ? 'animate-spin' : ''}`} />
-                <span>{manualSyncing ? 'جاري المزامنة...' : 'مزامنة الآن'}</span>
-              </button>
-            )}
-            {onOpenSyncStatus && (
-              <button
-                type="button"
-                onClick={onOpenSyncStatus}
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border font-bold transition-colors cursor-pointer whitespace-nowrap ${
-                  syncState === 'error' || errorLogsCount > 0
-                    ? 'border-rose-300 dark:border-rose-700 bg-rose-100/80 dark:bg-rose-950/50 text-rose-800 dark:text-rose-200 hover:bg-rose-200/80'
-                    : pendingCount > 0
-                    ? 'border-amber-300 dark:border-amber-700 bg-amber-100/70 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 hover:bg-amber-200/70'
-                    : 'border-slate-300/80 dark:border-slate-700 bg-white/80 dark:bg-[#192b3b] text-slate-700 dark:text-slate-200 hover:border-[#c9a24b]'
-                }`}
-              >
-                <Activity className="w-3 h-3 shrink-0" />
-                <span>التشخيص</span>
-                {(errorLogsCount > 0 || pendingCount > 0) && (
-                  <span className="tabular-nums">
-                    ({errorLogsCount > 0 ? `${errorLogsCount} خطأ` : `${pendingCount} معلق`})
-                  </span>
-                )}
-              </button>
-            )}
-          </div>
+      <div>
+        <div className="lg-statusbar">
+          {/* حالة المزامنة: الضغط عليها يزامن فوراً */}
+          <button
+            type="button"
+            disabled={!user || syncState === 'offline' || syncState === 'syncing' || manualSyncing}
+            onClick={() => void handleManualSyncClick()}
+            title={syncInfo.text}
+            aria-label={user && syncState !== 'offline' ? `${syncInfo.text}، اضغط للمزامنة الآن` : syncInfo.text}
+            className={`lg-status-sync ${syncInfo.tone}`}
+          >
+            <SyncIcon className={`w-4 h-4 shrink-0 ${syncState === 'syncing' || manualSyncing ? 'animate-spin' : ''}`} />
+            <span className="truncate">
+              {manualSyncing ? 'جاري المزامنة' : syncInfo.short}
+              {pendingCount > 0 && ` (${pendingCount})`}
+            </span>
+            {user && syncState === 'synced' && !manualSyncing && <RefreshCw className="w-3 h-3 shrink-0 opacity-60" />}
+          </button>
 
-          {/* Account, PWA Install & Theme Controls */}
-          <div className="flex items-center gap-2 flex-wrap">
-            {!isInstalled && isInstallable && (
-              <button
-                type="button"
-                onClick={() => void install()}
-                className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#c9a24b]/15 hover:bg-[#c9a24b]/25 text-[#8f6c1e] dark:text-[#e8cf8b] font-semibold inline-flex items-center gap-1.5 shadow-xs transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>تثبيت التطبيق</span>
-              </button>
-            )}
-
-            {!isInstalled && !isInstallable && isIOS && (
-              <button
-                type="button"
-                onClick={() => setShowIOSGuide(true)}
-                className="min-h-[36px] px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-semibold inline-flex items-center gap-1.5 hover:bg-white/60 dark:hover:bg-slate-800 shadow-xs transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>تثبيت على iPhone</span>
-              </button>
-            )}
-
+          {!isInstalled && (isInstallable || isIOS) && (
             <button
               type="button"
-              disabled={authBusy}
-              onClick={() => void handleAuthClick()}
-              className="min-h-[36px] px-3 py-1.5 rounded-xl bg-white dark:bg-[#192b3b] border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 hover:border-[#c9a24b] font-semibold inline-flex items-center gap-1.5 shadow-xs transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap disabled:opacity-60"
+              onClick={() => (isInstallable ? void install() : setShowIOSGuide(true))}
+              aria-label="تثبيت التطبيق"
+              title="تثبيت التطبيق"
+              className="lg-status-btn text-[#a8832f] dark:text-[#e8cf8b]"
             >
-              {user ? (
-                <>
-                  <LogOut className="w-3.5 h-3.5 text-[#c9a24b]" />
-                  <span className="max-w-[140px] truncate" dir="ltr">
-                    {user.email || 'حساب متصل'}
-                  </span>
-                  <span className="text-slate-400">·</span>
-                  <span>خروج</span>
-                </>
-              ) : (
-                <>
-                  <LogIn className="w-3.5 h-3.5 text-[#c9a24b]" />
-                  <span>ربط الحساب عبر الأجهزة</span>
-                </>
-              )}
+              <Download className="w-4 h-4" />
             </button>
+          )}
 
+          {onOpenSyncStatus && (
             <button
               type="button"
-              onClick={onToggleTheme}
-              aria-label={theme === 'dark' ? 'التبديل للوضع الفاتح' : 'التبديل للوضع الداكن'}
-              title={theme === 'dark' ? 'الوضع الفاتح' : 'الوضع الداكن'}
-              className="min-h-[36px] min-w-[36px] p-2 rounded-xl bg-white dark:bg-[#192b3b] border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-[#c9a24b] inline-flex items-center justify-center shadow-xs transition-all active:scale-[0.98] cursor-pointer"
+              onClick={onOpenSyncStatus}
+              aria-label="التشخيص"
+              title="التشخيص"
+              className={`lg-status-btn ${errorLogsCount > 0 || syncState === 'error' ? 'text-rose-600 dark:text-rose-400' : ''}`}
             >
-              {theme === 'dark' ? <Sun className="w-4 h-4 text-[#c9a24b]" /> : <Moon className="w-4 h-4 text-[#8f6c1e]" />}
+              <Activity className="w-4 h-4" />
+              {errorLogsCount > 0 && <span className="lg-status-badge">{errorLogsCount}</span>}
             </button>
-          </div>
+          )}
+
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            aria-label={theme === 'dark' ? 'التبديل للوضع الفاتح' : 'التبديل للوضع الداكن'}
+            title={theme === 'dark' ? 'الوضع الفاتح' : 'الوضع الداكن'}
+            className="lg-status-btn text-[#a8832f] dark:text-[#e8cf8b]"
+          >
+            {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+          </button>
+
+          <button
+            type="button"
+            disabled={authBusy}
+            onClick={() => void handleAuthClick()}
+            title={user?.email ?? undefined}
+            className="lg-status-account"
+          >
+            {user ? (
+              <>
+                <span className="truncate max-w-[88px] sm:max-w-[220px]" dir="ltr">
+                  {user.email?.split('@')[0] || 'حساب'}
+                </span>
+                <span className="text-[#a8832f] dark:text-[#e8cf8b]">خروج</span>
+                <LogOut className="w-3.5 h-3.5 shrink-0 text-[#c9a24b]" />
+              </>
+            ) : (
+              <>
+                <LogIn className="w-3.5 h-3.5 shrink-0 text-[#c9a24b]" />
+                <span>ربط الحساب</span>
+              </>
+            )}
+          </button>
         </div>
 
         {(authError || syncError || (user && !user.emailVerified)) && (

@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { attachLens } from './lensEffect';
 
 interface Props {
   index: number;
@@ -17,6 +18,8 @@ export function LiquidThumb({ index, className, items, pad = 0 }: Props) {
   current.current = index;
   const position = (i: number) => (pad ? `calc(${pad}px + ${i} * (100% - ${pad * 2}px) / 4)` : `${i * 25}%`);
 
+  useEffect(() => (ref.current ? attachLens(ref.current) : undefined), []);
+
   useEffect(() => {
     const thumb = ref.current;
     const from = previous.current;
@@ -27,12 +30,12 @@ export function LiquidThumb({ index, className, items, pad = 0 }: Props) {
     const animation = thumb.animate(
       [
         { transform: 'scale(1)' },
-        { transform: 'scale(1.3, 1.34)', offset: 0.3 },
-        { transform: 'scale(1.16, 1.22)', offset: 0.6 },
+        { transform: 'scale(1.34, 1.55)', offset: 0.3 },
+        { transform: 'scale(1.24, 1.42)', offset: 0.6 },
         { transform: 'scale(.95, .97)', offset: 0.85 },
         { transform: 'scale(1)' },
       ],
-      { duration: 560, easing: 'ease-out' },
+      { duration: 640, easing: 'ease-out' },
     );
     animation.onfinish = () => thumb.classList.remove('is-lens');
     return () => {
@@ -65,17 +68,24 @@ export function LiquidThumb({ index, className, items, pad = 0 }: Props) {
       window.removeEventListener('pointerup', end);
       window.removeEventListener('pointercancel', end);
       startX = null;
-      if (!dragged) return;
+      thumb.classList.remove('is-pressed');
+      if (!dragged) {
+        thumb.classList.remove('is-lens');
+        if (event.type !== 'pointerup') thumb.style.insetInlineStart = position(Math.max(0, current.current));
+        return;
+      }
       dragged = false;
       suppressUntil = Date.now() + 350;
       thumb.classList.remove('is-lens', 'is-dragging');
       const target = event.type === 'pointerup' ? Math.round(slot(event.clientX)) : current.current;
       thumb.style.insetInlineStart = position(Math.max(0, current.current));
-      if (target !== current.current) bar.querySelectorAll<HTMLElement>(items)[target]?.click();
+      if (target !== current.current) Array.from(bar.querySelectorAll<HTMLElement>(items)).filter((el) => !thumb.contains(el))[target]?.click();
     };
     const down = (event: PointerEvent) => {
       if (!(event.target as HTMLElement).closest(items)) return;
       startX = event.clientX;
+      thumb.classList.add('is-lens', 'is-pressed');
+      thumb.style.insetInlineStart = position(Math.round(slot(event.clientX)));
       window.addEventListener('pointermove', move);
       window.addEventListener('pointerup', end);
       window.addEventListener('pointercancel', end);

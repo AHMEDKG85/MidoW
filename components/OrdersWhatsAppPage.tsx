@@ -26,6 +26,7 @@ import {
   ShopSettings,
   USAGE_TYPE_LABELS,
 } from '../types/optics';
+import { LiquidThumb } from './LiquidThumb';
 import {
   buildBirthdayWhatsAppDispatch,
   buildStageWhatsAppDispatch,
@@ -524,33 +525,26 @@ export const OrdersWhatsAppPage: React.FC<OrdersWhatsAppPageProps> = ({
 
       {/* Filters & Search */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div
-          role="group"
-          aria-label="تصفية الطلبات"
-          className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-white dark:bg-[#15232f] border border-slate-200 dark:border-slate-800"
-        >
-          {[
-            ['all', `الكل (${activeOrders.length})`],
-            ['active', `قيد التجهيز (${activeOrders.filter((c) => c.status < 4).length})`],
-            ['ready', `جاهز للاستلام (${activeOrders.filter((c) => c.status >= 4).length})`],
-            ['due', `قرب التسليم (${urgentOrders.length})`],
-          ].map(([key, label]) => {
-            const active = filter === key;
-            return (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setFilter(key as 'all' | 'active' | 'ready' | 'due')}
-                className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                  active
-                    ? 'bg-[#c9a24b] text-white'
-                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                {label}
-              </button>
-            );
-          })}
+        <div role="group" aria-label="تصفية الطلبات" className="lg-filters w-full sm:w-[420px]">
+          <LiquidThumb
+            className="lg-filter-thumb"
+            items="button"
+            pad={3}
+            index={['all', 'active', 'ready', 'due'].indexOf(filter)}
+          />
+          {(
+            [
+              ['all', 'الكل', activeOrders.length],
+              ['active', 'التجهيز', activeOrders.filter((c) => c.status < 4).length],
+              ['ready', 'جاهز', activeOrders.filter((c) => c.status >= 4).length],
+              ['due', 'قرب التسليم', urgentOrders.length],
+            ] as const
+          ).map(([key, label, count]) => (
+            <button key={key} type="button" aria-pressed={filter === key} onClick={() => setFilter(key)}>
+              {label}
+              <span className="tabular-nums">{count}</span>
+            </button>
+          ))}
         </div>
 
         <div className="relative flex-1 min-w-[200px] max-w-sm">
@@ -645,7 +639,7 @@ export const OrdersWhatsAppPage: React.FC<OrdersWhatsAppPageProps> = ({
                   </div>
 
                   {/* 5-step progress bars */}
-                  <div className="grid grid-cols-5 gap-1.5" aria-label={`المرحلة ${stage + 1} من 5`}>
+                  <div className="lg-stages grid grid-cols-5 gap-1.5" aria-label={`المرحلة ${stage + 1} من 5`}>
                     {ORDER_STAGES.map((label, idx) => (
                       <button
                         key={label}

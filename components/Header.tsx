@@ -185,7 +185,7 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <>
-      <header className="sticky top-0 z-30 border-b border-slate-200/80 dark:border-slate-800 bg-white/95 dark:bg-[#101c28]/95 backdrop-blur-md">
+      <header className="lg-header sticky z-30">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-5">
           {/* Zone 1: Brand Wordmark */}
           <a
@@ -196,7 +196,7 @@ export const Header: React.FC<HeaderProps> = ({
             }}
             className="flex items-center gap-2 text-base sm:text-lg lg:text-xl font-extrabold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0"
           >
-            <span className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#e8cf8b] via-[#c9a24b] to-[#a8832f] text-white grid place-items-center shadow-sm">
+            <span className="w-9 h-9 rounded-full bg-gradient-to-br from-[#e8cf8b] via-[#c9a24b] to-[#a8832f] text-white grid place-items-center shadow-sm">
               <Glasses className="w-5 h-5" />
             </span>
             <span>{shopName || 'Mido Optics'}</span>
@@ -257,7 +257,7 @@ export const Header: React.FC<HeaderProps> = ({
                 aria-label="القائمة"
                 aria-expanded={menuOpen}
                 aria-haspopup="menu"
-                className={`lg-top-item min-h-[40px] px-2.5 sm:px-3.5 py-2 rounded-xl border text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`lg-top-item max-md:!hidden min-h-[40px] px-2.5 sm:px-3.5 py-2 rounded-xl border text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                   activeMenuItem || menuOpen
                     ? 'border-[#c9a24b] bg-[#f9f3e3] dark:bg-[#1f2b36] text-[#8f6c1e] dark:text-[#e8cf8b] shadow-xs'
                     : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] text-slate-700 dark:text-slate-200 hover:border-[#c9a24b]/70'
@@ -287,7 +287,7 @@ export const Header: React.FC<HeaderProps> = ({
                 <div
                   role="menu"
                   aria-label="قائمة الصفحات"
-                  className="fixed inset-x-3 top-16 md:inset-x-auto md:absolute md:left-0 md:top-[calc(100%+0.5rem)] md:w-80 max-h-[75vh] overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] shadow-xl p-2 z-50 space-y-1"
+                  className="fixed inset-x-3 top-[72px] md:inset-x-auto md:absolute md:left-0 md:top-[calc(100%+0.5rem)] md:w-80 max-h-[75vh] overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] shadow-xl p-2 z-50 space-y-1"
                 >
                   <div className="px-3 py-1.5 text-[11px] font-bold text-slate-400 dark:text-slate-500 flex items-center justify-between">
                     <span>أقسام النظام</span>
@@ -368,7 +368,7 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               type="button"
               onClick={onAddCustomer}
-              className="min-h-[40px] px-3 sm:px-4 py-2 rounded-xl bg-gradient-to-br from-[#d9b65c] to-[#a8832f] hover:from-[#e3c26e] hover:to-[#977427] text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 shadow-sm transition-all active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-h-[40px] px-3.5 sm:px-4 py-2 rounded-full bg-gradient-to-br from-[#d9b65c] to-[#a8832f] hover:from-[#e3c26e] hover:to-[#977427] text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 shadow-sm transition-all active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>إضافة عميل</span>

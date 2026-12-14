@@ -550,6 +550,18 @@ export const CustomerTrackView: React.FC<CustomerTrackViewProps> = ({
           )}
         </div>
 
+        {data && !isRepairView && (
+          <details className="rounded-3xl border border-[#c9a24b]/40 p-3 text-sm text-start">
+            <summary className="cursor-pointer font-bold text-center">إزاي تحافظ على نظارتك</summary>
+            <ul className="list-disc ps-5 pt-2 space-y-1">
+              <li>اغسل العدسة بمية فاترة ونقطة صابون خفيف.</li>
+              <li>امسحها بفوطة مايكروفايبر، مش بالهدوم أو المناديل.</li>
+              <li>البسها واخلعها بإيديك الاتنين.</li>
+              <li>حطها في العلبة، وبلاش تسيبها في العربية في الحر.</li>
+            </ul>
+          </details>
+        )}
+
         {loading && !data && (
           <p className="text-sm text-slate-500 dark:text-slate-400 py-6">
             جاري تحميل حالة الطلب...
