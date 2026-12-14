@@ -1,0 +1,1564 @@
+{
+  "entities": {
+    "Customer": {
+      "title": "Customer",
+      "description": "Optical shop customer order, prescription measurements, payment tracking, and order stage.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_-]+$",
+          "description": "Unique identifier for the customer order."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$",
+          "description": "Firebase Auth UID of the shop owner."
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 40,
+          "description": "ISO 8601 creation date string."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Customer full name."
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 30,
+          "description": "Customer phone number for WhatsApp and lookup."
+        },
+        "frame": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Eyeglass frame model or type."
+        },
+        "lens": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optical lens type or coating."
+        },
+        "framePrice": {
+          "type": "number",
+          "description": "Eyeglass frame price in EGP."
+        },
+        "lensPrice": {
+          "type": "number",
+          "description": "Optical lenses price in EGP."
+        },
+        "total": {
+          "type": "number",
+          "description": "Total order price in EGP."
+        },
+        "paid": {
+          "type": "number",
+          "description": "Amount paid so far in EGP."
+        },
+        "photo": {
+          "type": "string",
+          "maxLength": 350000,
+          "description": "Compressed frame JPEG data URL or empty string."
+        },
+        "r": {
+          "type": "array",
+          "description": "Right eye distance/primary prescription tuple [SPH, CYL, AXIS]."
+        },
+        "l": {
+          "type": "array",
+          "description": "Left eye distance/primary prescription tuple [SPH, CYL, AXIS]."
+        },
+        "readingR": {
+          "type": "array",
+          "description": "Optional independent right eye reading prescription tuple [SPH, CYL, AXIS]."
+        },
+        "readingL": {
+          "type": "array",
+          "description": "Optional independent left eye reading prescription tuple [SPH, CYL, AXIS]."
+        },
+        "glassesItems": {
+          "type": "array",
+          "description": "Multiple glasses line items in one invoice with independent frames, lenses, usageType, and distance/reading prescriptions."
+        },
+        "customerProfileId": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Reference to the individual CustomerProfile document ID."
+        },
+        "familyId": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Optional FamilyGroup document ID linked to this individual."
+        },
+        "familyRole": {
+          "type": "string",
+          "enum": ["father", "mother", "brother", "sister", "son", ""],
+          "description": "Optional relationship within the linked family group."
+        },
+        "add": {
+          "type": "string",
+          "maxLength": 16,
+          "description": "Optional near addition (ADD) power under the left eye."
+        },
+        "ipd": {
+          "type": "string",
+          "maxLength": 16,
+          "description": "Optional interpupillary distance (IPD) measurement."
+        },
+        "birthday": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "Optional customer birthday date (YYYY-MM-DD)."
+        },
+        "usageType": {
+          "type": "string",
+          "enum": ["distance", "reading", "distance_reading", ""],
+          "description": "Eyeglass usage mode: distance, reading, or distance_reading."
+        },
+        "status": {
+          "type": "integer",
+          "description": "Current order progress stage from 0 to 4."
+        },
+        "hist": {
+          "type": "array",
+          "description": "Timestamps in ms for each reached stage (up to 5 entries)."
+        },
+        "tok": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_-]+$",
+          "description": "Unguessable public tracking token."
+        },
+        "pickupDate": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "Optional scheduled customer pickup date (YYYY-MM-DD)."
+        },
+        "delivered": {
+          "type": "boolean",
+          "description": "Whether the customer has already picked up the glasses."
+        },
+        "trackingPin": {
+          "type": "string",
+          "maxLength": 12,
+          "pattern": "^([A-Za-z0-9]{4,12})?$",
+          "description": "Optional per-order customer verification PIN for the standalone tracking portal."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "date",
+        "name",
+        "phone",
+        "frame",
+        "lens",
+        "total",
+        "paid",
+        "photo",
+        "r",
+        "l",
+        "status",
+        "hist",
+        "tok",
+        "pickupDate",
+        "delivered",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TrackOrder": {
+      "title": "TrackOrder",
+      "description": "Publicly addressable non-PII glasses tracking status document keyed by unguessable token.",
+      "type": "object",
+      "properties": {
+        "tok": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_-]+$",
+          "description": "Tracking token matching document ID."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$",
+          "description": "Firebase Auth UID of the shop owner."
+        },
+        "customerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_-]+$",
+          "description": "Reference to parent Customer document ID."
+        },
+        "shopName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Optical shop display name."
+        },
+        "n": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Customer display name without phone or email PII."
+        },
+        "frame": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Eyeglass frame model."
+        },
+        "lens": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Lens type."
+        },
+        "total": {
+          "type": "number",
+          "description": "Total order price in EGP."
+        },
+        "paid": {
+          "type": "number",
+          "description": "Amount paid so far in EGP."
+        },
+        "ph": {
+          "type": "string",
+          "maxLength": 350000,
+          "description": "Compressed frame photo data URL or empty string."
+        },
+        "r": {
+          "type": "array",
+          "description": "Right eye prescription [SPH, CYL, AXIS]."
+        },
+        "l": {
+          "type": "array",
+          "description": "Left eye prescription [SPH, CYL, AXIS]."
+        },
+        "readingR": {
+          "type": "array",
+          "description": "Optional independent right eye reading prescription [SPH, CYL, AXIS]."
+        },
+        "readingL": {
+          "type": "array",
+          "description": "Optional independent left eye reading prescription [SPH, CYL, AXIS]."
+        },
+        "glassesItems": {
+          "type": "array",
+          "description": "Multiple glasses summary items with independent usageType and prescriptions."
+        },
+        "add": {
+          "type": "string",
+          "maxLength": 16,
+          "description": "Optional near addition (ADD) power."
+        },
+        "ipd": {
+          "type": "string",
+          "maxLength": 16,
+          "description": "Optional interpupillary distance (IPD) measurement."
+        },
+        "usageType": {
+          "type": "string",
+          "enum": ["distance", "reading", "distance_reading", ""],
+          "description": "Eyeglass usage mode: distance, reading, or distance_reading."
+        },
+        "s": {
+          "type": "integer",
+          "description": "Order stage from 0 to 4."
+        },
+        "h": {
+          "type": "array",
+          "description": "Stage completion timestamps."
+        },
+        "pickupDate": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "Scheduled customer pickup date (YYYY-MM-DD) or empty string."
+        },
+        "delivered": {
+          "type": "boolean",
+          "description": "Whether the glasses have been picked up by the customer."
+        },
+        "pinHash": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Salted SHA-256 hash (sha256$<salt>$<hash>) protecting first-time and customer-managed order tracking access."
+        },
+        "pinCustomSet": {
+          "type": "boolean",
+          "description": "True once the customer has set their own private tracking password/PIN."
+        },
+        "linktreeUrl": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Shop Linktree URL for automatic redirect after the customer submits a post-delivery service rating."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": [
+        "tok",
+        "ownerId",
+        "customerId",
+        "shopName",
+        "n",
+        "frame",
+        "lens",
+        "total",
+        "paid",
+        "ph",
+        "r",
+        "l",
+        "s",
+        "h",
+        "pickupDate",
+        "delivered",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ShopSettings": {
+      "title": "ShopSettings",
+      "description": "Synced per-owner WhatsApp automation and shop preferences across devices.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$",
+          "description": "Firebase Auth UID of the shop owner."
+        },
+        "shopName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Shop display name."
+        },
+        "autoWhatsApp": {
+          "type": "boolean",
+          "description": "Whether to auto-prepare/open WhatsApp when adding customers or advancing order stage."
+        },
+        "waTemplate": {
+          "type": "string",
+          "maxLength": 600,
+          "description": "Customizable Arabic WhatsApp order progress message template."
+        },
+        "readyWaTemplate": {
+          "type": "string",
+          "maxLength": 600,
+          "description": "Customizable Arabic WhatsApp ready-for-pickup message template."
+        },
+        "feedbackWaTemplate": {
+          "type": "string",
+          "maxLength": 600,
+          "description": "Customizable Arabic WhatsApp post-delivery rating and adjustment request message template."
+        },
+        "birthdayWaTemplate": {
+          "type": "string",
+          "maxLength": 600,
+          "description": "Customizable Arabic WhatsApp birthday greeting template."
+        },
+        "publicBaseUrl": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Optional public base URL for generated customer tracking links."
+        },
+        "trackingPortalUrl": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Optional standalone MIDO OPTICS order-tracking website URL (e.g. Vercel deployment)."
+        },
+        "websiteUrl": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Optional connected storefront website URL managed by the Website Control Panel."
+        },
+        "linktreeUrl": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Optional Linktree URL where delivered customers are redirected after completing their service rating."
+        },
+        "autoTransferWebOrdersToWhatsApp": {
+          "type": "boolean",
+          "description": "Whether incoming website orders automatically transfer to the WhatsApp follow-up customer queue."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "shopName",
+        "autoWhatsApp",
+        "waTemplate",
+        "publicBaseUrl",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PriceItem": {
+      "title": "PriceItem",
+      "description": "Optical shop product and service price catalog entry used as a reference when adding customer orders.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_-]+$",
+          "description": "Unique identifier for the price list item."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$",
+          "description": "Firebase Auth UID of the shop owner."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Product or service display name."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["frame", "lens", "service"],
+          "description": "Item category: frame, lens, or service."
+        },
+        "price": {
+          "type": "number",
+          "description": "Unit price in EGP."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 240,
+          "description": "Optional notes or specifications."
+        },
+        "photo": {
+          "type": "string",
+          "maxLength": 350000,
+          "description": "Optional compressed frame JPEG data URL or empty string."
+        },
+        "createdAtMs": {
+          "type": "number",
+          "description": "Client creation timestamp in milliseconds."
+        },
+        "updatedAtMs": {
+          "type": "number",
+          "description": "Client last update timestamp in milliseconds."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "category",
+        "price",
+        "notes",
+        "createdAtMs",
+        "updatedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Repair": {
+      "title": "Repair",
+      "description": "Optical shop glasses repair/welding ticket with representative tracking, payment state, and repair stages.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_-]+$",
+          "description": "Unique identifier for the repair ticket."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$",
+          "description": "Firebase Auth UID of the shop owner."
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 40,
+          "description": "ISO 8601 creation date string."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Customer full name."
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 30,
+          "description": "Customer WhatsApp phone number."
+        },
+        "glassesType": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Glasses frame type or description."
+        },
+        "weldingType": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Welding or repair work type."
+        },
+        "representativeName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Representative or technician name handling the repair."
+        },
+        "cost": {
+          "type": "number",
+          "description": "Total repair cost in EGP."
+        },
+        "paid": {
+          "type": "number",
+          "description": "Amount paid so far in EGP."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 240,
+          "description": "Optional repair notes."
+        },
+        "status": {
+          "type": "integer",
+          "description": "Current repair stage from 0 to 4."
+        },
+        "hist": {
+          "type": "array",
+          "description": "Timestamps in ms for each reached repair stage (up to 5 entries)."
+        },
+        "tok": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_-]+$",
+          "description": "Unguessable public repair tracking token."
+        },
+        "pickupDate": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "Optional scheduled pickup date (YYYY-MM-DD)."
+        },
+        "delivered": {
+          "type": "boolean",
+          "description": "Whether the repaired glasses have been picked up."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "date",
+        "name",
+        "phone",
+        "glassesType",
+        "weldingType",
+        "representativeName",
+        "cost",
+        "paid",
+        "notes",
+        "status",
+        "hist",
+        "tok",
+        "pickupDate",
+        "delivered",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RepairTrack": {
+      "title": "RepairTrack",
+      "description": "Publicly addressable non-PII glasses repair status document keyed by unguessable token.",
+      "type": "object",
+      "properties": {
+        "tok": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_-]+$",
+          "description": "Tracking token matching document ID."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$",
+          "description": "Firebase Auth UID of the shop owner."
+        },
+        "repairId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_-]+$",
+          "description": "Reference to parent Repair document ID."
+        },
+        "shopName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Optical shop display name."
+        },
+        "n": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Customer display name without phone or email PII."
+        },
+        "glassesType": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Glasses type."
+        },
+        "weldingType": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Welding / repair type."
+        },
+        "representativeName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Representative name."
+        },
+        "cost": {
+          "type": "number",
+          "description": "Total repair cost in EGP."
+        },
+        "paid": {
+          "type": "number",
+          "description": "Amount paid so far in EGP."
+        },
+        "s": {
+          "type": "integer",
+          "description": "Repair stage from 0 to 4."
+        },
+        "h": {
+          "type": "array",
+          "description": "Stage completion timestamps."
+        },
+        "pickupDate": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "Scheduled pickup date (YYYY-MM-DD) or empty string."
+        },
+        "delivered": {
+          "type": "boolean",
+          "description": "Whether the repaired glasses have been picked up."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": [
+        "tok",
+        "ownerId",
+        "repairId",
+        "shopName",
+        "n",
+        "glassesType",
+        "weldingType",
+        "representativeName",
+        "cost",
+        "paid",
+        "s",
+        "h",
+        "pickupDate",
+        "delivered",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WebProduct": {
+      "title": "WebProduct",
+      "description": "Storefront catalog product managed in the Website Control Panel across 5 optical categories with colors, pricing, and live availability state.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_-]+$",
+          "description": "Unique identifier for the website catalog product."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$",
+          "description": "Firebase Auth UID of the shop owner."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Product display name."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["medical_glasses", "sunglasses", "lenses", "contact_lenses", "accessories"],
+          "description": "Website product category."
+        },
+        "price": {
+          "type": "number",
+          "description": "Storefront selling price in EGP."
+        },
+        "colors": {
+          "type": "array",
+          "description": "Available color names for this product (up to 15 entries)."
+        },
+        "available": {
+          "type": "boolean",
+          "description": "True when available on the website; false when marked out of stock (غير متوفرة حالياً)."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 240,
+          "description": "Optional storefront product specifications or description."
+        },
+        "photo": {
+          "type": "string",
+          "maxLength": 350000,
+          "description": "Compressed product JPEG data URL or empty string."
+        },
+        "createdAtMs": {
+          "type": "number",
+          "description": "Client creation timestamp in milliseconds."
+        },
+        "updatedAtMs": {
+          "type": "number",
+          "description": "Client last update timestamp in milliseconds."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "category",
+        "price",
+        "colors",
+        "available",
+        "notes",
+        "photo",
+        "createdAtMs",
+        "updatedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WebOrder": {
+      "title": "WebOrder",
+      "description": "Customer order received from the connected storefront website with items, prescription measurements, and WhatsApp transfer link.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "orderCode": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "invoiceNumber": { "type": "string", "maxLength": 64 },
+        "orderType": { "type": "string", "enum": ["standard", "preorder"] },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "customerPhone": { "type": "string", "maxLength": 30 },
+        "customerAddress": { "type": "string", "maxLength": 240 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "items": { "type": "array" },
+        "prescription": { "type": ["object", "null"] },
+        "frameSubtotal": { "type": "number" },
+        "lensSubtotal": { "type": "number" },
+        "total": { "type": "number" },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "confirmed", "preparing", "ready", "delivered", "cancelled"]
+        },
+        "source": {
+          "type": "string",
+          "enum": ["storefront_firebase", "webhook", "api", "manual"]
+        },
+        "convertedCustomerId": { "type": "string", "maxLength": 64 },
+        "createdAtMs": { "type": "number" },
+        "updatedAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "orderCode",
+        "invoiceNumber",
+        "orderType",
+        "customerName",
+        "customerPhone",
+        "customerAddress",
+        "notes",
+        "items",
+        "prescription",
+        "frameSubtotal",
+        "lensSubtotal",
+        "total",
+        "status",
+        "source",
+        "createdAtMs",
+        "updatedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OrderFeedback": {
+      "title": "OrderFeedback",
+      "description": "Post-delivery customer rating for glasses & service and optional adjustment request, keyed by public tracking token.",
+      "type": "object",
+      "properties": {
+        "tok": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_-]+$",
+          "description": "Order tracking token matching document ID."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$",
+          "description": "Firebase Auth UID of the shop owner."
+        },
+        "customerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_-]+$",
+          "description": "Reference to parent Customer document ID."
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Customer display name without PII."
+        },
+        "serviceRating": {
+          "type": "integer",
+          "description": "Customer service rating from 1 to 5."
+        },
+        "glassesRating": {
+          "type": "integer",
+          "description": "Glasses quality and lenses rating from 1 to 5."
+        },
+        "needsAdjustment": {
+          "type": "boolean",
+          "description": "Whether the customer reported something needing adjustment or service follow-up."
+        },
+        "adjustmentDetails": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional customer description of what needs adjustment."
+        },
+        "comment": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional overall customer review comment."
+        },
+        "adjustmentStatus": {
+          "type": "string",
+          "enum": ["none", "pending", "resolved"],
+          "description": "Resolution workflow status for requested adjustments."
+        },
+        "submittedAtMs": {
+          "type": "number",
+          "description": "Client submission timestamp in milliseconds."
+        },
+        "updatedAtMs": {
+          "type": "number",
+          "description": "Client last update timestamp in milliseconds."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": [
+        "tok",
+        "ownerId",
+        "customerId",
+        "customerName",
+        "serviceRating",
+        "glassesRating",
+        "needsAdjustment",
+        "adjustmentDetails",
+        "comment",
+        "adjustmentStatus",
+        "submittedAtMs",
+        "updatedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "InvBranch": {
+      "title": "InvBranch",
+      "description": "Optical shop branch location for real-time multi-branch inventory tracking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "code": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "nameAr": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "address": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "isDefault": { "type": "boolean" },
+        "sortOrder": { "type": "integer" },
+        "status": { "type": "string", "enum": ["active", "trashed"] },
+        "deletedAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "code", "name", "nameAr", "isDefault", "sortOrder", "status", "createdAt", "updatedAt"]
+    },
+    "InvBranchStock": {
+      "title": "InvBranchStock",
+      "description": "Per-branch variant stock quantity and low-stock threshold synced atomically with consolidated InvVariant totals.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "variantId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "modelId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "qty": { "type": "integer" },
+        "lowStockThreshold": { "type": "integer" },
+        "lastMovementId": { "type": "string", "maxLength": 96 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "branchId", "variantId", "modelId", "qty", "lowStockThreshold", "createdAt", "updatedAt"]
+    },
+    "InvCategory": {
+      "title": "InvCategory",
+      "description": "Optical frame inventory category with soft-delete support.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "nameAr": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "sortOrder": { "type": "integer" },
+        "isDefault": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["active", "trashed"] },
+        "deletedAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "name", "nameAr", "slug", "sortOrder", "isDefault", "status", "createdAt", "updatedAt"]
+    },
+    "InvModel": {
+      "title": "InvModel",
+      "description": "Optical frame product model containing SKU, brand, category, size, and soft-delete status (no purchase price).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "sku": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "skuNormalized": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "brand": { "type": "string", "maxLength": 80 },
+        "categoryId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "size": { "type": "string", "maxLength": 40 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "attributesText": { "type": "string", "maxLength": 400 },
+        "imageId": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["active", "trashed"] },
+        "deletedAtMs": { "type": "number" },
+        "variantCount": { "type": "integer" },
+        "searchText": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "sku", "skuNormalized", "name", "brand", "categoryId", "size", "notes", "status", "variantCount", "searchText", "createdAt", "updatedAt"]
+    },
+    "InvVariant": {
+      "title": "InvVariant",
+      "description": "Color variant of an optical frame model with independent stock quantity, selling price, unique barcode, and low-stock threshold.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "modelId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "colorName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "qty": { "type": "integer" },
+        "price": { "type": "number" },
+        "barcode": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "lowStockThreshold": { "type": "integer" },
+        "imageId": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["active", "trashed"] },
+        "deletedAtMs": { "type": "number" },
+        "lastMovementId": { "type": "string", "maxLength": 96 },
+        "sku": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "modelName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "brand": { "type": "string", "maxLength": 80 },
+        "categoryId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "size": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "modelId", "colorName", "qty", "price", "barcode", "lowStockThreshold", "status", "sku", "modelName", "brand", "categoryId", "size", "createdAt", "updatedAt"]
+    },
+    "InvImage": {
+      "title": "InvImage",
+      "description": "Compressed JPEG data URL for an inventory model or variant.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "dataUrl": { "type": "string", "minLength": 1, "maxLength": 200000 },
+        "kind": { "type": "string", "enum": ["model", "variant"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "dataUrl", "kind", "createdAt", "updatedAt"]
+    },
+    "InvBarcode": {
+      "title": "InvBarcode",
+      "description": "Unique barcode registry guaranteeing O(1) scan lookup and zero duplicate barcodes.",
+      "type": "object",
+      "properties": {
+        "barcode": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "variantId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "modelId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["barcode", "ownerId", "variantId", "modelId", "createdAt", "updatedAt"]
+    },
+    "InvSku": {
+      "title": "InvSku",
+      "description": "Unique SKU registry preventing duplicate product model SKUs.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "skuNormalized": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "modelId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "skuNormalized", "ownerId", "modelId", "createdAt", "updatedAt"]
+    },
+    "InvCounter": {
+      "title": "InvCounter",
+      "description": "Atomic sequential counter for automatic Code 128 barcode generation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "next": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "next", "createdAt", "updatedAt"]
+    },
+    "InvMovement": {
+      "title": "InvMovement",
+      "description": "Immutable inventory stock movement audit record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 96, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "type": {
+          "type": "string",
+          "enum": ["opening", "purchase_in", "add", "deduct", "adjust", "damaged", "missing", "transfer_out", "transfer_in", "sale_out", "sale_restore", "count_adjust", "restore_backup"]
+        },
+        "variantId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "modelId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "modelName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "colorName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "sku": { "type": "string", "maxLength": 64 },
+        "barcode": { "type": "string", "maxLength": 64 },
+        "qtyBefore": { "type": "integer" },
+        "qtyAfter": { "type": "integer" },
+        "delta": { "type": "integer" },
+        "reason": { "type": "string", "maxLength": 240 },
+        "source": { "type": "string", "enum": ["inventory_website", "mido_app"] },
+        "refType": { "type": "string", "enum": ["manual", "sale", "count", "purchase", "transfer", "backup"] },
+        "refId": { "type": "string", "maxLength": 96 },
+        "transferPeerVariantId": { "type": "string", "maxLength": 64 },
+        "branchId": { "type": "string", "maxLength": 64 },
+        "branchName": { "type": "string", "maxLength": 80 },
+        "transferPeerBranchId": { "type": "string", "maxLength": 64 },
+        "transferPeerBranchName": { "type": "string", "maxLength": 80 },
+        "createdAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "type", "variantId", "modelId", "modelName", "colorName", "sku", "barcode", "qtyBefore", "qtyAfter", "delta", "reason", "source", "refType", "refId", "createdAtMs", "createdAt"]
+    },
+    "InvSaleLink": {
+      "title": "InvSaleLink",
+      "description": "Idempotent synchronization link between a customer sales invoice and inventory frame variants.",
+      "type": "object",
+      "properties": {
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "lines": { "type": "array" },
+        "state": { "type": "string", "enum": ["pending", "deducted", "cancelled", "shortfall"] },
+        "branchId": { "type": "string", "maxLength": 64 },
+        "branchName": { "type": "string", "maxLength": 80 },
+        "deductedAtMs": { "type": "number" },
+        "restoredAtMs": { "type": "number" },
+        "cancelReason": { "type": "string", "maxLength": 240 },
+        "shortfallNote": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["customerId", "ownerId", "lines", "state", "createdAt", "updatedAt"]
+    },
+    "InvPurchase": {
+      "title": "InvPurchase",
+      "description": "Supplier purchase receipt (quantities, supplier, date only — no purchase prices).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "date": { "type": "string", "minLength": 10, "maxLength": 40 },
+        "supplier": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "lines": { "type": "array" },
+        "note": { "type": "string", "maxLength": 400 },
+        "branchId": { "type": "string", "maxLength": 64 },
+        "branchName": { "type": "string", "maxLength": 80 },
+        "createdAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "date", "supplier", "lines", "note", "createdAtMs", "createdAt", "updatedAt"]
+    },
+    "InvCountSession": {
+      "title": "InvCountSession",
+      "description": "Inventory physical counting session with draft and approved workflow.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "status": { "type": "string", "enum": ["draft", "approved", "cancelled"] },
+        "startedAtMs": { "type": "number" },
+        "approvedAtMs": { "type": "number" },
+        "totalExpected": { "type": "integer" },
+        "totalCounted": { "type": "integer" },
+        "totalShortage": { "type": "integer" },
+        "totalSurplus": { "type": "integer" },
+        "note": { "type": "string", "maxLength": 400 },
+        "branchId": { "type": "string", "maxLength": 64 },
+        "branchName": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "title", "status", "startedAtMs", "totalExpected", "totalCounted", "totalShortage", "totalSurplus", "note", "createdAt", "updatedAt"]
+    },
+    "InvCountItem": {
+      "title": "InvCountItem",
+      "description": "Per-variant line item in an inventory counting session.",
+      "type": "object",
+      "properties": {
+        "variantId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "sessionId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "modelId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "sku": { "type": "string", "maxLength": 64 },
+        "modelName": { "type": "string", "maxLength": 120 },
+        "colorName": { "type": "string", "maxLength": 60 },
+        "barcode": { "type": "string", "maxLength": 64 },
+        "baseQty": { "type": "integer" },
+        "countedQty": { "type": "integer" },
+        "delta": { "type": "integer" },
+        "branchId": { "type": "string", "maxLength": 64 },
+        "updatedAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["variantId", "ownerId", "sessionId", "modelId", "sku", "modelName", "colorName", "barcode", "baseQty", "countedQty", "delta", "updatedAtMs", "createdAt", "updatedAt"]
+    },
+    "InvSettings": {
+      "title": "InvSettings",
+      "description": "Inventory label dimensions, low-stock threshold, active branch, and UI settings.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "defaultLowStockThreshold": { "type": "integer" },
+        "labelPreset": { "type": "string", "enum": ["thermal_50x30", "thermal_40x20", "a4_grid", "custom"] },
+        "labelWidthMm": { "type": "number" },
+        "labelHeightMm": { "type": "number" },
+        "language": { "type": "string", "enum": ["ar", "en"] },
+        "activeBranchId": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "defaultLowStockThreshold", "labelPreset", "labelWidthMm", "labelHeightMm", "language", "createdAt", "updatedAt"]
+    },
+    "InvBackup": {
+      "title": "InvBackup",
+      "description": "Inventory backup metadata and recovery summary.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "kind": { "type": "string", "enum": ["manual", "auto_daily"] },
+        "createdAtMs": { "type": "number" },
+        "categoriesCount": { "type": "integer" },
+        "modelsCount": { "type": "integer" },
+        "variantsCount": { "type": "integer" },
+        "movementsCount": { "type": "integer" },
+        "totalQty": { "type": "integer" },
+        "hash": { "type": "string", "minLength": 4, "maxLength": 64 },
+        "note": { "type": "string", "maxLength": 240 },
+        "payloadJson": { "type": "string", "maxLength": 750000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "kind", "createdAtMs", "categoriesCount", "modelsCount", "variantsCount", "movementsCount", "totalQty", "hash", "note", "createdAt", "updatedAt"]
+    },
+    "CustomerProfile": {
+      "title": "CustomerProfile",
+      "description": "Individual optical shop customer profile storing personal contact info, default Rx, and optional family link without merging records.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "birthday": { "type": "string", "maxLength": 20 },
+        "familyId": { "type": "string", "maxLength": 64 },
+        "familyRole": { "type": "string", "enum": ["father", "mother", "brother", "sister", "son", ""] },
+        "defaultRx": { "type": "object" },
+        "notes": { "type": "string", "maxLength": 400 },
+        "createdAtMs": { "type": "number" },
+        "updatedAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "name", "phone", "birthday", "createdAtMs", "updatedAtMs", "createdAt", "updatedAt"]
+    },
+    "FamilyGroup": {
+      "title": "FamilyGroup",
+      "description": "Family customer linking group assigning one primary customer while keeping every member's individual records, Rx, and invoices isolated.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "primaryCustomerId": { "type": "string", "maxLength": 64 },
+        "members": { "type": "array" },
+        "notes": { "type": "string", "maxLength": 400 },
+        "createdAtMs": { "type": "number" },
+        "updatedAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "name", "primaryCustomerId", "members", "createdAtMs", "updatedAtMs", "createdAt", "updatedAt"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized shop administrator record keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "role": { "type": "string", "enum": ["admin", "owner"] },
+        "active": { "type": "boolean" }
+      },
+      "required": ["uid", "email", "role", "active"]
+    },
+    "InvLensLedger": {
+      "title": "InvLensLedger",
+      "description": "Idempotent lens deduction ledger per customer invoice.",
+      "type": "object",
+      "properties": {
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "state": { "type": "string", "enum": ["deducted", "restored"] },
+        "allocations": { "type": "array" },
+        "deductedAtMs": { "type": "number" },
+        "restoredAtMs": { "type": "number" },
+        "updatedAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["customerId", "ownerId", "state", "allocations", "updatedAtMs", "createdAt", "updatedAt"]
+    },
+    "InvLensMovement": {
+      "title": "InvLensMovement",
+      "description": "Immutable lens stock movement audit log linked to sales invoices.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 96, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "type": { "type": "string", "enum": ["sale_out", "sale_restore"] },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "sheetId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "sheetName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "cellKey": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "qtyBefore": { "type": "integer" },
+        "qtyAfter": { "type": "integer" },
+        "delta": { "type": "integer" },
+        "reason": { "type": "string", "maxLength": 240 },
+        "createdAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "type", "customerId", "customerName", "sheetId", "sheetName", "cellKey", "qtyBefore", "qtyAfter", "delta", "reason", "createdAtMs", "createdAt"]
+    },
+    "InvLensSnapshot": {
+      "title": "InvLensSnapshot",
+      "description": "Synced lens matrix inventory snapshot per shop owner for JSON/cloud durability.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "sheets": { "type": "object" },
+        "sheetOrder": { "type": "array" },
+        "lowThresholds": { "type": "object" },
+        "updatedAtMs": { "type": "number" },
+        "source": { "type": "string", "enum": ["cloud", "json"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "sheets", "sheetOrder", "lowThresholds", "updatedAtMs", "source", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/customers/{customerId}": {
+      "schema": {
+        "$ref": "#/entities/Customer"
+      },
+      "description": "Private optical shop customer records and orders, isolated per authenticated shop owner."
+    },
+    "/customerProfiles/{profileId}": {
+      "schema": {
+        "$ref": "#/entities/CustomerProfile"
+      },
+      "description": "Individual customer profiles linked optionally to family groups without merging records."
+    },
+    "/families/{familyId}": {
+      "schema": {
+        "$ref": "#/entities/FamilyGroup"
+      },
+      "description": "Family groups linking individual customers with explicit relationships and one primary customer."
+    },
+    "/track/{trackId}": {
+      "schema": {
+        "$ref": "#/entities/TrackOrder"
+      },
+      "description": "Non-PII public tracking view for a specific order token, readable only via direct get by token."
+    },
+    "/orderFeedback/{trackId}": {
+      "schema": {
+        "$ref": "#/entities/OrderFeedback"
+      },
+      "description": "Post-delivery glasses & service ratings and adjustment requests keyed by unguessable order tracking token."
+    },
+    "/settings/{userId}": {
+      "schema": {
+        "$ref": "#/entities/ShopSettings"
+      },
+      "description": "Synced shop preferences and WhatsApp automation settings for the authenticated owner."
+    },
+    "/prices/{priceId}": {
+      "schema": {
+        "$ref": "#/entities/PriceItem"
+      },
+      "description": "Private optical shop product and service price catalog, isolated per authenticated shop owner."
+    },
+    "/repairs/{repairId}": {
+      "schema": {
+        "$ref": "#/entities/Repair"
+      },
+      "description": "Private optical shop repair tickets and welding records, isolated per authenticated shop owner."
+    },
+    "/repairTrack/{trackId}": {
+      "schema": {
+        "$ref": "#/entities/RepairTrack"
+      },
+      "description": "Non-PII public tracking view for a specific repair token, readable only via direct get by token."
+    },
+    "/webProducts/{productId}": {
+      "schema": {
+        "$ref": "#/entities/WebProduct"
+      },
+      "description": "Storefront catalog products managed by the Website Control Panel, isolated per authenticated shop owner."
+    },
+    "/webOrders/{orderId}": {
+      "schema": {
+        "$ref": "#/entities/WebOrder"
+      },
+      "description": "Website customer orders synced from the storefront and linked to WhatsApp follow-up, isolated per authenticated shop owner."
+    },
+    "/inv_branches/{branchId}": {
+      "schema": { "$ref": "#/entities/InvBranch" },
+      "description": "Optical shop branches isolated per authenticated owner."
+    },
+    "/inv_branchStock/{stockId}": {
+      "schema": { "$ref": "#/entities/InvBranchStock" },
+      "description": "Per-branch stock ledger entries keyed by branchId__variantId."
+    },
+    "/inv_categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/InvCategory" },
+      "description": "Inventory frame categories isolated per authenticated owner."
+    },
+    "/inv_models/{modelId}": {
+      "schema": { "$ref": "#/entities/InvModel" },
+      "description": "Inventory frame models isolated per authenticated owner."
+    },
+    "/inv_variants/{variantId}": {
+      "schema": { "$ref": "#/entities/InvVariant" },
+      "description": "Inventory color variants with independent stock quantities and barcodes."
+    },
+    "/inv_images/{imageId}": {
+      "schema": { "$ref": "#/entities/InvImage" },
+      "description": "Compressed images for inventory models and variants."
+    },
+    "/inv_barcodes/{barcode}": {
+      "schema": { "$ref": "#/entities/InvBarcode" },
+      "description": "Unique barcode registry for O(1) scan lookups."
+    },
+    "/inv_skus/{skuId}": {
+      "schema": { "$ref": "#/entities/InvSku" },
+      "description": "Unique SKU registry preventing duplicate model SKUs."
+    },
+    "/inv_counters/{counterId}": {
+      "schema": { "$ref": "#/entities/InvCounter" },
+      "description": "Sequential barcode counter per owner."
+    },
+    "/inv_movements/{movementId}": {
+      "schema": { "$ref": "#/entities/InvMovement" },
+      "description": "Immutable stock movement audit log."
+    },
+    "/inv_saleLinks/{customerId}": {
+      "schema": { "$ref": "#/entities/InvSaleLink" },
+      "description": "Idempotent link between customer invoices and inventory variants."
+    },
+    "/inv_purchases/{purchaseId}": {
+      "schema": { "$ref": "#/entities/InvPurchase" },
+      "description": "Quantity-only supplier purchase receipts."
+    },
+    "/inv_counts/{sessionId}": {
+      "schema": { "$ref": "#/entities/InvCountSession" },
+      "description": "Physical inventory counting sessions."
+    },
+    "/inv_counts/{sessionId}/items/{variantId}": {
+      "schema": { "$ref": "#/entities/InvCountItem" },
+      "description": "Individual counted items within a counting session."
+    },
+    "/inv_settings/{userId}": {
+      "schema": { "$ref": "#/entities/InvSettings" },
+      "description": "Inventory module preferences per owner."
+    },
+    "/inv_backups/{backupId}": {
+      "schema": { "$ref": "#/entities/InvBackup" },
+      "description": "Inventory backup metadata and recovery snapshots."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Authorized shop administrator registry keyed by Firebase Auth UID (read-only self check; managed out-of-band)."
+    },
+    "/inv_lensLedgers/{customerId}": {
+      "schema": { "$ref": "#/entities/InvLensLedger" },
+      "description": "Idempotent lens sale deduction ledgers per customer invoice."
+    },
+    "/inv_lensMovements/{movementId}": {
+      "schema": { "$ref": "#/entities/InvLensMovement" },
+      "description": "Immutable lens stock movement audit records."
+    },
+    "/inv_lensSnapshots/{userId}": {
+      "schema": { "$ref": "#/entities/InvLensSnapshot" },
+      "description": "Persisted lens matrix snapshot per shop owner."
+    }
+  }
+}

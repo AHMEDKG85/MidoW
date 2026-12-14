@@ -1,0 +1,596 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isShopAdmin() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() in [
+          'a3972098@gmail.com',
+          'ah429034@gmail.com',
+          'ahmeddres66@gmail.com',
+          'm64152228@gmail.com'
+        ];
+    }
+
+    match /customers/{customerId} {
+      allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid);
+      allow list, delete: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow create, update: if isShopAdmin()
+        && isValidId(customerId) && customerId.size() <= 64
+        && request.resource.data.keys().hasOnly([
+            'id', 'ownerId', 'date', 'name', 'phone', 'frame', 'lens',
+            'framePrice', 'lensPrice', 'total', 'paid', 'photo', 'r', 'l',
+            'readingR', 'readingL', 'glassesItems', 'customerProfileId', 'familyId', 'familyRole',
+            'add', 'ipd', 'birthday', 'usageType', 'status', 'hist', 'tok', 'trackingPin', 'pickupDate', 'delivered',
+            'createdAt', 'updatedAt'
+          ])
+        && request.resource.data.id == customerId
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.name is string && request.resource.data.name.size() >= 1 && request.resource.data.name.size() <= 120
+        && request.resource.data.total is number && request.resource.data.total >= 0
+        && request.resource.data.paid is number && request.resource.data.paid >= 0
+        && request.resource.data.photo is string && request.resource.data.photo.size() <= 350000
+        && request.resource.data.r is list && request.resource.data.r.size() == 3
+        && request.resource.data.l is list && request.resource.data.l.size() == 3
+        && request.resource.data.status is int && request.resource.data.status >= 0 && request.resource.data.status <= 4
+        && request.resource.data.tok is string && request.resource.data.tok.size() >= 8 && request.resource.data.tok.size() <= 32
+        && request.resource.data.delivered is bool
+        && request.resource.data.updatedAt == request.time
+        && ((resource == null && request.resource.data.createdAt == request.time)
+          || (resource != null && resource.data.ownerId == request.auth.uid && request.resource.data.tok == resource.data.tok && request.resource.data.createdAt == resource.data.createdAt));
+    }
+
+    match /customerProfiles/{profileId} {
+      allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid);
+      allow list, delete: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow create, update: if isShopAdmin()
+        && isValidId(profileId) && profileId.size() <= 64
+        && request.resource.data.keys().hasOnly(['id', 'ownerId', 'name', 'phone', 'birthday', 'familyId', 'familyRole', 'defaultRx', 'notes', 'createdAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'])
+        && request.resource.data.id == profileId
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.name is string && request.resource.data.name.size() >= 1 && request.resource.data.name.size() <= 120
+        && request.resource.data.updatedAt == request.time
+        && ((resource == null && request.resource.data.createdAt == request.time)
+          || (resource != null && resource.data.ownerId == request.auth.uid && request.resource.data.createdAt == resource.data.createdAt));
+    }
+
+    match /families/{familyId} {
+      allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid);
+      allow list, delete: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow create, update: if isShopAdmin()
+        && isValidId(familyId) && familyId.size() <= 64
+        && request.resource.data.keys().hasOnly(['id', 'ownerId', 'name', 'primaryCustomerId', 'members', 'notes', 'createdAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'])
+        && request.resource.data.id == familyId
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.name is string && request.resource.data.name.size() >= 1 && request.resource.data.name.size() <= 120
+        && request.resource.data.members is list && request.resource.data.members.size() <= 30
+        && request.resource.data.updatedAt == request.time
+        && ((resource == null && request.resource.data.createdAt == request.time)
+          || (resource != null && resource.data.ownerId == request.auth.uid && request.resource.data.createdAt == resource.data.createdAt));
+    }
+
+    function isValidTrackPinHash(val) {
+      return val is string && val.size() <= 160 && (val == '' || val.matches('^sha256\\$[a-f0-9]{32}\\$[a-f0-9]{64}$'));
+    }
+
+    match /track/{trackId} {
+      allow get: if isValidId(trackId) && trackId.size() >= 8;
+      allow list: if false;
+      allow delete: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow create: if isShopAdmin()
+        && isValidId(trackId) && trackId.size() >= 8 && trackId.size() <= 32
+        && request.resource.data.keys().hasOnly(['tok', 'ownerId', 'customerId', 'shopName', 'n', 'frame', 'lens', 'total', 'paid', 'ph', 'r', 'l', 'readingR', 'readingL', 'glassesItems', 'add', 'ipd', 'usageType', 's', 'h', 'pickupDate', 'delivered', 'pinHash', 'pinCustomSet', 'linktreeUrl', 'createdAt', 'updatedAt'])
+        && request.resource.data.tok == trackId
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.customerId is string && request.resource.data.customerId.size() <= 64
+        && request.resource.data.total is number && request.resource.data.total >= 0
+        && request.resource.data.paid is number && request.resource.data.paid >= 0
+        && request.resource.data.ph is string && request.resource.data.ph.size() <= 350000
+        && request.resource.data.s is int && request.resource.data.s >= 0 && request.resource.data.s <= 4
+        && request.resource.data.delivered is bool
+        && (!('pinHash' in request.resource.data) || isValidTrackPinHash(request.resource.data.pinHash))
+        && (!('pinCustomSet' in request.resource.data) || request.resource.data.pinCustomSet is bool)
+        && (!('linktreeUrl' in request.resource.data) || (request.resource.data.linktreeUrl is string && request.resource.data.linktreeUrl.size() <= 200))
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/customers/$(request.resource.data.customerId))
+        && getAfter(/databases/$(database)/documents/customers/$(request.resource.data.customerId)).data.ownerId == request.auth.uid;
+      allow update: if isValidId(trackId) && trackId.size() >= 8 && trackId.size() <= 32
+        && request.resource.data.keys().hasOnly(['tok', 'ownerId', 'customerId', 'shopName', 'n', 'frame', 'lens', 'total', 'paid', 'ph', 'r', 'l', 'readingR', 'readingL', 'glassesItems', 'add', 'ipd', 'usageType', 's', 'h', 'pickupDate', 'delivered', 'pinHash', 'pinCustomSet', 'linktreeUrl', 'createdAt', 'updatedAt'])
+        && request.resource.data.tok == trackId
+        && request.resource.data.ownerId == resource.data.ownerId
+        && request.resource.data.customerId == resource.data.customerId
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time
+        && (
+          (isShopAdmin()
+            && resource.data.ownerId == request.auth.uid
+            && request.resource.data.total is number && request.resource.data.total >= 0
+            && request.resource.data.paid is number && request.resource.data.paid >= 0
+            && request.resource.data.ph is string && request.resource.data.ph.size() <= 350000
+            && request.resource.data.s is int && request.resource.data.s >= 0 && request.resource.data.s <= 4
+            && request.resource.data.delivered is bool
+            && (!('pinHash' in request.resource.data) || isValidTrackPinHash(request.resource.data.pinHash))
+            && (!('pinCustomSet' in request.resource.data) || request.resource.data.pinCustomSet is bool)
+            && (!('linktreeUrl' in request.resource.data) || (request.resource.data.linktreeUrl is string && request.resource.data.linktreeUrl.size() <= 200))
+            && (!('pinCustomSet' in resource.data) || resource.data.pinCustomSet != true
+              || (request.resource.data.pinCustomSet == true && request.resource.data.pinHash == resource.data.pinHash)))
+          || (
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pinHash', 'pinCustomSet', 'updatedAt'])
+            && request.resource.data.pinHash is string
+            && request.resource.data.pinHash.size() <= 160
+            && request.resource.data.pinHash.matches('^sha256\\$[a-f0-9]{32}\\$[a-f0-9]{64}$')
+            && request.resource.data.pinCustomSet == true
+          )
+        );
+    }
+
+    match /settings/{userId} {
+      allow get: if isShopAdmin() && userId == request.auth.uid;
+      allow list, delete: if false;
+      allow create, update: if isShopAdmin()
+        && isValidId(userId) && userId == request.auth.uid
+        && request.resource.data.keys().hasOnly(['ownerId', 'shopName', 'autoWhatsApp', 'waTemplate', 'readyWaTemplate', 'feedbackWaTemplate', 'birthdayWaTemplate', 'publicBaseUrl', 'trackingPortalUrl', 'websiteUrl', 'linktreeUrl', 'autoTransferWebOrdersToWhatsApp', 'createdAt', 'updatedAt'])
+        && request.resource.data.ownerId == userId
+        && request.resource.data.shopName is string && request.resource.data.shopName.size() >= 1 && request.resource.data.shopName.size() <= 80
+        && (!('linktreeUrl' in request.resource.data) || (request.resource.data.linktreeUrl is string && request.resource.data.linktreeUrl.size() <= 200))
+        && request.resource.data.updatedAt == request.time
+        && ((resource == null && request.resource.data.createdAt == request.time)
+          || (resource != null && request.resource.data.createdAt == resource.data.createdAt));
+    }
+
+    match /orderFeedback/{trackId} {
+      allow get: if isValidId(trackId) && trackId.size() >= 8;
+      allow list, delete: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(trackId) && trackId.size() >= 8 && trackId.size() <= 32
+        && request.resource.data.keys().hasOnly(['tok', 'ownerId', 'customerId', 'customerName', 'serviceRating', 'glassesRating', 'needsAdjustment', 'adjustmentDetails', 'comment', 'adjustmentStatus', 'submittedAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'])
+        && request.resource.data.tok == trackId
+        && request.resource.data.customerName is string && request.resource.data.customerName.size() >= 1 && request.resource.data.customerName.size() <= 120
+        && request.resource.data.serviceRating is int && request.resource.data.serviceRating >= 1 && request.resource.data.serviceRating <= 5
+        && request.resource.data.glassesRating is int && request.resource.data.glassesRating >= 1 && request.resource.data.glassesRating <= 5
+        && request.resource.data.needsAdjustment is bool
+        && ((request.resource.data.needsAdjustment && request.resource.data.adjustmentStatus == 'pending')
+          || (!request.resource.data.needsAdjustment && request.resource.data.adjustmentStatus == 'none'))
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && exists(/databases/$(database)/documents/track/$(trackId))
+        && get(/databases/$(database)/documents/track/$(trackId)).data.delivered == true
+        && request.resource.data.ownerId == get(/databases/$(database)/documents/track/$(trackId)).data.ownerId
+        && request.resource.data.customerId == get(/databases/$(database)/documents/track/$(trackId)).data.customerId;
+      allow update: if isShopAdmin()
+        && resource.data.ownerId == request.auth.uid
+        && request.resource.data.adjustmentStatus in ['none', 'pending', 'resolved']
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['adjustmentStatus', 'updatedAtMs', 'updatedAt']);
+    }
+
+    match /prices/{priceId} {
+      allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid);
+      allow list, delete: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow create, update: if isShopAdmin()
+        && isValidId(priceId) && priceId.size() <= 64
+        && request.resource.data.keys().hasOnly(['id', 'ownerId', 'name', 'category', 'price', 'notes', 'photo', 'createdAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'])
+        && request.resource.data.id == priceId
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.category in ['frame', 'lens', 'service']
+        && request.resource.data.price is number && request.resource.data.price >= 0
+        && (!('photo' in request.resource.data) || (request.resource.data.photo is string && request.resource.data.photo.size() <= 350000))
+        && request.resource.data.updatedAt == request.time
+        && ((resource == null && request.resource.data.createdAt == request.time)
+          || (resource != null && resource.data.ownerId == request.auth.uid && request.resource.data.createdAt == resource.data.createdAt));
+    }
+
+    match /repairs/{repairId} {
+      allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid);
+      allow list, delete: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow create, update: if isShopAdmin()
+        && isValidId(repairId) && repairId.size() <= 64
+        && request.resource.data.keys().hasOnly(['id', 'ownerId', 'date', 'name', 'phone', 'glassesType', 'weldingType', 'representativeName', 'cost', 'paid', 'notes', 'status', 'hist', 'tok', 'pickupDate', 'delivered', 'createdAt', 'updatedAt'])
+        && request.resource.data.id == repairId
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.cost is number && request.resource.data.cost >= 0
+        && request.resource.data.paid is number && request.resource.data.paid >= 0
+        && request.resource.data.status is int && request.resource.data.status >= 0 && request.resource.data.status <= 4
+        && request.resource.data.tok is string && request.resource.data.tok.size() >= 8 && request.resource.data.tok.size() <= 32
+        && request.resource.data.delivered is bool
+        && request.resource.data.updatedAt == request.time
+        && ((resource == null && request.resource.data.createdAt == request.time)
+          || (resource != null && resource.data.ownerId == request.auth.uid && request.resource.data.tok == resource.data.tok && request.resource.data.createdAt == resource.data.createdAt));
+    }
+
+    match /repairTrack/{trackId} {
+      allow get: if isValidId(trackId) && trackId.size() >= 8;
+      allow list: if false;
+      allow delete: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow create, update: if isShopAdmin()
+        && isValidId(trackId) && trackId.size() >= 8 && trackId.size() <= 32
+        && request.resource.data.keys().hasOnly(['tok', 'ownerId', 'repairId', 'shopName', 'n', 'glassesType', 'weldingType', 'representativeName', 'cost', 'paid', 's', 'h', 'pickupDate', 'delivered', 'createdAt', 'updatedAt'])
+        && request.resource.data.tok == trackId
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.repairId is string && request.resource.data.repairId.size() <= 64
+        && request.resource.data.cost is number && request.resource.data.cost >= 0
+        && request.resource.data.paid is number && request.resource.data.paid >= 0
+        && request.resource.data.s is int && request.resource.data.s >= 0 && request.resource.data.s <= 4
+        && request.resource.data.delivered is bool
+        && request.resource.data.updatedAt == request.time
+        && ((resource == null && request.resource.data.createdAt == request.time
+            && existsAfter(/databases/$(database)/documents/repairs/$(request.resource.data.repairId))
+            && getAfter(/databases/$(database)/documents/repairs/$(request.resource.data.repairId)).data.ownerId == request.auth.uid)
+          || (resource != null && resource.data.ownerId == request.auth.uid && request.resource.data.repairId == resource.data.repairId && request.resource.data.createdAt == resource.data.createdAt));
+    }
+
+    match /webProducts/{productId} {
+      allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid);
+      allow list, delete: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow create, update: if isShopAdmin()
+        && isValidId(productId) && productId.size() <= 64
+        && request.resource.data.keys().hasOnly(['id', 'ownerId', 'name', 'category', 'price', 'colors', 'available', 'notes', 'photo', 'createdAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'])
+        && request.resource.data.id == productId
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.category in ['medical_glasses', 'sunglasses', 'lenses', 'contact_lenses', 'accessories']
+        && request.resource.data.price is number && request.resource.data.price >= 0
+        && request.resource.data.available is bool
+        && request.resource.data.photo is string && request.resource.data.photo.size() <= 350000
+        && request.resource.data.updatedAt == request.time
+        && ((resource == null && request.resource.data.createdAt == request.time)
+          || (resource != null && resource.data.ownerId == request.auth.uid && request.resource.data.createdAt == resource.data.createdAt));
+    }
+
+    match /webOrders/{orderId} {
+      allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid);
+      allow list, delete: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow create, update: if isShopAdmin()
+        && isValidId(orderId) && orderId.size() <= 64
+        && request.resource.data.keys().hasOnly(['id', 'ownerId', 'orderCode', 'invoiceNumber', 'orderType', 'customerName', 'customerPhone', 'customerAddress', 'notes', 'items', 'prescription', 'frameSubtotal', 'lensSubtotal', 'total', 'status', 'source', 'convertedCustomerId', 'createdAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'])
+        && request.resource.data.id == orderId
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.total is number && request.resource.data.total >= 0
+        && request.resource.data.status in ['pending', 'confirmed', 'preparing', 'ready', 'delivered', 'cancelled']
+        && request.resource.data.source in ['storefront_firebase', 'webhook', 'api', 'manual']
+        && request.resource.data.updatedAt == request.time
+        && ((resource == null && request.resource.data.createdAt == request.time)
+          || (resource != null && resource.data.ownerId == request.auth.uid && request.resource.data.createdAt == resource.data.createdAt));
+    }
+
+    match /inv_branches/{branchId} {
+      allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid);
+      allow list: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow delete: if isShopAdmin() && resource.data.ownerId == request.auth.uid && resource.data.isDefault == false;
+      allow create, update: if isShopAdmin()
+        && isValidId(branchId) && branchId.size() <= 64
+        && request.resource.data.keys().hasOnly(['id', 'ownerId', 'code', 'name', 'nameAr', 'address', 'phone', 'isDefault', 'sortOrder', 'status', 'deletedAtMs', 'createdAt', 'updatedAt'])
+        && request.resource.data.id == branchId
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.isDefault is bool
+        && request.resource.data.status in ['active', 'trashed']
+        && request.resource.data.updatedAt == request.time
+        && ((resource == null && request.resource.data.createdAt == request.time)
+          || (resource != null && resource.data.ownerId == request.auth.uid && request.resource.data.isDefault == resource.data.isDefault && request.resource.data.createdAt == resource.data.createdAt && (!resource.data.isDefault || request.resource.data.status == resource.data.status)));
+    }
+
+    match /inv_branchStock/{stockId} {
+      allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid);
+      allow list, delete: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow create, update: if isShopAdmin()
+        && isValidId(stockId)
+        && request.resource.data.keys().hasOnly(['id', 'ownerId', 'branchId', 'variantId', 'modelId', 'qty', 'lowStockThreshold', 'lastMovementId', 'createdAt', 'updatedAt'])
+        && request.resource.data.id == stockId
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.id == request.resource.data.branchId + '__' + request.resource.data.variantId
+        && request.resource.data.qty is int && request.resource.data.qty >= 0
+        && request.resource.data.lowStockThreshold is int && request.resource.data.lowStockThreshold >= 0
+        && request.resource.data.updatedAt == request.time
+        && ((resource == null && request.resource.data.createdAt == request.time)
+          || (resource != null && resource.data.ownerId == request.auth.uid && request.resource.data.branchId == resource.data.branchId && request.resource.data.variantId == resource.data.variantId && request.resource.data.modelId == resource.data.modelId && (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt)));
+    }
+
+    match /inv_categories/{categoryId} {
+      allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid);
+      allow list, delete: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow create, update: if isShopAdmin()
+        && isValidId(categoryId) && categoryId.size() <= 64
+        && request.resource.data.keys().hasOnly(['id', 'ownerId', 'name', 'nameAr', 'slug', 'sortOrder', 'isDefault', 'status', 'deletedAtMs', 'createdAt', 'updatedAt'])
+        && request.resource.data.id == categoryId
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.status in ['active', 'trashed']
+        && request.resource.data.updatedAt == request.time
+        && ((resource == null && request.resource.data.createdAt == request.time)
+          || (resource != null && resource.data.ownerId == request.auth.uid && request.resource.data.isDefault == resource.data.isDefault && request.resource.data.createdAt == resource.data.createdAt));
+    }
+
+    match /inv_models/{modelId} {
+      allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid);
+      allow list, delete: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow create, update: if isShopAdmin()
+        && isValidId(modelId) && modelId.size() <= 64
+        && request.resource.data.keys().hasOnly(['id', 'ownerId', 'sku', 'skuNormalized', 'name', 'brand', 'categoryId', 'size', 'notes', 'attributesText', 'imageId', 'status', 'deletedAtMs', 'variantCount', 'searchText', 'createdAt', 'updatedAt'])
+        && request.resource.data.id == modelId
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.name is string && request.resource.data.name.size() >= 1 && request.resource.data.name.size() <= 120
+        && request.resource.data.size is string && request.resource.data.size.size() <= 40
+        && request.resource.data.status in ['active', 'trashed']
+        && request.resource.data.variantCount is int && request.resource.data.variantCount >= 0
+        && request.resource.data.updatedAt == request.time
+        && ((resource == null && request.resource.data.createdAt == request.time)
+          || (resource != null && resource.data.ownerId == request.auth.uid && request.resource.data.createdAt == resource.data.createdAt));
+    }
+
+    match /inv_variants/{variantId} {
+      allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid);
+      allow list, delete: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow create, update: if isShopAdmin()
+        && isValidId(variantId) && variantId.size() <= 64
+        && request.resource.data.keys().hasOnly(['id', 'ownerId', 'modelId', 'colorName', 'qty', 'price', 'barcode', 'lowStockThreshold', 'imageId', 'status', 'deletedAtMs', 'lastMovementId', 'sku', 'modelName', 'brand', 'categoryId', 'size', 'createdAt', 'updatedAt'])
+        && request.resource.data.id == variantId
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.qty is int && request.resource.data.qty >= 0
+        && request.resource.data.lowStockThreshold is int && request.resource.data.lowStockThreshold >= 0
+        && request.resource.data.price is number && request.resource.data.price >= 0
+        && request.resource.data.barcode is string && request.resource.data.barcode.size() >= 3 && request.resource.data.barcode.size() <= 64
+        && request.resource.data.status in ['active', 'trashed']
+        && request.resource.data.updatedAt == request.time
+        && ((resource == null && request.resource.data.createdAt == request.time)
+          || (resource != null && resource.data.ownerId == request.auth.uid && request.resource.data.modelId == resource.data.modelId && request.resource.data.barcode == resource.data.barcode && (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt)));
+    }
+
+    match /inv_images/{imageId} {
+      allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid);
+      allow list, delete: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow update: if false;
+      allow create: if isShopAdmin()
+        && isValidId(imageId) && imageId.size() <= 64
+        && request.resource.data.keys().hasOnly(['id', 'ownerId', 'dataUrl', 'kind', 'createdAt', 'updatedAt'])
+        && request.resource.data.id == imageId
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.dataUrl is string && request.resource.data.dataUrl.size() >= 1 && request.resource.data.dataUrl.size() <= 200000
+        && request.resource.data.kind in ['model', 'variant']
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+    }
+
+    match /inv_barcodes/{barcodeDocId} {
+      allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid);
+      allow list, delete: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow update: if false;
+      allow create: if isShopAdmin()
+        && isValidId(barcodeDocId)
+        && request.resource.data.keys().hasOnly(['barcode', 'ownerId', 'variantId', 'modelId', 'createdAt', 'updatedAt'])
+        && request.resource.data.barcode is string && request.resource.data.barcode.size() >= 3 && request.resource.data.barcode.size() <= 64
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+    }
+
+    match /inv_skus/{skuId} {
+      allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid);
+      allow list, delete: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow update: if false;
+      allow create: if isShopAdmin()
+        && isValidId(skuId)
+        && request.resource.data.keys().hasOnly(['id', 'skuNormalized', 'ownerId', 'modelId', 'createdAt', 'updatedAt'])
+        && request.resource.data.id == skuId
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+    }
+
+    match /inv_counters/{counterId} {
+      allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid);
+      allow list, delete: if false;
+      allow create, update: if isShopAdmin()
+        && isValidId(counterId)
+        && request.resource.data.keys().hasOnly(['id', 'ownerId', 'next', 'createdAt', 'updatedAt'])
+        && request.resource.data.id == counterId
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.next is int && request.resource.data.next >= 1
+        && request.resource.data.updatedAt == request.time
+        && ((resource == null && request.resource.data.createdAt == request.time)
+          || (resource != null && resource.data.ownerId == request.auth.uid && request.resource.data.createdAt == resource.data.createdAt && request.resource.data.next >= resource.data.next));
+    }
+
+    match /inv_movements/{movementId} {
+      allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid);
+      allow list: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow update, delete: if false;
+      allow create: if isShopAdmin()
+        && isValidId(movementId) && movementId.size() <= 96
+        && request.resource.data.keys().hasOnly(['id', 'ownerId', 'type', 'variantId', 'modelId', 'modelName', 'colorName', 'sku', 'barcode', 'qtyBefore', 'qtyAfter', 'delta', 'reason', 'source', 'refType', 'refId', 'transferPeerVariantId', 'branchId', 'branchName', 'transferPeerBranchId', 'transferPeerBranchName', 'createdAtMs', 'createdAt'])
+        && request.resource.data.id == movementId
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.type in ['opening', 'purchase_in', 'add', 'deduct', 'adjust', 'damaged', 'missing', 'transfer_out', 'transfer_in', 'sale_out', 'sale_restore', 'count_adjust', 'restore_backup']
+        && request.resource.data.qtyBefore is int && request.resource.data.qtyBefore >= 0
+        && request.resource.data.qtyAfter is int && request.resource.data.qtyAfter >= 0
+        && request.resource.data.delta is int && request.resource.data.qtyAfter == request.resource.data.qtyBefore + request.resource.data.delta
+        && request.resource.data.source in ['inventory_website', 'mido_app']
+        && request.resource.data.refType in ['manual', 'sale', 'count', 'purchase', 'transfer', 'backup']
+        && request.resource.data.createdAt == request.time;
+    }
+
+    match /inv_saleLinks/{customerId} {
+      allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid);
+      allow list: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow delete: if false;
+      allow create, update: if isShopAdmin()
+        && isValidId(customerId) && customerId.size() <= 64
+        && request.resource.data.keys().hasOnly(['customerId', 'ownerId', 'lines', 'state', 'branchId', 'branchName', 'deductedAtMs', 'restoredAtMs', 'cancelReason', 'shortfallNote', 'createdAt', 'updatedAt'])
+        && request.resource.data.customerId == customerId
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.lines is list && request.resource.data.lines.size() <= 50
+        && request.resource.data.state in ['pending', 'deducted', 'cancelled', 'shortfall']
+        && request.resource.data.updatedAt == request.time
+        && ((resource == null && request.resource.data.state == 'pending' && request.resource.data.createdAt == request.time)
+          || (resource != null && resource.data.ownerId == request.auth.uid && (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt)));
+    }
+
+    match /inv_purchases/{purchaseId} {
+      allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid);
+      allow list: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow update, delete: if false;
+      allow create: if isShopAdmin()
+        && isValidId(purchaseId) && purchaseId.size() <= 64
+        && request.resource.data.keys().hasOnly(['id', 'ownerId', 'date', 'supplier', 'lines', 'note', 'branchId', 'branchName', 'createdAtMs', 'createdAt', 'updatedAt'])
+        && request.resource.data.id == purchaseId
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.supplier is string && request.resource.data.supplier.size() >= 1 && request.resource.data.supplier.size() <= 120
+        && request.resource.data.lines is list && request.resource.data.lines.size() >= 1 && request.resource.data.lines.size() <= 50
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+    }
+
+    match /inv_counts/{sessionId} {
+      allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid);
+      allow list: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow delete: if false;
+      allow create, update: if isShopAdmin()
+        && isValidId(sessionId) && sessionId.size() <= 64
+        && request.resource.data.keys().hasOnly(['id', 'ownerId', 'title', 'status', 'startedAtMs', 'approvedAtMs', 'totalExpected', 'totalCounted', 'totalShortage', 'totalSurplus', 'note', 'branchId', 'branchName', 'createdAt', 'updatedAt'])
+        && request.resource.data.id == sessionId
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.title is string && request.resource.data.title.size() >= 1 && request.resource.data.title.size() <= 120
+        && request.resource.data.status in ['draft', 'approved', 'cancelled']
+        && request.resource.data.updatedAt == request.time
+        && ((resource == null && request.resource.data.status == 'draft' && request.resource.data.createdAt == request.time)
+          || (resource != null && resource.data.ownerId == request.auth.uid && resource.data.status == 'draft' && request.resource.data.startedAtMs == resource.data.startedAtMs && request.resource.data.createdAt == resource.data.createdAt));
+
+      match /items/{variantId} {
+        allow get: if isShopAdmin()
+          && (resource == null || resource.data.ownerId == request.auth.uid)
+          && exists(/databases/$(database)/documents/inv_counts/$(sessionId))
+          && get(/databases/$(database)/documents/inv_counts/$(sessionId)).data.ownerId == request.auth.uid;
+        allow list: if isShopAdmin()
+          && resource.data.ownerId == request.auth.uid
+          && exists(/databases/$(database)/documents/inv_counts/$(sessionId))
+          && get(/databases/$(database)/documents/inv_counts/$(sessionId)).data.ownerId == request.auth.uid;
+        allow delete: if false;
+        allow create, update: if isShopAdmin()
+          && isValidId(sessionId) && isValidId(variantId) && variantId.size() <= 64
+          && request.resource.data.keys().hasOnly(['variantId', 'ownerId', 'sessionId', 'modelId', 'sku', 'modelName', 'colorName', 'barcode', 'baseQty', 'countedQty', 'delta', 'branchId', 'updatedAtMs', 'createdAt', 'updatedAt'])
+          && request.resource.data.variantId == variantId
+          && request.resource.data.ownerId == request.auth.uid
+          && request.resource.data.sessionId == sessionId
+          && request.resource.data.baseQty is int && request.resource.data.baseQty >= 0
+          && request.resource.data.countedQty is int && request.resource.data.countedQty >= 0
+          && request.resource.data.delta is int && request.resource.data.delta == request.resource.data.countedQty - request.resource.data.baseQty
+          && request.resource.data.updatedAt == request.time
+          && exists(/databases/$(database)/documents/inv_counts/$(sessionId))
+          && get(/databases/$(database)/documents/inv_counts/$(sessionId)).data.ownerId == request.auth.uid
+          && get(/databases/$(database)/documents/inv_counts/$(sessionId)).data.status == 'draft'
+          && ((resource == null && request.resource.data.createdAt == request.time)
+            || (resource != null && resource.data.ownerId == request.auth.uid && request.resource.data.modelId == resource.data.modelId && request.resource.data.createdAt == resource.data.createdAt));
+      }
+    }
+
+    match /inv_settings/{userId} {
+      allow get: if isShopAdmin() && userId == request.auth.uid;
+      allow list, delete: if false;
+      allow create, update: if isShopAdmin()
+        && isValidId(userId) && userId == request.auth.uid
+        && request.resource.data.keys().hasOnly(['ownerId', 'defaultLowStockThreshold', 'labelPreset', 'labelWidthMm', 'labelHeightMm', 'language', 'activeBranchId', 'createdAt', 'updatedAt'])
+        && request.resource.data.ownerId == userId
+        && request.resource.data.defaultLowStockThreshold is int && request.resource.data.defaultLowStockThreshold >= 0
+        && request.resource.data.labelPreset in ['thermal_50x30', 'thermal_40x20', 'a4_grid', 'custom']
+        && request.resource.data.labelWidthMm is number && request.resource.data.labelWidthMm > 0 && request.resource.data.labelWidthMm <= 300
+        && request.resource.data.labelHeightMm is number && request.resource.data.labelHeightMm > 0 && request.resource.data.labelHeightMm <= 300
+        && request.resource.data.language in ['ar', 'en']
+        && request.resource.data.updatedAt == request.time
+        && ((resource == null && request.resource.data.createdAt == request.time)
+          || (resource != null && request.resource.data.createdAt == resource.data.createdAt));
+    }
+
+    match /inv_backups/{backupId} {
+      allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid);
+      allow list, delete: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow update: if false;
+      allow create: if isShopAdmin()
+        && isValidId(backupId) && backupId.size() <= 64
+        && request.resource.data.keys().hasOnly(['id', 'ownerId', 'kind', 'createdAtMs', 'categoriesCount', 'modelsCount', 'variantsCount', 'movementsCount', 'totalQty', 'hash', 'note', 'payloadJson', 'createdAt', 'updatedAt'])
+        && request.resource.data.id == backupId
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.kind in ['manual', 'auto_daily']
+        && (!('payloadJson' in request.resource.data) || (request.resource.data.payloadJson is string && request.resource.data.payloadJson.size() <= 750000))
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+    }
+
+    match /inv_lensLedgers/{customerId} {
+      allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid);
+      allow list: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow delete: if false;
+      allow create, update: if isShopAdmin()
+        && isValidId(customerId) && customerId.size() <= 64
+        && request.resource.data.keys().hasAll(['customerId', 'ownerId', 'state', 'allocations', 'updatedAtMs', 'createdAt', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['customerId', 'ownerId', 'state', 'allocations', 'deductedAtMs', 'restoredAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'])
+        && request.resource.data.customerId == customerId
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.state in ['deducted', 'restored']
+        && request.resource.data.allocations is list && request.resource.data.allocations.size() <= 30
+        && request.resource.data.updatedAtMs is number
+        && request.resource.data.updatedAt == request.time
+        && ((resource == null && request.resource.data.createdAt == request.time)
+          || (resource != null && resource.data.ownerId == request.auth.uid && request.resource.data.createdAt == resource.data.createdAt));
+    }
+
+    match /inv_lensMovements/{movementId} {
+      allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid);
+      allow list: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow update, delete: if false;
+      allow create: if isShopAdmin()
+        && isValidId(movementId) && movementId.size() <= 96
+        && request.resource.data.keys().hasAll(['id', 'ownerId', 'type', 'customerId', 'customerName', 'sheetId', 'sheetName', 'cellKey', 'qtyBefore', 'qtyAfter', 'delta', 'reason', 'createdAtMs', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['id', 'ownerId', 'type', 'customerId', 'customerName', 'sheetId', 'sheetName', 'cellKey', 'qtyBefore', 'qtyAfter', 'delta', 'reason', 'createdAtMs', 'createdAt'])
+        && request.resource.data.id == movementId
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.type in ['sale_out', 'sale_restore']
+        && request.resource.data.customerId is string && request.resource.data.customerId.size() >= 1 && request.resource.data.customerId.size() <= 64
+        && request.resource.data.customerName is string && request.resource.data.customerName.size() <= 120
+        && request.resource.data.sheetId is string && request.resource.data.sheetId.size() >= 1 && request.resource.data.sheetId.size() <= 64
+        && request.resource.data.sheetName is string && request.resource.data.sheetName.size() >= 1 && request.resource.data.sheetName.size() <= 80
+        && request.resource.data.cellKey is string && request.resource.data.cellKey.size() >= 1 && request.resource.data.cellKey.size() <= 32
+        && request.resource.data.qtyBefore is int && request.resource.data.qtyBefore >= 0
+        && request.resource.data.qtyAfter is int && request.resource.data.qtyAfter >= 0
+        && request.resource.data.delta is int && request.resource.data.qtyAfter == request.resource.data.qtyBefore + request.resource.data.delta
+        && request.resource.data.reason is string && request.resource.data.reason.size() <= 240
+        && request.resource.data.createdAtMs is number
+        && request.resource.data.createdAt == request.time;
+    }
+
+    match /inv_lensSnapshots/{userId} {
+      allow get, delete: if isShopAdmin() && userId == request.auth.uid;
+      allow list: if false;
+      allow create, update: if isShopAdmin()
+        && isValidId(userId) && userId == request.auth.uid
+        && request.resource.data.keys().hasAll(['ownerId', 'sheets', 'sheetOrder', 'lowThresholds', 'updatedAtMs', 'source', 'createdAt', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['ownerId', 'sheets', 'sheetOrder', 'lowThresholds', 'updatedAtMs', 'source', 'createdAt', 'updatedAt'])
+        && request.resource.data.ownerId == userId
+        && request.resource.data.sheets is map
+        && request.resource.data.sheetOrder is list && request.resource.data.sheetOrder.size() <= 40
+        && request.resource.data.lowThresholds is map
+        && request.resource.data.updatedAtMs is number
+        && request.resource.data.source in ['cloud', 'json']
+        && request.resource.data.updatedAt == request.time
+        && ((resource == null && request.resource.data.createdAt == request.time)
+          || (resource != null && resource.data.ownerId == request.auth.uid && request.resource.data.createdAt == resource.data.createdAt));
+    }
+
+    match /admins/{userId} {
+      allow get: if request.auth != null && request.auth.token.email_verified == true && userId == request.auth.uid;
+      allow list, write: if false;
+    }
+
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+  }
+}
