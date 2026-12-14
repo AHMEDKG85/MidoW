@@ -188,7 +188,7 @@ export const Header: React.FC<HeaderProps> = ({
         };
       }
     }
-    closeTimerRef.current = window.setTimeout(finishClose, 380);
+    closeTimerRef.current = window.setTimeout(finishClose, 450);
   };
 
   const toggleMenu = () => {
@@ -536,7 +536,11 @@ export const Header: React.FC<HeaderProps> = ({
             }`}
           >
             <span className="relative inline-flex">
-              <Menu className="w-[22px] h-[22px] shrink-0" />
+              {menuOpen ? (
+                <X className="w-[22px] h-[22px] shrink-0" />
+              ) : (
+                <Menu className="w-[22px] h-[22px] shrink-0" />
+              )}
               {unreadReviewsCount > 0 && (
                 <span className="absolute -top-1.5 -right-4 min-w-[15px] h-[15px] px-1 rounded-md bg-amber-600 text-white text-[9px] font-extrabold inline-flex items-center justify-center tabular-nums">
                   {unreadReviewsCount > 99 ? '99+' : unreadReviewsCount}
