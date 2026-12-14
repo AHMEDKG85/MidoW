@@ -27,7 +27,7 @@ export function attachLens(thumb: HTMLElement): () => void {
       .forEach((el) => el.remove());
     copy.querySelectorAll('[id]').forEach((el) => el.removeAttribute('id'));
     copy.removeAttribute('id');
-    copy.style.cssText = `position:absolute;left:0;top:0;margin:0;width:${bar.offsetWidth}px;height:${bar.offsetHeight}px;transform-origin:0 0;background:transparent;border-color:transparent;box-shadow:none;pointer-events:none;`;
+    copy.style.cssText += `;position:absolute;left:0;top:0;margin:0;width:${bar.offsetWidth}px;height:${bar.offsetHeight}px;transform-origin:0 0;background:transparent;border-color:transparent;box-shadow:none;pointer-events:none;`;
 
     view = document.createElement('span');
     view.className = 'lg-lens-view';
