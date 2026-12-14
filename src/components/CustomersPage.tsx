@@ -570,7 +570,7 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
               return (
                 <article
                   key={c.id}
-                  className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#15232f] p-4 space-y-3"
+                  className="lg-customer-card rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#15232f] p-4 space-y-3"
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
@@ -688,7 +688,7 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
                     )}
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2 rounded-xl bg-[#f3f9fd] dark:bg-[#1b3042]/70 p-2.5 text-center text-xs tabular-nums">
+                  <div className="lg-tile grid grid-cols-3 gap-2 rounded-xl bg-[#f3f9fd] dark:bg-[#1b3042]/70 p-2.5 text-center text-xs tabular-nums">
                     <div>
                       <div className="text-slate-500 dark:text-slate-400">الكلي</div>
                       <div className="font-bold text-sm mt-0.5">{c.total}</div>
@@ -717,7 +717,7 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
                     className="grid grid-cols-2 gap-2 text-xs font-mono-num text-center"
                     dir="ltr"
                   >
-                    <div className="rounded-lg border border-slate-200 dark:border-slate-700 py-1.5 px-2">
+                    <div className="lg-tile rounded-lg border border-slate-200 dark:border-slate-700 py-1.5 px-2">
                       {hasReadingRx && (
                         <div className="text-[10px] font-bold text-[#8f6c1e] dark:text-[#e8cf8b]">
                           DISTANCE
@@ -728,7 +728,7 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
                         {c.r.join(' / ')}
                       </div>
                     </div>
-                    <div className="rounded-lg border border-slate-200 dark:border-slate-700 py-1.5 px-2">
+                    <div className="lg-tile rounded-lg border border-slate-200 dark:border-slate-700 py-1.5 px-2">
                       {hasReadingRx && (
                         <div className="text-[10px] font-bold text-[#8f6c1e] dark:text-[#e8cf8b]">
                           DISTANCE
@@ -752,14 +752,14 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
                       className="grid grid-cols-2 gap-2 text-xs font-mono-num text-center"
                       dir="ltr"
                     >
-                      <div className="rounded-lg border border-sky-200 dark:border-sky-900 bg-sky-50/70 dark:bg-sky-950/30 py-1.5 px-2">
+                      <div className="lg-tile rounded-lg border border-sky-200 dark:border-sky-900 bg-sky-50/70 dark:bg-sky-950/30 py-1.5 px-2">
                         <div className="text-[10px] font-bold text-sky-700 dark:text-sky-300">
                           READING
                         </div>
                         <span className="text-sky-700 dark:text-sky-300 font-bold">R: </span>
                         {(c.readingR || ['-', '-', '-']).join(' / ')}
                       </div>
-                      <div className="rounded-lg border border-sky-200 dark:border-sky-900 bg-sky-50/70 dark:bg-sky-950/30 py-1.5 px-2">
+                      <div className="lg-tile rounded-lg border border-sky-200 dark:border-sky-900 bg-sky-50/70 dark:bg-sky-950/30 py-1.5 px-2">
                         <div className="text-[10px] font-bold text-sky-700 dark:text-sky-300">
                           READING
                         </div>

@@ -7,12 +7,15 @@ import {
   Glasses,
   Minus,
   Plus,
+  QrCode,
   Search,
   ShoppingBag,
   SlidersHorizontal,
   UserPlus,
 } from 'lucide-react';
+import { LiquidThumb } from './LiquidThumb';
 import { InventoryStore } from '../inventory/hooks/useInventoryStore';
+import { BarcodeScannerModal } from '../inventory/components/BarcodeScannerModal';
 import { GitHubImportView } from '../inventory/components/GitHubImportView';
 import { getBranchDisplayName } from '../inventory/lib/branches';
 import { searchInventoryVariants } from '../inventory/lib/search';
@@ -39,6 +42,7 @@ export const GlassesCatalogPage: React.FC<GlassesCatalogPageProps> = ({
   const [stockFilter, setStockFilter] = useState<'all' | 'in_stock' | 'low' | 'out'>('all');
   const [selectedVariantByModel, setSelectedVariantByModel] = useState<Record<string, string>>({});
   const [busyVariantId, setBusyVariantId] = useState<string | null>(null);
+  const [scannerOpen, setScannerOpen] = useState(false);
 
   const activeCategories = store.activeCategories;
   const activeModels = store.activeModels;
@@ -126,6 +130,20 @@ export const GlassesCatalogPage: React.FC<GlassesCatalogPageProps> = ({
     }
   };
 
+  const handleScanned = (code: string) => {
+    setScannerOpen(false);
+    const found = activeVariants.find((v) => v.barcode.toUpperCase() === code);
+    // نلغي الفلاتر عشان النتيجة ماتستخباش
+    setSelectedCategoryId('all');
+    setStockFilter('all');
+    setSearchQuery(code);
+    if (found) {
+      setSelectedVariantByModel((prev) => ({ ...prev, [found.modelId]: found.id }));
+    } else {
+      onToast(`الكود ${code} مش موجود في الفرع المختار`);
+    }
+  };
+
   const handleCopyBarcode = async (barcode: string) => {
     try {
       await navigator.clipboard.writeText(barcode);
@@ -138,7 +156,7 @@ export const GlassesCatalogPage: React.FC<GlassesCatalogPageProps> = ({
   return (
     <section aria-label="كتالوج واستيراد مخزون النظارات" className="space-y-5">
       {/* Section Header & Quick Summary */}
-      <div className="rounded-3xl border border-[#c9a24b]/40 bg-gradient-to-br from-white via-[#fbf6ea]/70 to-[#f3f9fd] dark:from-[#15232f] dark:via-[#162735] dark:to-[#101c28] p-5 sm:p-6 shadow-xs space-y-4">
+      <div className="lg-customer-card rounded-3xl border border-[#c9a24b]/40 bg-gradient-to-br from-white via-[#fbf6ea]/70 to-[#f3f9fd] dark:from-[#15232f] dark:via-[#162735] dark:to-[#101c28] p-5 sm:p-6 shadow-xs space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1.5">
             <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#fbf6ea] dark:bg-[#1f2c39] border border-[#c9a24b]/40 text-[#8f6c1e] dark:text-[#e8cf8b] text-[11px] font-extrabold">
@@ -160,7 +178,7 @@ export const GlassesCatalogPage: React.FC<GlassesCatalogPageProps> = ({
               className={`min-h-[42px] px-4 py-2 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer transition-all ${
                 showGitHubImporter
                   ? 'border border-[#c9a24b] bg-[#fbf6ea] dark:bg-[#1f2c39] text-[#8f6c1e] dark:text-[#e8cf8b]'
-                  : 'bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white shadow-sm'
+                  : 'lg-gold-glass bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white shadow-sm'
               }`}
             >
               <FolderGit2 className="w-4 h-4" />
@@ -182,25 +200,25 @@ export const GlassesCatalogPage: React.FC<GlassesCatalogPageProps> = ({
 
         {/* Metrics Strip */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
-          <div className="rounded-2xl border border-slate-200/80 dark:border-slate-700/80 bg-white/90 dark:bg-[#101c28]/80 px-3.5 py-2.5">
+          <div className="lg-tile rounded-2xl border border-slate-200/80 dark:border-slate-700/80 bg-white/90 dark:bg-[#101c28]/80 px-3.5 py-2.5">
             <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">الموديلات</p>
             <p className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white tabular-nums mt-0.5">
               {activeModels.length}
             </p>
           </div>
-          <div className="rounded-2xl border border-slate-200/80 dark:border-slate-700/80 bg-white/90 dark:bg-[#101c28]/80 px-3.5 py-2.5">
+          <div className="lg-tile rounded-2xl border border-slate-200/80 dark:border-slate-700/80 bg-white/90 dark:bg-[#101c28]/80 px-3.5 py-2.5">
             <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">الألوان المتاحة</p>
             <p className="text-lg sm:text-xl font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums mt-0.5">
               {inStockCount} <span className="text-xs font-semibold text-slate-400">/ {activeVariants.length}</span>
             </p>
           </div>
-          <div className="rounded-2xl border border-slate-200/80 dark:border-slate-700/80 bg-white/90 dark:bg-[#101c28]/80 px-3.5 py-2.5">
+          <div className="lg-tile rounded-2xl border border-slate-200/80 dark:border-slate-700/80 bg-white/90 dark:bg-[#101c28]/80 px-3.5 py-2.5">
             <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">إجمالي القطع</p>
             <p className="text-lg sm:text-xl font-extrabold text-[#a8832f] dark:text-[#e8cf8b] tabular-nums mt-0.5">
               {totalUnits}
             </p>
           </div>
-          <div className="rounded-2xl border border-slate-200/80 dark:border-slate-700/80 bg-white/90 dark:bg-[#101c28]/80 px-3.5 py-2.5">
+          <div className="lg-tile rounded-2xl border border-slate-200/80 dark:border-slate-700/80 bg-white/90 dark:bg-[#101c28]/80 px-3.5 py-2.5">
             <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">التصنيفات</p>
             <p className="text-lg sm:text-xl font-extrabold text-sky-700 dark:text-sky-400 tabular-nums mt-0.5">
               {activeCategories.length}
@@ -225,10 +243,10 @@ export const GlassesCatalogPage: React.FC<GlassesCatalogPageProps> = ({
       )}
 
       {/* Search, Branch Switcher, Stock Filter & Categories Bar */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#15232f] p-4 space-y-3">
+      <div className="lg-customer-card rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#15232f] p-4 space-y-3">
         <div className="flex flex-wrap items-center gap-3">
           {store.activeBranches.length > 0 && (
-            <div className="inline-flex items-center gap-1.5 rounded-xl border border-[#c9a24b]/50 bg-[#fbf6ea] dark:bg-[#0d1722] px-3 min-h-[42px]">
+            <div className="lg-tile inline-flex items-center gap-1.5 rounded-xl border border-[#c9a24b]/50 bg-[#fbf6ea] dark:bg-[#0d1722] px-3 min-h-[42px]">
               <Building2 className="w-4 h-4 text-[#c9a24b] shrink-0" />
               <select
                 aria-label="اختيار الفرع في كتالوج النظارات"
@@ -246,6 +264,16 @@ export const GlassesCatalogPage: React.FC<GlassesCatalogPageProps> = ({
             </div>
           )}
 
+          <button
+            type="button"
+            onClick={() => setScannerOpen(true)}
+            aria-label="بحث بمسح كود QR"
+            className="flex-1 sm:flex-initial min-h-[42px] px-2.5 rounded-xl lg-gold-glass bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shadow-sm active:scale-[0.98] cursor-pointer"
+          >
+            <QrCode className="w-4 h-4" />
+            <span>بحث QR</span>
+          </button>
+
           <div className="relative flex-1 min-w-[220px]">
             <Search className="w-4 h-4 text-[#c9a24b] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
@@ -254,31 +282,26 @@ export const GlassesCatalogPage: React.FC<GlassesCatalogPageProps> = ({
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="ابحث باسم النظارة أو الماركة أو SKU أو الباركود أو اللون..."
               aria-label="بحث في كتالوج النظارات"
-              className="w-full min-h-[42px] pr-10 pl-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#f3f9fd]/60 dark:bg-[#0d1722] text-xs sm:text-sm focus:outline-none focus:border-[#c9a24b]"
+              className="lg-search-glass w-full min-h-[44px] pr-10 pl-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#f3f9fd]/60 dark:bg-[#0d1722] text-xs sm:text-sm focus:outline-none focus:border-[#c9a24b]"
             />
           </div>
 
-          <div
-            role="group"
-            aria-label="تصفية حسب التوفر"
-            className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#f3f9fd]/50 dark:bg-[#0d1722]"
-          >
-            {[
-              ['all', 'الكل'],
-              ['in_stock', 'متوفر'],
-              ['low', 'مخزون منخفض'],
-              ['out', 'نفذ'],
-            ].map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setStockFilter(key as typeof stockFilter)}
-                className={`min-h-[34px] px-3 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
-                  stockFilter === key
-                    ? 'bg-[#c9a24b] text-white'
-                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
+          <div role="group" aria-label="تصفية حسب التوفر" className="lg-filters w-full sm:w-[380px]">
+            <LiquidThumb
+              className="lg-filter-thumb"
+              items="button"
+              pad={3}
+              index={['all', 'in_stock', 'low', 'out'].indexOf(stockFilter)}
+            />
+            {(
+              [
+                ['all', 'الكل'],
+                ['in_stock', 'متوفر'],
+                ['low', 'منخفض'],
+                ['out', 'نفذ'],
+              ] as const
+            ).map(([key, label]) => (
+              <button key={key} type="button" aria-pressed={stockFilter === key} onClick={() => setStockFilter(key)}>
                 {label}
               </button>
             ))}
@@ -320,7 +343,7 @@ export const GlassesCatalogPage: React.FC<GlassesCatalogPageProps> = ({
 
       {/* Product Showcase Grid */}
       {filteredProductGroups.length === 0 ? (
-        <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#15232f] p-10 text-center space-y-3">
+        <div className="lg-customer-card rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#15232f] p-10 text-center space-y-3">
           <div className="w-14 h-14 mx-auto rounded-2xl bg-[#fbf6ea] dark:bg-[#1f2c39] text-[#c9a24b] grid place-items-center">
             <ShoppingBag className="w-7 h-7" />
           </div>
@@ -338,7 +361,7 @@ export const GlassesCatalogPage: React.FC<GlassesCatalogPageProps> = ({
             <button
               type="button"
               onClick={() => setShowGitHubImporter(true)}
-              className="min-h-[42px] px-4 py-2 rounded-xl bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
+              className="min-h-[42px] px-4 py-2 rounded-xl lg-gold-glass bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
             >
               <FolderGit2 className="w-4 h-4" />
               <span>فتح أداة الاستيراد من GitHub</span>
@@ -362,10 +385,10 @@ export const GlassesCatalogPage: React.FC<GlassesCatalogPageProps> = ({
             return (
               <article
                 key={model.id}
-                className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#15232f] overflow-hidden flex flex-col justify-between shadow-xs hover:border-[#c9a24b]/60 transition-colors"
+                className="lg-customer-card rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#15232f] overflow-hidden flex flex-col justify-between shadow-xs hover:border-[#c9a24b]/60 transition-colors"
               >
                 {/* Product Visual Header */}
-                <div className="relative h-44 bg-gradient-to-br from-[#f3f9fd] via-white to-[#fbf6ea] dark:from-[#101c28] dark:via-[#15232f] dark:to-[#1a2936] flex items-center justify-center p-4 border-b border-slate-100 dark:border-slate-800">
+                <div className="lg-photo relative h-44 bg-gradient-to-br from-[#f3f9fd] via-white to-[#fbf6ea] dark:from-[#101c28] dark:via-[#15232f] dark:to-[#1a2936] flex items-center justify-center p-4 border-b border-slate-100 dark:border-slate-800">
                   {imageUrl ? (
                     <img
                       src={imageUrl}
@@ -518,7 +541,7 @@ export const GlassesCatalogPage: React.FC<GlassesCatalogPageProps> = ({
                         <button
                           type="button"
                           onClick={() => onCreateOrderForVariant(activeVariant)}
-                          className="w-full min-h-[38px] px-3 rounded-xl bg-gradient-to-br from-[#d9b65c] to-[#a8832f] hover:from-[#e3c26e] hover:to-[#977427] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                          className="w-full min-h-[38px] px-3 rounded-xl lg-gold-glass bg-gradient-to-br from-[#d9b65c] to-[#a8832f] hover:from-[#e3c26e] hover:to-[#977427] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                         >
                           <UserPlus className="w-3.5 h-3.5" />
                           <span>إضافة عميل بهذا الشمبر</span>
@@ -532,6 +555,12 @@ export const GlassesCatalogPage: React.FC<GlassesCatalogPageProps> = ({
           })}
         </div>
       )}
+      <BarcodeScannerModal
+        isOpen={scannerOpen}
+        lang="ar"
+        onDetected={handleScanned}
+        onClose={() => setScannerOpen(false)}
+      />
     </section>
   );
 };

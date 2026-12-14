@@ -14,7 +14,6 @@ import {
   RotateCcw,
   Search,
   Share2,
-  Sparkles,
   UserCheck,
   Wrench,
 } from 'lucide-react';
@@ -31,6 +30,7 @@ import {
   shareReceiptImageWithLink,
   triggerImageDownload,
 } from '../utils/receiptImage';
+import { LiquidThumb } from './LiquidThumb';
 
 export interface RepairWhatsAppDispatchItem {
   repair: RepairRecord;
@@ -66,7 +66,6 @@ export const RepairOrdersWhatsAppPage: React.FC<RepairOrdersWhatsAppPageProps> =
   isCloudSignedIn,
   pendingDispatch,
   onClearDispatch,
-  onUpdateSettings,
   onAdvanceStage,
   onMarkDelivered,
   onRestoreRepair,
@@ -118,36 +117,41 @@ export const RepairOrdersWhatsAppPage: React.FC<RepairOrdersWhatsAppPageProps> =
 
   return (
     <section aria-label="متابعة التصليحات وإرسال واتساب" className="space-y-5">
-      {/* Auto-WhatsApp Control Panel for Repairs */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#15232f] p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4 shadow-xs">
-        <div className="space-y-1">
-          <h2 className="text-base sm:text-lg font-extrabold flex items-center gap-2">
-            <MessageCircle className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
-            <span>متابعة التصليحات وإشعارات واتساب</span>
-          </h2>
-          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-            تابع مراحل التصليح واللحام خطوة بخطوة، ومع الوصول لمرحلة «التصليح جاهز للاستلام» يتم تجهيز إشعار واتساب للعميل تلقائياً.
-          </p>
+      {/* Search & Filters */}
+      <div className="flex flex-col gap-3">
+        <div className="relative w-full sm:max-w-sm">
+          <Search className="w-4 h-4 text-[#c9a24b] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="بحث باسم العميل، اللحام، النظارة أو المندوب..."
+            aria-label="بحث في متابعة التصليحات"
+            className="w-full min-h-[42px] pr-10 pl-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] text-sm focus:outline-none focus:border-[#c9a24b]"
+          />
         </div>
 
-        <button
-          type="button"
-          role="switch"
-          aria-checked={settings.autoWhatsApp}
-          onClick={() =>
-            void onUpdateSettings({ autoWhatsApp: !settings.autoWhatsApp })
-          }
-          className={`min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center gap-2 border shadow-xs transition-all active:scale-[0.98] cursor-pointer ${
-            settings.autoWhatsApp
-              ? 'bg-emerald-600 border-emerald-600 text-white hover:bg-emerald-700'
-              : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
-          }`}
-        >
-          <Sparkles className="w-4 h-4" />
-          <span>
-            {settings.autoWhatsApp ? 'الإرسال التلقائي: مُفعّل' : 'الإرسال التلقائي: متوقف'}
-          </span>
-        </button>
+        <div role="group" aria-label="تصفية التصليحات" className="lg-filters w-full sm:w-[420px]">
+          <LiquidThumb
+            className="lg-filter-thumb"
+            items="button"
+            pad={3}
+            index={['all', 'active', 'ready', 'delivered'].indexOf(filter)}
+          />
+          {(
+            [
+              ['all', 'النشطة', activeRepairs.length],
+              ['active', 'التصليح', inProgressRepairsCount],
+              ['ready', 'جاهز', readyRepairsCount],
+              ['delivered', 'تم التسليم', deliveredRepairs.length],
+            ] as const
+          ).map(([key, label, count]) => (
+            <button key={key} type="button" aria-pressed={filter === key} onClick={() => setFilter(key)}>
+              {label}
+              <span className="tabular-nums">{count}</span>
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Auto-Prepared Repair WhatsApp Dispatch Card */}
@@ -320,52 +324,6 @@ export const RepairOrdersWhatsAppPage: React.FC<RepairOrdersWhatsAppPageProps> =
           )}
         </div>
       )}
-
-      {/* Filters & Search */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div
-          role="group"
-          aria-label="تصفية التصليحات"
-          className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-white dark:bg-[#15232f] border border-slate-200 dark:border-slate-800 shadow-xs"
-        >
-          {[
-            ['all', `النشطة (${activeRepairs.length})`],
-            ['active', `قيد التصليح (${inProgressRepairsCount})`],
-            ['ready', `جاهز للاستلام (${readyRepairsCount})`],
-            ['delivered', `تم التسليم (${deliveredRepairs.length})`],
-          ].map(([key, label]) => {
-            const active = filter === key;
-            return (
-              <button
-                key={key}
-                type="button"
-                onClick={() =>
-                  setFilter(key as 'all' | 'active' | 'ready' | 'delivered')
-                }
-                className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
-                  active
-                    ? 'bg-[#c9a24b] text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                {label}
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="relative flex-1 min-w-[200px] max-w-sm">
-          <Search className="w-4 h-4 text-[#c9a24b] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="بحث باسم العميل، اللحام، النظارة أو المندوب..."
-            aria-label="بحث في متابعة التصليحات"
-            className="w-full min-h-[42px] pr-10 pl-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] text-sm focus:outline-none focus:border-[#c9a24b]"
-          />
-        </div>
-      </div>
 
       {/* Repairs Cards List */}
       {filtered.length === 0 ? (

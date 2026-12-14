@@ -18,6 +18,7 @@ import {
 } from '../types/optics';
 import { compressFramePhotoFile } from '../utils/image';
 import { filterPriceItems, formatArabicDateTime } from '../utils/optics';
+import { LiquidThumb } from './LiquidThumb';
 
 interface PriceListPageProps {
   items: PriceItem[];
@@ -184,8 +185,43 @@ export const PriceListPage: React.FC<PriceListPageProps> = ({
 
   return (
     <section aria-label="قائمة الأسعار" className="space-y-5">
+      {/* Search & Filter Tabs */}
+      <div className="flex flex-col gap-3">
+        <div className="relative w-full sm:max-w-md">
+          <Search className="w-4 h-4 text-[#c9a24b] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="بحث بالاسم أو المواصفات..."
+            aria-label="بحث في قائمة الأسعار"
+            className="lg-search-glass w-full min-h-[44px] pr-10 pl-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] text-sm focus:outline-none focus:border-[#c9a24b]"
+          />
+        </div>
+
+        <div role="group" aria-label="تصفية قائمة الأسعار حسب الفئة" className="lg-filters w-full sm:w-[420px]">
+          <LiquidThumb
+            className="lg-filter-thumb"
+            items="button"
+            pad={3}
+            index={CATEGORY_TABS.findIndex((tab) => tab.id === categoryFilter)}
+          />
+          {CATEGORY_TABS.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              aria-pressed={categoryFilter === tab.id}
+              onClick={() => setCategoryFilter(tab.id)}
+            >
+              {tab.label}
+              <span className="tabular-nums">{counts[tab.id]}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
       {/* Header Summary Card */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#15232f] p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4">
+      <div className="lg-customer-card rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#15232f] p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4">
         <div className="space-y-1 max-w-2xl">
           <h2 className="text-base sm:text-lg font-extrabold flex items-center gap-2 text-slate-900 dark:text-white">
             <Tag className="w-5 h-5 text-[#c9a24b]" />
@@ -203,7 +239,7 @@ export const PriceListPage: React.FC<PriceListPageProps> = ({
           <button
             type="button"
             onClick={() => (showAddForm ? setShowAddForm(false) : handleOpenAdd())}
-            className="flex-1 sm:flex-initial min-h-[42px] px-4 py-2 rounded-xl bg-gradient-to-br from-[#d9b65c] to-[#a8832f] hover:from-[#e3c26e] hover:to-[#977427] text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
+            className="flex-1 sm:flex-initial min-h-[42px] px-4 py-2 rounded-xl lg-gold-glass bg-gradient-to-br from-[#d9b65c] to-[#a8832f] hover:from-[#e3c26e] hover:to-[#977427] text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
           >
             {showAddForm ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
             <span>{showAddForm ? 'إغلاق النموذج' : 'إضافة صنف جديد'}</span>
@@ -227,7 +263,7 @@ export const PriceListPage: React.FC<PriceListPageProps> = ({
         <form
           onSubmit={handleSubmitNew}
           aria-label="إضافة صنف إلى قائمة الأسعار"
-          className="rounded-2xl border border-[#c9a24b]/60 bg-white dark:bg-[#15232f] p-4 sm:p-5 space-y-4"
+          className="lg-customer-card rounded-2xl border border-[#c9a24b]/60 bg-white dark:bg-[#15232f] p-4 sm:p-5 space-y-4"
         >
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
@@ -375,51 +411,9 @@ export const PriceListPage: React.FC<PriceListPageProps> = ({
         </form>
       )}
 
-      {/* Filter Tabs & Search Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div
-          role="tablist"
-          aria-label="تصفية قائمة الأسعار حسب الفئة"
-          className="grid grid-cols-4 sm:flex sm:items-center gap-1 p-1 w-full sm:w-auto rounded-xl bg-slate-200/70 dark:bg-[#15232f] border border-slate-200 dark:border-slate-800"
-        >
-          {CATEGORY_TABS.map((tab) => {
-            const active = categoryFilter === tab.id;
-            const tabCount = counts[tab.id];
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setCategoryFilter(tab.id)}
-                className={`min-h-[38px] px-2 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums text-center ${
-                  active
-                    ? 'bg-white dark:bg-[#1b3042] text-[#8f6c1e] dark:text-[#e8cf8b] shadow-sm'
-                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                {tab.label} ({tabCount})
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="relative flex-1 min-w-[230px] max-w-md">
-          <Search className="w-4 h-4 text-[#c9a24b] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="بحث بالاسم أو المواصفات..."
-            aria-label="بحث في قائمة الأسعار"
-            className="w-full min-h-[42px] pr-10 pl-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] text-sm focus:outline-none focus:border-[#c9a24b]"
-          />
-        </div>
-      </div>
-
       {/* Empty / Filtered / Populated States */}
       {items.length === 0 ? (
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#15232f] p-10 text-center space-y-3">
+        <div className="lg-customer-card rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#15232f] p-10 text-center space-y-3">
           <Tag className="w-10 h-10 mx-auto text-slate-400 dark:text-slate-600" />
           <div className="space-y-1">
             <h3 className="text-base font-bold text-slate-800 dark:text-slate-100">
@@ -433,7 +427,7 @@ export const PriceListPage: React.FC<PriceListPageProps> = ({
             <button
               type="button"
               onClick={handleOpenAdd}
-              className="min-h-[42px] px-4 py-2 rounded-xl bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              className="min-h-[42px] px-4 py-2 rounded-xl lg-gold-glass bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>إضافة أول صنف</span>
@@ -449,7 +443,7 @@ export const PriceListPage: React.FC<PriceListPageProps> = ({
           </div>
         </div>
       ) : filtered.length === 0 ? (
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#15232f] p-10 text-center space-y-2.5">
+        <div className="lg-customer-card rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#15232f] p-10 text-center space-y-2.5">
           <p className="text-sm font-bold text-slate-700 dark:text-slate-200">
             لا توجد أصناف مطابقة للبحث أو الفئة المختارة
           </p>
@@ -467,7 +461,7 @@ export const PriceListPage: React.FC<PriceListPageProps> = ({
       ) : (
         <>
           {/* Desktop Table (md+) */}
-          <div className="hidden md:block rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#15232f] overflow-hidden">
+          <div className="lg-customer-card hidden md:block rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#15232f] overflow-hidden">
             <table className="w-full text-right border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-[#101c28] text-xs font-bold text-slate-500 dark:text-slate-400">
@@ -691,7 +685,7 @@ export const PriceListPage: React.FC<PriceListPageProps> = ({
                   <form
                     key={item.id}
                     onSubmit={(e) => handleSaveEdit(e, item.id)}
-                    className="rounded-2xl border border-[#c9a24b] bg-white dark:bg-[#15232f] p-4 space-y-3"
+                    className="lg-customer-card rounded-2xl border border-[#c9a24b] bg-white dark:bg-[#15232f] p-4 space-y-3"
                   >
                     <div>
                       <label
@@ -826,7 +820,7 @@ export const PriceListPage: React.FC<PriceListPageProps> = ({
               return (
                 <article
                   key={item.id}
-                  className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#15232f] p-4 space-y-3"
+                  className="lg-customer-card rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#15232f] p-4 space-y-3"
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-start gap-2.5 min-w-0">

@@ -41,7 +41,6 @@ import {
 import { getBranchDisplayName, projectVariantsForBranch } from '../inventory/lib/branches';
 import { buildSaleLinesFromVariantSelection } from '../inventory/lib/saleIntegration';
 import { BarcodeScannerModal } from '../inventory/components/BarcodeScannerModal';
-import { compressFramePhotoFile } from '../utils/image';
 import {
   calculateAutoTotal,
   calculateRemaining,
@@ -660,19 +659,6 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
     }
   };
 
-  const handlePhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const compressed = await compressFramePhotoFile(file);
-      setPhoto(compressed);
-      setPhotoFromPriceList(false);
-    } catch {
-      onToast('تعذر تحميل الصورة');
-    } finally {
-      e.target.value = '';
-    }
-  };
 
   const handlePickFrameFromPriceList = (idx: number, priceId: string) => {
     const picked = framePriceItems.find((item) => item.id === priceId);
@@ -2052,7 +2038,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
             </div>
           </div>
 
-          {/* Birthday & Frame Photo */}
+          {/* Birthday */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-start">
             <div>
               <label
@@ -2071,19 +2057,6 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
             </div>
 
             <div>
-              <label
-                htmlFor="cust-photo"
-                className="text-xs font-semibold text-slate-600 dark:text-slate-300 block mb-1"
-              >
-                صورة الشمبر (اختياري)
-              </label>
-              <input
-                id="cust-photo"
-                type="file"
-                accept="image/*"
-                onChange={(e) => void handlePhotoChange(e)}
-                className="w-full text-xs file:ml-3 file:py-2 file:px-3.5 file:rounded-lg file:border-0 file:bg-[#e3f2fb] dark:file:bg-[#1b3042] file:text-[#8f6c1e] dark:file:text-[#e8cf8b] file:font-semibold file:cursor-pointer"
-              />
               {photo && (
                 <div className="lg-reveal mt-2 relative inline-block">
                   <img

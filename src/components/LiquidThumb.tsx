@@ -8,16 +8,18 @@ interface Props {
   items: string;
   /** الحشوة الداخلية للشريط بالبكسل */
   pad?: number;
+  /** عدد الخانات في الشريط */
+  count?: number;
 }
 
 /** فقاعة زجاجية تتحول لعدسة انكسار سائلة أثناء الانتقال أو السحب بين التبويبات. */
-export function LiquidThumb({ index, className, items, pad = 0 }: Props) {
+export function LiquidThumb({ index, className, items, pad = 0, count = 4 }: Props) {
   const ref = useRef<HTMLSpanElement>(null);
   const previous = useRef(index);
   const current = useRef(index);
   current.current = index;
   const position = (i: number) =>
-    pad ? `calc(${pad}px + ${i} * (100% - ${pad * 2}px) / 4)` : `${i * 25}%`;
+    pad ? `calc(${pad}px + ${i} * (100% - ${pad * 2}px) / ${count})` : `${(i * 100) / count}%`;
 
   useEffect(() => (ref.current ? attachLens(ref.current) : undefined), []);
 
@@ -74,7 +76,7 @@ export function LiquidThumb({ index, className, items, pad = 0 }: Props) {
       const rect = bar.getBoundingClientRect();
       if (!rect.width) return Math.max(0, current.current);
       const fromStart = getComputedStyle(bar).direction === 'rtl' ? rect.right - x : x - rect.left;
-      return Math.min(3, Math.max(0, (fromStart / rect.width) * 4 - 0.5));
+      return Math.min(count - 1, Math.max(0, (fromStart / rect.width) * count - 0.5));
     };
 
     const playSettle = (sx = 1.2, sy = 1.32) => {
@@ -198,7 +200,7 @@ export function LiquidThumb({ index, className, items, pad = 0 }: Props) {
       window.removeEventListener('pointerup', end);
       window.removeEventListener('pointercancel', end);
     };
-  }, [items, pad]);
+  }, [items, pad, count]);
 
   return (
     <span
@@ -208,6 +210,7 @@ export function LiquidThumb({ index, className, items, pad = 0 }: Props) {
       className={className}
       style={{
         insetInlineStart: position(Math.max(0, index)),
+        width: pad ? `calc((100% - ${pad * 2}px) / ${count})` : `${100 / count}%`,
         visibility: index < 0 ? 'hidden' : undefined,
       }}
     />

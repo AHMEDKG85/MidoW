@@ -272,3 +272,97 @@
   @media (prefers-reduced-transparency: reduce) { :root, :root.dark { --lg-surface: var(--lg-bg); --lg-raised: var(--lg-bg); } }
 }
 
+
+/* Liquid Glass للهيدر: نفس خامة الشريط السفلي. الفلتر على ::before حتى تفضل القائمة الثابتة شغالة */
+@media screen {
+  header.sticky.lg-header::before {
+    border: 1px solid rgba(255,255,255,.82);
+    background: linear-gradient(180deg, rgba(255,255,255,.52), rgba(255,255,255,.18) 48%, rgba(255,255,255,.34));
+    box-shadow: inset 0 1.5px 1.5px rgba(255,255,255,.9), inset 0 -1.5px 2px rgba(255,255,255,.4),
+      inset 10px 0 18px -8px rgba(95,180,255,.38), inset -10px 0 18px -8px rgba(255,190,115,.3),
+      0 14px 36px -12px rgba(20,40,80,.3);
+    -webkit-backdrop-filter: blur(8px) saturate(210%) brightness(1.08); backdrop-filter: blur(8px) saturate(210%) brightness(1.08); }
+  :root.dark header.sticky.lg-header::before {
+    border-color: rgba(255,255,255,.28);
+    background: linear-gradient(180deg, rgba(255,255,255,.15), rgba(10,18,34,.16) 50%, rgba(255,255,255,.08));
+    box-shadow: inset 0 1.5px 1.5px rgba(255,255,255,.42), inset 0 -1.5px 2px rgba(255,255,255,.18),
+      inset 10px 0 18px -8px rgba(100,185,255,.42), inset -10px 0 18px -8px rgba(255,190,115,.32),
+      0 16px 40px -12px rgba(0,0,0,.65);
+    -webkit-backdrop-filter: blur(8px) saturate(200%) brightness(1.16); backdrop-filter: blur(8px) saturate(200%) brightness(1.16); }
+
+  /* زجاج ذهبي لأيقونة المحل وزر إضافة عميل */
+  .lg-header .lg-gold-glass, .lg-customer-card .lg-gold-glass {
+    border: 1px solid rgba(255,236,185,.65);
+    background: linear-gradient(180deg, rgba(255,255,255,.42), rgba(255,255,255,.06) 48%, rgba(255,255,255,.18)),
+      linear-gradient(135deg, rgba(222,185,88,.86), rgba(164,126,40,.72));
+    box-shadow: inset 0 1.5px 1.5px rgba(255,255,255,.75), inset 0 -2px 3px rgba(255,232,170,.45),
+      inset 5px 0 9px -5px rgba(255,255,255,.55), 0 8px 20px -8px rgba(201,162,75,.65);
+    text-shadow: 0 1px 2px rgba(80,55,5,.45);
+    -webkit-backdrop-filter: blur(6px) saturate(180%); backdrop-filter: blur(6px) saturate(180%); }
+
+  @media (prefers-reduced-transparency: reduce) {
+    header.sticky.lg-header::before, :root.dark header.sticky.lg-header::before { background: var(--lg-bg); }
+  }
+}
+
+/* Liquid Glass لبطاقة العميل. بدون backdrop-filter عشان السكرول يفضل ناعم مع العملاء الكتير */
+@media screen {
+  :root article.lg-customer-card {
+    border: 1px solid rgba(255,255,255,.9); border-radius: 1.8rem;
+    background: radial-gradient(70% 40% at 100% 0, rgba(95,180,255,.2), transparent 70%),
+      radial-gradient(70% 40% at 0 100%, rgba(255,190,115,.18), transparent 70%),
+      linear-gradient(165deg, rgba(255,255,255,.88), rgba(255,255,255,.48) 45%, rgba(255,255,255,.72));
+    box-shadow: inset 0 1.5px 1.5px #fff, inset 0 -1.5px 2px rgba(255,255,255,.6),
+      inset 9px 0 18px -10px rgba(95,180,255,.4), inset -9px 0 18px -10px rgba(255,190,115,.32),
+      0 16px 36px -18px rgba(20,40,80,.35); }
+  :root.dark article.lg-customer-card {
+    border-color: rgba(255,255,255,.22);
+    background: radial-gradient(70% 40% at 100% 0, rgba(80,150,255,.26), transparent 70%),
+      radial-gradient(70% 40% at 0 100%, rgba(201,162,75,.18), transparent 70%),
+      linear-gradient(165deg, rgba(255,255,255,.13), rgba(30,47,79,.34) 40%, rgba(255,255,255,.06));
+    box-shadow: inset 0 1.5px 1.5px rgba(255,255,255,.36), inset 0 -1.5px 2px rgba(255,255,255,.14),
+      inset 9px 0 18px -10px rgba(100,185,255,.42), inset -9px 0 18px -10px rgba(255,190,115,.32),
+      0 18px 40px -18px rgba(0,0,0,.7); }
+
+  /* المربعات والأزرار والحالة: طبقة لمعة فوق لونها الأصلي */
+  :root .lg-customer-card :is(.lg-tile, button:not(.lg-gold-glass), select:not(:focus-visible)) {
+    border: 1px solid rgba(255,255,255,.9); border-radius: 1.1rem;
+    box-shadow: inset 0 1.5px 1px rgba(255,255,255,.9), inset 0 -1px 2px rgba(255,255,255,.5), 0 6px 14px -10px rgba(20,40,80,.4); }
+  :root .lg-customer-card :is(.lg-tile, button:not(.lg-gold-glass)) {
+    background-image: linear-gradient(180deg, rgba(255,255,255,.55), rgba(255,255,255,.08) 50%, rgba(255,255,255,.25)); }
+  :root.dark .lg-customer-card :is(.lg-tile, button:not(.lg-gold-glass), select:not(:focus-visible)) {
+    border-color: rgba(255,255,255,.2);
+    box-shadow: inset 0 1.5px 1px rgba(255,255,255,.24), inset 0 -1px 2px rgba(255,255,255,.1), 0 8px 16px -10px rgba(0,0,0,.65); }
+  :root.dark .lg-customer-card :is(.lg-tile, button:not(.lg-gold-glass)) {
+    background-image: linear-gradient(180deg, rgba(255,255,255,.13), rgba(255,255,255,.01) 52%, rgba(255,255,255,.06)); }
+
+  @media (prefers-reduced-transparency: reduce) {
+    :root article.lg-customer-card, :root.dark article.lg-customer-card { background: var(--lg-bg); }
+  }
+}
+
+/* حقل البحث الزجاجي */
+@media screen {
+  :root input.lg-search-glass {
+    border: 1px solid rgba(255,255,255,.9); border-radius: 999px;
+    background: linear-gradient(180deg, rgba(255,255,255,.85), rgba(255,255,255,.45) 50%, rgba(255,255,255,.68));
+    box-shadow: inset 0 1.5px 1.5px #fff, inset 7px 0 14px -8px rgba(95,180,255,.4),
+      inset -7px 0 14px -8px rgba(255,190,115,.32), 0 10px 24px -14px rgba(20,40,80,.35); }
+  :root.dark input.lg-search-glass {
+    border-color: rgba(255,255,255,.24);
+    background: linear-gradient(180deg, rgba(255,255,255,.13), rgba(30,47,79,.3) 50%, rgba(255,255,255,.07));
+    box-shadow: inset 0 1.5px 1.5px rgba(255,255,255,.34), inset 7px 0 14px -8px rgba(100,185,255,.42),
+      inset -7px 0 14px -8px rgba(255,190,115,.32), 0 12px 26px -14px rgba(0,0,0,.65); }
+  :root input.lg-search-glass:focus-visible { border-color: var(--lg-gold); }
+}
+
+/* الضغطة المطولة على أزرار التنقل بدون تحديد نص أو قائمة المتصفح */
+.lg-nav-press { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+
+/* كتالوج النظارات: منطقة الصورة زجاجية، وأزرار الفلاتر تفضل كبسولة واحدة */
+@media screen {
+  :root article.lg-customer-card .lg-photo { background: linear-gradient(180deg, rgba(255,255,255,.55), rgba(255,255,255,.15)); }
+  :root.dark article.lg-customer-card .lg-photo { background: linear-gradient(180deg, rgba(255,255,255,.09), rgba(255,255,255,.015)); }
+  :root .lg-customer-card .lg-filters button { border: 0; border-radius: 999px; box-shadow: none; background-image: none; }
+  :root.dark .lg-customer-card .lg-filters button { border: 0; box-shadow: none; background-image: none; }
+}
