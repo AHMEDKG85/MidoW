@@ -160,70 +160,10 @@ export const Header: React.FC<HeaderProps> = ({
   const slotCount = barItems.length + 1;
   const thumbIndex = menuOpen || activeMenuItem ? barItems.length : barIds.indexOf(activePage as NavPage);
 
-  const [pendingMove, setPendingMove] = useState<NavItemDef | null>(null);
-  const pressTimerRef = useRef<number | null>(null);
-  const longPressedRef = useRef(false);
-  const dialogOpenedAtRef = useRef(0);
-
-  const pendingInBar = pendingMove ? barIds.includes(pendingMove.id) : false;
-  const barIsFull =
-    pendingMove !== null &&
-    !pendingInBar &&
-    !CORE_PAGES.includes(pendingMove.id) &&
-    barIds.filter((id) => !CORE_PAGES.includes(id)).length >= MAX_PINNED;
-
-  const confirmMove = () => {
-    if (!pendingMove || Date.now() - dialogOpenedAtRef.current < 350) return;
-    if (!barIsFull) {
-      const next = pendingInBar
-        ? barIds.filter((id) => id !== pendingMove.id)
-        : [...barIds, pendingMove.id];
-      setBarIds(next);
-      try {
-        localStorage.setItem(BAR_STORAGE_KEY, JSON.stringify(next));
-      } catch {
-        // التخزين غير متاح
-      }
-    }
-    setPendingMove(null);
-  };
-
-  const longPressProps = (item: NavItemDef) => ({
+  // الضغط المطوّل لا ينقل الصفحات ولا يفتح رسالة
+  const longPressProps = (_item: NavItemDef) => ({
     draggable: false,
     onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
-    onClickCapture: (e: React.MouseEvent) => {
-      if (!longPressedRef.current) return;
-      longPressedRef.current = false;
-      e.preventDefault();
-      e.stopPropagation();
-    },
-    onPointerDown: (e: React.PointerEvent) => {
-      longPressedRef.current = false;
-      if (e.button !== 0) return;
-      const { clientX, clientY } = e;
-      const cancel = () => {
-        if (pressTimerRef.current !== null) window.clearTimeout(pressTimerRef.current);
-        pressTimerRef.current = null;
-        window.removeEventListener('pointermove', move);
-        window.removeEventListener('pointerup', cancel);
-        window.removeEventListener('pointercancel', cancel);
-      };
-      const move = (ev: PointerEvent) => {
-        if (Math.hypot(ev.clientX - clientX, ev.clientY - clientY) > 8) cancel();
-      };
-      if (pressTimerRef.current !== null) window.clearTimeout(pressTimerRef.current);
-      pressTimerRef.current = window.setTimeout(() => {
-        cancel();
-        longPressedRef.current = true;
-        dialogOpenedAtRef.current = Date.now();
-        navigator.vibrate?.(30);
-        closeMenu();
-        setPendingMove(item);
-      }, LONG_PRESS_MS);
-      window.addEventListener('pointermove', move);
-      window.addEventListener('pointerup', cancel);
-      window.addEventListener('pointercancel', cancel);
-    },
   });
 
   const getActiveTriggerBtn = () => {
@@ -662,42 +602,6 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       </nav>
 
-      {pendingMove && (
-        <div className="fixed inset-0 z-[60] bg-black/50 grid place-items-center p-6 print:hidden">
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="تأكيد نقل الصفحة"
-            className="w-full max-w-xs rounded-3xl p-5 space-y-4 text-center"
-          >
-            <p className="text-sm font-bold">
-              {barIsFull
-                ? `الحد الأقصى صفحتين من القائمة. اضغط مطولاً على واحدة في الشريط ورجّعها الأول.`
-                : pendingInBar
-                ? `تنقل «${pendingMove.label}» جوه القائمة؟`
-                : `تطلّع «${pendingMove.label}» بره القائمة؟`}
-            </p>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={confirmMove}
-                className="flex-1 min-h-[44px] rounded-full bg-[#b08a35] text-white text-sm font-bold cursor-pointer"
-              >
-                {barIsFull ? 'تمام' : 'تأكيد'}
-              </button>
-              {!barIsFull && (
-                <button
-                  type="button"
-                  onClick={() => setPendingMove(null)}
-                  className="flex-1 min-h-[44px] rounded-full border border-slate-400/40 text-sm font-bold cursor-pointer"
-                >
-                  إلغاء
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
     </>
   );
 };
