@@ -366,3 +366,48 @@
   :root .lg-customer-card .lg-filters button { border: 0; border-radius: 999px; box-shadow: none; background-image: none; }
   :root.dark .lg-customer-card .lg-filters button { border: 0; box-shadow: none; background-image: none; }
 }
+
+/* توحيد iOS 26 لكل الصفحات: الزوايا والأزرار */
+@media screen {
+  /* Tailwind v4 يقرأ الزوايا من هذه المتغيرات */
+  :root { --radius-md: .7rem; --radius-lg: .9rem; --radius-xl: 1.15rem; --radius-2xl: 1.6rem; --radius-3xl: 2rem; }
+
+  /* أزرار الإجراءات كبسولات، مع استثناء البلاطات وصفوف القوائم */
+  button:is(.rounded-md,.rounded-lg,.rounded-xl,.rounded-2xl):not(.flex-col,.text-right,.text-start,.text-left,.lg-nav-press,.lg-top-item,[role="menuitem"]) { border-radius: 999px; }
+
+  /* لمعة وحافة زجاجية فوق لون الزر الأصلي */
+  button:is(.border,[class*="bg-"]):not(.lg-nav-press,.lg-top-item,[class*="gradient"],[class*="bg-transparent"],[role="switch"]) {
+    background-image: linear-gradient(180deg, rgba(255,255,255,.2), rgba(255,255,255,0) 55%);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.28), inset 0 -1px 0 rgba(255,255,255,.07), 0 6px 16px -10px rgba(0,0,0,.4); }
+
+  /* الأزرار الثانوية شفافة */
+  :root:not(.dark) button.bg-white:not([role="switch"]) { background-color: rgba(255,255,255,.62); border-color: var(--lg-edge); }
+  :root.dark button:is([class*="dark:bg-[#15232f]"],[class*="dark:bg-[#1b3042]"],[class*="dark:bg-[#192b3b]"],[class*="dark:bg-[#101c28]"],[class*="dark:bg-[#1f2c39]"],[class*="dark:bg-[#0d1722]"]) {
+    background-color: rgba(190,212,255,.09); border-color: var(--lg-edge); }
+
+  button:has(> .lucide-x:only-child) { border-radius: 999px; }
+  button:disabled { opacity: .48; box-shadow: none; }
+  @media (pointer: coarse) { button:is(.rounded-lg,.rounded-xl) { min-height: 36px; } }
+
+  /* النوافذ وحاويات الجداول */
+  .fixed.inset-0 > :is(.rounded-xl,.rounded-2xl,.rounded-3xl) { border-radius: var(--radius-3xl); }
+  .overflow-x-auto.border { border-radius: var(--radius-2xl); }
+}
+
+/* بحث وأزرار صفحة العملاء: زجاج iOS 26 وصف واحد */
+@media screen {
+  .lg-actions { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; width: 100%; }
+  .lg-actions > button, input.lg-glass { border-radius: 999px !important; border: 1px solid var(--lg-line) !important;
+    background: linear-gradient(180deg, rgba(255,255,255,.16), rgba(255,255,255,.04)), var(--lg-surface) !important;
+    -webkit-backdrop-filter: blur(16px) saturate(180%); backdrop-filter: blur(16px) saturate(180%);
+    box-shadow: inset 0 1px 1px rgba(255,255,255,.35), inset 0 -1px 1px rgba(255,255,255,.1), 0 10px 24px -14px rgba(0,0,0,.55) !important; }
+  .lg-actions > button { min-width: 0; min-height: 48px; padding: 6px; gap: 5px; justify-content: center; white-space: nowrap; }
+  input.lg-glass { min-height: 50px; }
+  @media (max-width: 639px) { .lg-actions > button { flex-direction: column; gap: 2px; font-size: 11px; min-height: 56px; } .lg-actions > button > span:nth-of-type(2) { position: absolute; top: 4px; inset-inline-end: 12px; } }
+  .lg-actions > button { position: relative; }
+  /* خلفية للعدسة حتى لا تظهر الأيقونات الأصلية مزدوجة تحتها */
+  .lg-lens-view { background: var(--lg-raised); }
+}
+
+/* الضغط على الأزرار لا يحدد النص ولا يفتح قائمة النسخ */
+button, [role="button"] { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
