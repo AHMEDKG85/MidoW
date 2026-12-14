@@ -393,3 +393,18 @@
   .fixed.inset-0 > :is(.rounded-xl,.rounded-2xl,.rounded-3xl) { border-radius: var(--radius-3xl); }
   .overflow-x-auto.border { border-radius: var(--radius-2xl); }
 }
+
+/* بحث وأزرار صفحة العملاء: زجاج iOS 26 وصف واحد */
+@media screen {
+  .lg-actions { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; width: 100%; }
+  .lg-actions > button, input.lg-glass { border-radius: 999px !important; border: 1px solid var(--lg-line) !important;
+    background: linear-gradient(180deg, rgba(255,255,255,.16), rgba(255,255,255,.04)), var(--lg-surface) !important;
+    -webkit-backdrop-filter: blur(16px) saturate(180%); backdrop-filter: blur(16px) saturate(180%);
+    box-shadow: inset 0 1px 1px rgba(255,255,255,.35), inset 0 -1px 1px rgba(255,255,255,.1), 0 10px 24px -14px rgba(0,0,0,.55) !important; }
+  .lg-actions > button { min-width: 0; min-height: 48px; padding: 6px; gap: 5px; justify-content: center; white-space: nowrap; }
+  input.lg-glass { min-height: 50px; }
+  @media (max-width: 639px) { .lg-actions > button { flex-direction: column; gap: 2px; font-size: 11px; min-height: 56px; } .lg-actions > button > span:nth-of-type(2) { position: absolute; top: 4px; inset-inline-end: 12px; } }
+  .lg-actions > button { position: relative; }
+  /* خلفية للعدسة حتى لا تظهر الأيقونات الأصلية مزدوجة تحتها */
+  .lg-lens-view { background: var(--lg-raised); }
+}
