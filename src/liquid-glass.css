@@ -38,24 +38,91 @@
     background: var(--lg-surface); box-shadow: var(--lg-shadow);
     -webkit-backdrop-filter: blur(20px) saturate(170%); backdrop-filter: blur(20px) saturate(170%); }
 
-  /* iOS-style floating tab bar */
+  /* iOS 26 Liquid Glass floating tab bar — crystal clear so scrolling content shows beautifully behind */
   .lg-tabbar { inset-inline: 12px; bottom: calc(10px + env(safe-area-inset-bottom, 0px)); height: 64px; max-width: 480px; margin-inline: auto;
-    padding: 5px; border-radius: 999px; border: 1px solid var(--lg-line); background: var(--lg-surface);
-    box-shadow: inset 0 1px 1px rgba(255,255,255,.35), inset 0 -1px 1px rgba(255,255,255,.12), 0 12px 32px -10px rgba(0,0,0,.45);
-    -webkit-backdrop-filter: blur(18px) saturate(180%); backdrop-filter: blur(18px) saturate(180%); }
-  .lg-tabbar button { z-index: 1; }
+    padding: 5px; border-radius: 999px; border: 1px solid rgba(255,255,255,.82);
+    background: linear-gradient(180deg, rgba(255,255,255,.36), rgba(255,255,255,.15) 55%, rgba(255,255,255,.26));
+    box-shadow: inset 0 1.5px 1.5px rgba(255,255,255,.86), inset 0 -1.5px 2px rgba(255,255,255,.36),
+      inset 6px 0 14px -6px rgba(95,180,255,.28), inset -6px 0 14px -6px rgba(255,190,115,.22),
+      0 14px 36px -10px rgba(20,40,80,.28);
+    -webkit-backdrop-filter: blur(7px) saturate(210%) brightness(1.08); backdrop-filter: blur(7px) saturate(210%) brightness(1.08); }
+  :root.dark .lg-tabbar {
+    background: linear-gradient(180deg, rgba(255,255,255,.10), rgba(10,18,34,.18) 54%, rgba(255,255,255,.06));
+    border-color: rgba(255,255,255,.28);
+    box-shadow: inset 0 1.5px 1.5px rgba(255,255,255,.36), inset 0 -1.5px 2px rgba(255,255,255,.14),
+      inset 6px 0 14px -6px rgba(100,185,255,.30), inset -6px 0 14px -6px rgba(255,190,115,.24),
+      0 16px 40px -10px rgba(0,0,0,.62);
+    -webkit-backdrop-filter: blur(7px) saturate(200%) brightness(1.14); backdrop-filter: blur(7px) saturate(200%) brightness(1.14); }
+  .lg-tabbar::before { content: ""; position: absolute; inset: 1px 14px auto; height: 42%; border-radius: 999px; pointer-events: none;
+    background: linear-gradient(180deg, rgba(255,255,255,.24), rgba(255,255,255,0)); }
+  :root.dark .lg-tabbar::before {
+    background: linear-gradient(180deg, rgba(255,255,255,.12), rgba(255,255,255,0)); }
+  .lg-tabbar button { z-index: 1; text-shadow: 0 1px 3px rgba(255,255,255,.6); }
+  :root.dark .lg-tabbar button { text-shadow: 0 1px 6px rgba(0,0,0,.78); }
+  :root.dark .lg-tabbar button:not([aria-current="page"]):not([aria-expanded="true"]) { color: rgba(226,236,252,.88); }
   .lg-tab-thumb { position: absolute; top: 0; bottom: 0; width: 25%; border-radius: 999px; pointer-events: none;
-    background: linear-gradient(180deg, rgba(255,255,255,.78), rgba(255,255,255,.42)); border: 1px solid var(--lg-edge);
-    box-shadow: inset 0 1px 1px rgba(255,255,255,.65), 0 4px 12px -6px rgba(0,0,0,.35);
+    background: linear-gradient(180deg, rgba(255,255,255,.68), rgba(255,255,255,.28) 60%, rgba(255,255,255,.42));
+    border: 1px solid rgba(255,255,255,.85);
+    box-shadow: inset 0 1px 1.5px rgba(255,255,255,.95), inset 0 -1px 1px rgba(255,255,255,.35), 0 4px 12px -6px rgba(20,40,80,.24);
     transition: inset-inline-start .45s var(--lg-spring); will-change: transform, inset-inline-start; }
-  :root.dark .lg-tab-thumb { background: linear-gradient(180deg, rgba(255,255,255,.17), rgba(255,255,255,.07)); }
+  :root.dark .lg-tab-thumb {
+    background: linear-gradient(180deg, rgba(255,255,255,.18), rgba(255,255,255,.05) 55%, rgba(255,255,255,.11));
+    border-color: rgba(255,255,255,.28);
+    box-shadow: inset 0 1px 1px rgba(255,255,255,.42), inset 0 -1px 1px rgba(255,255,255,.12), 0 6px 16px -8px rgba(0,0,0,.5); }
 
   /* dialogs, sheets, menus, toasts */
   .fixed.inset-0[class*="bg-"] { -webkit-backdrop-filter: blur(10px) saturate(130%); backdrop-filter: blur(10px) saturate(130%); animation: lg-fade .2s ease-out both; }
-  .fixed.inset-0 > :is(.rounded-xl,.rounded-2xl,.rounded-3xl,[class*="rounded-t-"]), [role="dialog"]:not(.inset-0), [role="menu"], [role="listbox"] {
+  .fixed.inset-0 > :is(.rounded-xl,.rounded-2xl,.rounded-3xl,[class*="rounded-t-"]), [role="dialog"]:not(.inset-0), [role="menu"]:not(.lg-menu), [role="listbox"] {
     background-color: var(--lg-raised) !important; border: 1px solid var(--lg-line); box-shadow: var(--lg-shadow), 0 30px 70px -20px rgba(0,0,0,.45);
     animation: lg-rise .38s var(--lg-spring) backwards; }
   [role="status"], [role="alert"] { animation: lg-rise .35s var(--lg-spring) backwards; }
+
+  /* iOS 26 Liquid Glass Navigation Menu (anchored down near bottom tab bar on mobile, top button on desktop) */
+  .lg-menu-backdrop { position: fixed; inset: 0; z-index: 35; background: rgba(15,23,42,.18);
+    -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); animation: lg-fade .22s ease-out both; }
+  :root.dark .lg-menu-backdrop { background: rgba(4,9,20,.42); }
+  .lg-menu-backdrop.is-closing { animation: lg-fade-out .18s ease-in both; pointer-events: none; }
+
+  .lg-menu {
+    border-radius: 1.75rem !important;
+    background: linear-gradient(165deg, rgba(255,255,255,.84), rgba(240,247,255,.72)) !important;
+    border: 1px solid rgba(255,255,255,.85) !important;
+    box-shadow: inset 0 1.5px 1.5px rgba(255,255,255,.92), inset 0 -1px 1px rgba(255,255,255,.38),
+      inset 3px 0 10px -4px rgba(95,180,255,.32), inset -3px 0 10px -4px rgba(255,190,115,.24),
+      0 24px 60px -16px rgba(15,30,60,.36) !important;
+    -webkit-backdrop-filter: blur(36px) saturate(210%) brightness(1.06);
+    backdrop-filter: blur(36px) saturate(210%) brightness(1.06);
+    transform-origin: 18% 100%;
+    animation: lg-menu-emerge-bottom .44s cubic-bezier(.22, 1.32, .36, 1) both;
+    will-change: transform, opacity, filter;
+  }
+  :root.dark .lg-menu {
+    background: linear-gradient(165deg, rgba(22,36,64,.78), rgba(10,18,35,.84)) !important;
+    border-color: rgba(195,220,255,.24) !important;
+    box-shadow: inset 0 1.5px 1.5px rgba(255,255,255,.32), inset 0 -1px 1px rgba(255,255,255,.1),
+      inset 3px 0 10px -4px rgba(100,185,255,.28), inset -3px 0 10px -4px rgba(255,190,115,.2),
+      0 26px 64px -14px rgba(0,0,0,.72) !important;
+    -webkit-backdrop-filter: blur(38px) saturate(210%) brightness(1.08);
+    backdrop-filter: blur(38px) saturate(210%) brightness(1.08);
+  }
+  .lg-menu.is-closing {
+    animation: lg-menu-exit-bottom .19s cubic-bezier(.4, 0, .7, .2) both;
+    pointer-events: none;
+  }
+  .lg-menu [role="menuitem"] {
+    animation: lg-menu-item .38s var(--lg-spring) backwards;
+    animation-delay: calc(min(var(--lg-i, 0), 8) * 18ms + 30ms);
+  }
+  .lg-menu.is-closing [role="menuitem"] { animation: none; }
+  @media (min-width: 768px) {
+    .lg-menu {
+      transform-origin: 12% 0%;
+      animation: lg-menu-emerge-top .38s cubic-bezier(.22, 1.32, .36, 1) both;
+    }
+    .lg-menu.is-closing {
+      animation: lg-menu-exit-top .17s cubic-bezier(.4, 0, .7, .2) both;
+    }
+  }
 
   /* fields */
   :is(input:not([type=checkbox],[type=radio],[type=range],[type=color],[type=file]), select, textarea) {
@@ -142,8 +209,9 @@
     -webkit-backdrop-filter: blur(24px) saturate(190%); backdrop-filter: blur(24px) saturate(190%); }
 
   /* عدسة الانكسار: محتوى مكبر ومنكسر عند الحواف داخل المؤشر أثناء الحركة */
-  .has-lens { background: color-mix(in srgb, #ffffff 88%, var(--lg-bg)) !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
-  :root.dark .has-lens { background: color-mix(in srgb, #14223d 84%, #3b63a8) !important; }
+  .has-lens { background: rgba(255,255,255,.76) !important;
+    -webkit-backdrop-filter: blur(8px) saturate(210%) !important; backdrop-filter: blur(8px) saturate(210%) !important; }
+  :root.dark .has-lens { background: rgba(14,25,46,.74) !important; }
   .lg-lens-view { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; pointer-events: none; }
   .has-lens::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 3;
     background: linear-gradient(180deg, rgba(255,255,255,.32) 0%, rgba(255,255,255,.04) 42%, rgba(255,255,255,0) 70%, rgba(255,255,255,.14) 100%);
@@ -153,8 +221,34 @@
     box-shadow: inset 0 1.5px 2px rgba(255,255,255,.65), inset 0 -1.5px 2px rgba(255,255,255,.3), inset 4px 0 8px -2px rgba(95,180,255,.55), inset -4px 0 8px -2px rgba(255,180,95,.48), inset 0 0 14px rgba(255,255,255,.16); }
 
   @keyframes lg-fade { from { opacity: 0; } }
+  @keyframes lg-fade-out { to { opacity: 0; } }
   @keyframes lg-rise { from { opacity: 0; transform: translateY(14px) scale(.97); } }
+  @keyframes lg-menu-emerge-bottom {
+    0% { opacity: 0; transform: translateY(28px) scale(.56, .36); filter: blur(10px); }
+    58% { opacity: 1; transform: translateY(-4px) scale(1.02, 1.03); filter: blur(0); }
+    100% { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); }
+  }
+  @keyframes lg-menu-exit-bottom {
+    0% { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); }
+    100% { opacity: 0; transform: translateY(24px) scale(.62, .42); filter: blur(8px); }
+  }
+  @keyframes lg-menu-emerge-top {
+    0% { opacity: 0; transform: translateY(-14px) scale(.72, .52); filter: blur(8px); }
+    60% { opacity: 1; transform: translateY(2px) scale(1.02, 1.025); filter: blur(0); }
+    100% { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); }
+  }
+  @keyframes lg-menu-exit-top {
+    0% { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); }
+    100% { opacity: 0; transform: translateY(-10px) scale(.78, .58); filter: blur(6px); }
+  }
+  @keyframes lg-menu-item {
+    0% { opacity: 0; transform: translateY(8px) scale(.96); }
+    100% { opacity: 1; transform: translateY(0) scale(1); }
+  }
 
+  @media (prefers-reduced-motion: reduce) {
+    .lg-menu, .lg-menu.is-closing, .lg-menu [role="menuitem"], .lg-menu-backdrop { animation: none !important; }
+  }
   @media (prefers-reduced-transparency: reduce) { :root, :root.dark { --lg-surface: var(--lg-bg); --lg-raised: var(--lg-bg); } }
 }
 

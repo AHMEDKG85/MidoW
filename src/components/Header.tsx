@@ -122,10 +122,56 @@ export const Header: React.FC<HeaderProps> = ({
   inventoryLowStockCount = 0,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [menuClosing, setMenuClosing] = useState(false);
+  const closeTimerRef = useRef<number | null>(null);
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
   const mobileMoreBtnRef = useRef<HTMLButtonElement | null>(null);
 
+  const menuRendered = menuOpen || menuClosing;
   const activeMenuItem = MENU_NAV_ITEMS.find((item) => item.id === activePage) ?? null;
+
+  const openMenu = () => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    setMenuClosing(false);
+    setMenuOpen(true);
+  };
+
+  const closeMenu = () => {
+    if (!menuOpen) return;
+    if (
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ) {
+      setMenuOpen(false);
+      setMenuClosing(false);
+      return;
+    }
+    setMenuOpen(false);
+    setMenuClosing(true);
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+    }
+    closeTimerRef.current = window.setTimeout(() => {
+      setMenuClosing(false);
+      closeTimerRef.current = null;
+    }, 200);
+  };
+
+  const toggleMenu = () => {
+    if (menuOpen) closeMenu();
+    else openMenu();
+  };
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+      }
+    };
+  }, []);
 
   // عداد المخزون يختفي بعد فتح صفحة المخزون، ويرجع فقط لو زاد عدد النواقص
   const [seenLowStock, setSeenLowStock] = useState(() => {
@@ -160,13 +206,13 @@ export const Header: React.FC<HeaderProps> = ({
         !menuContainerRef.current.contains(target) &&
         !(mobileMoreBtnRef.current && mobileMoreBtnRef.current.contains(target))
       ) {
-        setMenuOpen(false);
+        closeMenu();
       }
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setMenuOpen(false);
+        closeMenu();
       }
     };
 
@@ -179,13 +225,20 @@ export const Header: React.FC<HeaderProps> = ({
   }, [menuOpen]);
 
   const handleSelectPage = (page: NavPage) => {
-    setMenuOpen(false);
+    closeMenu();
     onNavigate(page);
   };
 
   return (
     <>
-      <header className="lg-header sticky z-30">
+      {menuRendered && (
+        <div
+          aria-hidden="true"
+          onClick={closeMenu}
+          className={`lg-menu-backdrop ${menuClosing ? 'is-closing' : ''}`}
+        />
+      )}
+      <header className={`lg-header sticky ${menuRendered ? 'z-50' : 'z-30'}`}>
         <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-5">
           {/* Zone 1: Brand Wordmark */}
           <a
@@ -258,7 +311,7 @@ export const Header: React.FC<HeaderProps> = ({
             <div ref={menuContainerRef} className="relative">
               <button
                 type="button"
-                onClick={() => setMenuOpen((prev) => !prev)}
+                onClick={toggleMenu}
                 aria-label="القائمة"
                 aria-expanded={menuOpen}
                 aria-haspopup="menu"
@@ -288,19 +341,19 @@ export const Header: React.FC<HeaderProps> = ({
                 />
               </button>
 
-              {menuOpen && (
+              {menuRendered && (
                 <div
                   role="menu"
                   aria-label="قائمة الصفحات"
-                  className="fixed inset-x-3 top-[72px] md:inset-x-auto md:absolute md:left-0 md:top-[calc(100%+0.5rem)] md:w-80 max-h-[75vh] overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] shadow-xl p-2 z-50 space-y-1"
+                  className={`lg-menu ${menuClosing ? 'is-closing' : ''} fixed inset-x-3 bottom-[calc(86px+env(safe-area-inset-bottom,0px))] top-auto max-h-[min(68vh,500px)] sm:right-auto sm:w-[340px] md:inset-x-auto md:bottom-auto md:absolute md:left-0 md:top-[calc(100%+0.65rem)] md:w-80 md:max-h-[75vh] overflow-y-auto p-2.5 z-50 space-y-1`}
                 >
-                  <div className="px-3 py-1.5 text-[11px] font-bold text-slate-400 dark:text-slate-500 flex items-center justify-between">
+                  <div className="px-3 py-1.5 text-[11px] font-bold text-slate-500 dark:text-slate-400 flex items-center justify-between">
                     <span>أقسام النظام</span>
                     <button
                       type="button"
-                      onClick={() => setMenuOpen(false)}
+                      onClick={closeMenu}
                       aria-label="إغلاق القائمة"
-                      className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 p-0.5 cursor-pointer"
+                      className="text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-100 p-1 rounded-full cursor-pointer"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -312,29 +365,30 @@ export const Header: React.FC<HeaderProps> = ({
                     return (
                       <React.Fragment key={item.id}>
                         {idx > 0 && item.highlight && (
-                          <div className="my-1.5 border-t border-slate-100 dark:border-slate-800" />
+                          <div className="my-1.5 border-t border-slate-200/70 dark:border-slate-700/60" />
                         )}
                         <a
                           role="menuitem"
                           href={`#${item.id}`}
+                          style={{ '--lg-i': idx } as React.CSSProperties}
                           onClick={(e) => {
                             e.preventDefault();
                             handleSelectPage(item.id);
                           }}
                           aria-current={isActive ? 'page' : undefined}
-                          className={`flex items-start gap-3 px-3 py-2.5 rounded-xl transition-colors ${
+                          className={`flex items-start gap-3 px-3 py-2.5 rounded-2xl transition-colors ${
                             isActive
-                              ? 'bg-[#f9f3e3] dark:bg-[#1f2f3d] text-[#8f6c1e] dark:text-[#e8cf8b]'
+                              ? 'bg-[#c9a24b]/18 text-[#8f6c1e] dark:text-[#f0d998]'
                               : item.highlight
-                              ? 'bg-[#f3f9fd]/70 dark:bg-[#192b3b]/70 text-slate-800 dark:text-slate-100 hover:bg-[#e7f3fb] dark:hover:bg-[#1f3447]'
-                              : 'text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1b2c3b]'
+                              ? 'bg-white/45 dark:bg-white/8 text-slate-800 dark:text-slate-100 hover:bg-white/65 dark:hover:bg-white/14'
+                              : 'text-slate-700 dark:text-slate-200 hover:bg-white/45 dark:hover:bg-white/10'
                           }`}
                         >
                           <span
-                            className={`w-8 h-8 rounded-lg grid place-items-center shrink-0 mt-0.5 ${
+                            className={`w-8 h-8 rounded-xl grid place-items-center shrink-0 mt-0.5 ${
                               isActive || item.highlight
-                                ? 'bg-[#c9a24b]/15 text-[#a8832f] dark:text-[#e8cf8b]'
-                                : 'bg-slate-100 dark:bg-[#101c28] text-slate-500 dark:text-slate-400'
+                                ? 'bg-[#c9a24b]/18 text-[#a8832f] dark:text-[#e8cf8b]'
+                                : 'bg-slate-900/5 dark:bg-white/8 text-slate-600 dark:text-slate-300'
                             }`}
                           >
                             <Icon className="w-4 h-4" />
@@ -354,7 +408,7 @@ export const Header: React.FC<HeaderProps> = ({
                               )}
                             </span>
                             {item.subtitle && (
-                              <span className="block text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+                              <span className="block text-[11px] text-slate-600 dark:text-slate-300/85 mt-0.5 leading-snug">
                                 {item.subtitle}
                               </span>
                             )}
@@ -426,7 +480,7 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             ref={mobileMoreBtnRef}
             type="button"
-            onClick={() => setMenuOpen((prev) => !prev)}
+            onClick={toggleMenu}
             aria-label="المزيد من الصفحات"
             aria-expanded={menuOpen}
             className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[44px] px-1 rounded-full transition-colors cursor-pointer ${
