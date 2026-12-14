@@ -126,6 +126,29 @@ export const Header: React.FC<HeaderProps> = ({
 
   const activeMenuItem = MENU_NAV_ITEMS.find((item) => item.id === activePage) ?? null;
 
+  // عداد المخزون يختفي بعد فتح صفحة المخزون، ويرجع فقط لو زاد عدد النواقص
+  const [seenLowStock, setSeenLowStock] = useState(() => {
+    try {
+      return Number(localStorage.getItem('mido_seen_low_stock')) || 0;
+    } catch {
+      return 0;
+    }
+  });
+  useEffect(() => {
+    const count = inventoryLowStockCount;
+    // الصفر قد يعني أن البيانات لم تُحمّل بعد، فلا نحفظه
+    if (count > 0 && (activePage === 'inventory' || count < seenLowStock)) {
+      setSeenLowStock(count);
+      try {
+        localStorage.setItem('mido_seen_low_stock', String(count));
+      } catch {
+        // التخزين غير متاح
+      }
+    }
+  }, [activePage, inventoryLowStockCount, seenLowStock]);
+  const lowStockBadge =
+    activePage !== 'inventory' && inventoryLowStockCount > seenLowStock ? inventoryLowStockCount : 0;
+
   useEffect(() => {
     if (!menuOpen) return;
 
@@ -188,7 +211,7 @@ export const Header: React.FC<HeaderProps> = ({
                 const Icon = item.icon;
                 const isActive = activePage === item.id;
                 const showReviewsBadge = item.id === 'reviews' && unreadReviewsCount > 0;
-                const showLowStockBadge = item.id === 'inventory' && inventoryLowStockCount > 0;
+                const showLowStockBadge = item.id === 'inventory' && lowStockBadge > 0;
                 return (
                   <a
                     key={item.id}
@@ -216,7 +239,7 @@ export const Header: React.FC<HeaderProps> = ({
                         title="تنبيهات انخفاض المخزون"
                         className="min-w-[18px] h-[18px] px-1 rounded-md bg-amber-600 text-white text-[10px] font-extrabold inline-flex items-center justify-center tabular-nums"
                       >
-                        {inventoryLowStockCount > 99 ? '99+' : inventoryLowStockCount}
+                        {lowStockBadge > 99 ? '99+' : lowStockBadge}
                       </span>
                     )}
                   </a>
@@ -355,9 +378,17 @@ export const Header: React.FC<HeaderProps> = ({
       {/* Mobile Fixed Bottom Thumb-Zone Tab Bar (< md) */}
       <nav
         aria-label="التنقل السريع"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#101c28]/95 backdrop-blur-md pb-[env(safe-area-inset-bottom,0px)]"
+        className="lg-tabbar md:hidden print:hidden fixed z-40"
       >
-        <div className="grid grid-cols-4 h-14 px-1">
+        <div className="relative grid grid-cols-4 h-full">
+          {/* الكبسولة الزجاجية التي تنزلق تحت التبويب النشط */}
+          {(() => {
+            const primary = PRIMARY_NAV_ITEMS.findIndex((item) => item.id === activePage);
+            const index = menuOpen || activeMenuItem ? 3 : primary;
+            return index < 0 ? null : (
+              <span aria-hidden="true" className="lg-tab-thumb" style={{ insetInlineStart: `${index * 25}%` }} />
+            );
+          })()}
           {PRIMARY_NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive = activePage === item.id;
@@ -367,17 +398,17 @@ export const Header: React.FC<HeaderProps> = ({
                 type="button"
                 onClick={() => handleSelectPage(item.id)}
                 aria-current={isActive ? 'page' : undefined}
-                className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[44px] px-1 rounded-lg transition-colors cursor-pointer ${
+                className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[44px] px-1 rounded-full transition-colors cursor-pointer ${
                   isActive
                     ? 'text-[#a8832f] dark:text-[#e8cf8b] font-bold'
                     : 'text-slate-500 dark:text-slate-400 font-medium'
                 }`}
               >
                 <span className="relative inline-flex">
-                  <Icon className="w-4 h-4 shrink-0" />
-                  {item.id === 'inventory' && inventoryLowStockCount > 0 && (
-                    <span className="absolute -top-1.5 -left-2.5 min-w-[15px] h-[15px] px-1 rounded-md bg-amber-600 text-white text-[9px] font-extrabold inline-flex items-center justify-center tabular-nums">
-                      {inventoryLowStockCount > 99 ? '99+' : inventoryLowStockCount}
+                  <Icon className="w-[22px] h-[22px] shrink-0" />
+                  {item.id === 'inventory' && lowStockBadge > 0 && (
+                    <span className="absolute -top-1.5 -right-4 min-w-[15px] h-[15px] px-1 rounded-md bg-amber-600 text-white text-[9px] font-extrabold inline-flex items-center justify-center tabular-nums">
+                      {lowStockBadge > 99 ? '99+' : lowStockBadge}
                     </span>
                   )}
                 </span>
@@ -393,16 +424,16 @@ export const Header: React.FC<HeaderProps> = ({
             onClick={() => setMenuOpen((prev) => !prev)}
             aria-label="المزيد من الصفحات"
             aria-expanded={menuOpen}
-            className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[44px] px-1 rounded-lg transition-colors cursor-pointer ${
+            className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[44px] px-1 rounded-full transition-colors cursor-pointer ${
               activeMenuItem || menuOpen
                 ? 'text-[#a8832f] dark:text-[#e8cf8b] font-bold'
                 : 'text-slate-500 dark:text-slate-400 font-medium'
             }`}
           >
             <span className="relative inline-flex">
-              <Menu className="w-4 h-4 shrink-0" />
+              <Menu className="w-[22px] h-[22px] shrink-0" />
               {unreadReviewsCount > 0 && (
-                <span className="absolute -top-1.5 -left-2.5 min-w-[15px] h-[15px] px-1 rounded-md bg-amber-600 text-white text-[9px] font-extrabold inline-flex items-center justify-center tabular-nums">
+                <span className="absolute -top-1.5 -right-4 min-w-[15px] h-[15px] px-1 rounded-md bg-amber-600 text-white text-[9px] font-extrabold inline-flex items-center justify-center tabular-nums">
                   {unreadReviewsCount > 99 ? '99+' : unreadReviewsCount}
                 </span>
               )}

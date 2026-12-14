@@ -15,7 +15,7 @@ import {
   Sun,
   X,
 } from 'lucide-react';
-import firebaseConfig from '../firebase-applet-config.json';
+import firebaseConfig from '../../firebase-applet-config.json';
 import { SyncState } from '../types/optics';
 import { AuthErrorSummary } from '../utils/optics';
 import { usePWAInstall } from '../hooks/usePWAInstall';
