@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { LiquidThumb } from './LiquidThumb';
 import {
   AlertTriangle,
@@ -67,6 +68,8 @@ interface OrdersWhatsAppPageProps {
   pendingAdjustmentCount?: number;
   onOpenReviews?: () => void;
   onToast: (msg: string) => void;
+  /** عنصر في أعلى الصفحة تُعرض فيه التابات والبحث (اختياري) */
+  topSlot?: HTMLElement | null;
 }
 
 export const OrdersWhatsAppPage: React.FC<OrdersWhatsAppPageProps> = ({
@@ -84,6 +87,7 @@ export const OrdersWhatsAppPage: React.FC<OrdersWhatsAppPageProps> = ({
   pendingAdjustmentCount = 0,
   onOpenReviews,
   onToast,
+  topSlot = null,
 }) => {
   const [filter, setFilter] = useState<'all' | 'active' | 'ready'>('all');
   const [search, setSearch] = useState('');
@@ -128,6 +132,49 @@ export const OrdersWhatsAppPage: React.FC<OrdersWhatsAppPageProps> = ({
       onToast('تعذر النسخ، يمكنك تحديد النص ونسخه يدوياً');
     }
   };
+
+  const filtersAndSearch = (
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div
+        role="group"
+        aria-label="تصفية الطلبات"
+        className="lg-filters w-full sm:w-[320px]"
+        style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}
+      >
+        <LiquidThumb
+          className="lg-filter-thumb"
+          items="button"
+          pad={3}
+          count={3}
+          index={['all', 'active', 'ready'].indexOf(filter)}
+        />
+        {(
+          [
+            ['all', 'الكل', activeOrders.length],
+            ['active', 'التجهيز', activeOrders.filter((c) => c.status < 4).length],
+            ['ready', 'جاهز', activeOrders.filter((c) => c.status >= 4).length],
+          ] as const
+        ).map(([key, label, count]) => (
+          <button key={key} type="button" aria-pressed={filter === key} onClick={() => setFilter(key)}>
+            {label}
+            <span className="tabular-nums">{count}</span>
+          </button>
+        ))}
+      </div>
+
+      <div className="relative flex-1 min-w-[200px] max-w-sm">
+        <Search className="w-4 h-4 text-[#c9a24b] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <input
+          type="search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="بحث في الطلبات..."
+          aria-label="بحث في الطلبات"
+          className="w-full min-h-[42px] pr-10 pl-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] text-sm focus:outline-none focus:border-[#c9a24b]"
+        />
+      </div>
+    </div>
+  );
 
   return (
     <section aria-label="متابعة الطلبات وإرسال واتساب تلقائي" className="space-y-3">
@@ -404,47 +451,8 @@ export const OrdersWhatsAppPage: React.FC<OrdersWhatsAppPageProps> = ({
         </div>
       )}
 
-      {/* Filters & Search */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div
-          role="group"
-          aria-label="تصفية الطلبات"
-          className="lg-filters w-full sm:w-[320px]"
-          style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}
-        >
-          <LiquidThumb
-            className="lg-filter-thumb"
-            items="button"
-            pad={3}
-            count={3}
-            index={['all', 'active', 'ready'].indexOf(filter)}
-          />
-          {(
-            [
-              ['all', 'الكل', activeOrders.length],
-              ['active', 'التجهيز', activeOrders.filter((c) => c.status < 4).length],
-              ['ready', 'جاهز', activeOrders.filter((c) => c.status >= 4).length],
-            ] as const
-          ).map(([key, label, count]) => (
-            <button key={key} type="button" aria-pressed={filter === key} onClick={() => setFilter(key)}>
-              {label}
-              <span className="tabular-nums">{count}</span>
-            </button>
-          ))}
-        </div>
-
-        <div className="relative flex-1 min-w-[200px] max-w-sm">
-          <Search className="w-4 h-4 text-[#c9a24b] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="بحث في الطلبات..."
-            aria-label="بحث في الطلبات"
-            className="w-full min-h-[42px] pr-10 pl-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] text-sm focus:outline-none focus:border-[#c9a24b]"
-          />
-        </div>
-      </div>
+      {/* Filters & Search: تظهر أعلى الصفحة (تحت الهيدر مباشرة) عبر portal */}
+      {topSlot ? createPortal(filtersAndSearch, topSlot) : filtersAndSearch}
 
       {/* Orders List */}
       {filtered.length === 0 ? (
