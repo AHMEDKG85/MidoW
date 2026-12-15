@@ -1005,7 +1005,11 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
           onToast={showToast}
         />
 
-        <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 py-5 sm:py-6">
+        <main
+          className={`flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 pb-5 sm:pb-6 ${
+            routeState.page === 'orders' ? 'pt-2 sm:pt-3' : 'pt-5 sm:pt-6'
+          }`}
+        >
           {incomingFeedbackAlert && routeState.page !== 'reviews' && (
             <div
               role="status"
