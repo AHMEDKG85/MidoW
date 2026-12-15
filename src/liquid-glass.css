@@ -69,7 +69,7 @@
     background: linear-gradient(180deg, rgba(255,255,255,.68), rgba(255,255,255,.28) 60%, rgba(255,255,255,.42));
     border: 1px solid rgba(255,255,255,.85);
     box-shadow: inset 0 1px 1.5px rgba(255,255,255,.95), inset 0 -1px 1px rgba(255,255,255,.35), 0 4px 12px -6px rgba(20,40,80,.24);
-    transition: inset-inline-start .45s var(--lg-spring); will-change: transform, inset-inline-start; }
+    transition: inset-inline-start .45s var(--lg-spring), width .45s var(--lg-spring); will-change: transform, inset-inline-start, width; }
   :root.dark .lg-tab-thumb {
     background: linear-gradient(180deg, rgba(255,255,255,.18), rgba(255,255,255,.05) 55%, rgba(255,255,255,.11));
     border-color: rgba(255,255,255,.28);
@@ -172,7 +172,7 @@
     :root.dark .lg-topbar { background: rgba(255,255,255,.06); }
     .lg-top-thumb { display: block; position: absolute; top: 4px; bottom: 4px; width: calc((100% - 8px) / 4); border-radius: 999px; pointer-events: none;
       background: rgba(20,40,80,.1); box-shadow: inset 0 1px 1px rgba(255,255,255,.35);
-      transition: inset-inline-start .45s var(--lg-spring); will-change: transform, inset-inline-start; }
+      transition: inset-inline-start .45s var(--lg-spring), width .45s var(--lg-spring); will-change: transform, inset-inline-start, width; }
     :root.dark .lg-top-thumb { background: rgba(255,255,255,.13); }
     .lg-topbar .lg-top-item { position: relative; z-index: 1; width: 100%; height: 46px; min-height: 0; padding: 0 4px; display: flex;
       flex-direction: column; justify-content: center; align-items: center; gap: 2px; font-size: 12px; line-height: 1.2;
@@ -455,17 +455,16 @@
 /* بحث وأزرار صفحة العملاء: زجاج iOS 26 وصف واحد */
 @media screen {
   .lg-actions { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; width: 100%; }
-  .lg-actions > button, input.lg-glass { border-radius: 999px !important; border: 1px solid var(--lg-line) !important;
+  .lg-actions > :is(button, label), input.lg-glass { border-radius: 999px !important; border: 1px solid var(--lg-line) !important;
     background: linear-gradient(180deg, rgba(255,255,255,.16), rgba(255,255,255,.04)), var(--lg-surface) !important;
     -webkit-backdrop-filter: blur(16px) saturate(180%); backdrop-filter: blur(16px) saturate(180%);
     box-shadow: inset 0 1px 1px rgba(255,255,255,.35), inset 0 -1px 1px rgba(255,255,255,.1), 0 10px 24px -14px rgba(0,0,0,.55) !important; }
-  .lg-actions > button { min-width: 0; min-height: 48px; padding: 6px; gap: 5px; justify-content: center; white-space: nowrap; }
+  .lg-actions > :is(button, label) { min-width: 0; min-height: 48px; padding: 6px; gap: 5px; justify-content: center; white-space: nowrap; position: relative; }
   input.lg-glass { min-height: 50px; }
-  @media (max-width: 639px) { .lg-actions > button { flex-direction: column; gap: 2px; font-size: 11px; min-height: 56px; } .lg-actions > button > span:nth-of-type(2) { position: absolute; top: 4px; inset-inline-end: 12px; } }
-  .lg-actions > button { position: relative; }
+  @media (max-width: 639px) { .lg-actions > :is(button, label) { flex-direction: column; gap: 2px; font-size: 11px; min-height: 56px; } .lg-actions > :is(button, label) > span:nth-of-type(2) { position: absolute; top: 4px; inset-inline-end: 12px; } }
   /* خلفية للعدسة حتى لا تظهر الأيقونات الأصلية مزدوجة تحتها */
   .lg-lens-view { background: var(--lg-raised); }
 }
 
 /* الضغط على الأزرار لا يحدد النص ولا يفتح قائمة النسخ */
-button, [role="button"] { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+button, [role="button"], .lg-actions > label { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }

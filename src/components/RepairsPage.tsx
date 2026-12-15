@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Download,
   Edit3,
@@ -17,6 +17,11 @@ import {
   filterRepairs,
   formatArabicDateTime,
 } from '../utils/optics';
+import {
+  extractRepairBackupRecords,
+  parseBackupJsonText,
+  readUploadedTextFile,
+} from '../utils/customerBackup';
 
 interface RepairsPageProps {
   repairs: RepairRecord[];
@@ -45,7 +50,6 @@ export const RepairsPage: React.FC<RepairsPageProps> = ({
 }) => {
   const [query, setQuery] = useState('');
   const [armedDeleteId, setArmedDeleteId] = useState<string | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!armedDeleteId) return;
@@ -68,29 +72,29 @@ export const RepairsPage: React.FC<RepairsPageProps> = ({
     onToast('تم حفظ نسخة احتياطية للتصليحات بنجاح');
   };
 
-  const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const input = e.currentTarget;
+    const file = input.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const parsed = JSON.parse(String(reader.result || '[]'));
-        if (!Array.isArray(parsed)) {
-          onToast('صيغة الملف غير صالحة');
-          return;
-        }
-        const count = onImportRepairs(parsed);
-        onToast(
-          count > 0
-            ? `تم استرجاع ${count} سجل تصليح ومزامنتهم`
-            : 'لم يتم العثور على سجلات تصليح صالحة'
-        );
-      } catch {
-        onToast('تعذر قراءة الملف');
+    try {
+      const rawText = await readUploadedTextFile(file);
+      const parsed = parseBackupJsonText(rawText);
+      const records = extractRepairBackupRecords(parsed);
+      if (!records) {
+        onToast('صيغة الملف غير صالحة');
+        return;
       }
-    };
-    reader.readAsText(file);
-    e.target.value = '';
+      const count = onImportRepairs(records);
+      onToast(
+        count > 0
+          ? `تم استرجاع ${count} سجل تصليح ومزامنتهم`
+          : 'لم يتم العثور على سجلات تصليح صالحة'
+      );
+    } catch {
+      onToast('تعذر قراءة الملف');
+    } finally {
+      input.value = '';
+    }
   };
 
   const handleDeleteClick = (id: string) => {
@@ -138,21 +142,16 @@ export const RepairsPage: React.FC<RepairsPageProps> = ({
             <span>حفظ نسخة</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="min-h-[44px] px-3.5 py-2 rounded-xl bg-white dark:bg-[#15232f] border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-[#c9a24b] text-sm font-medium inline-flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer whitespace-nowrap"
-          >
+          <label className="min-h-[44px] px-3.5 py-2 rounded-xl bg-white dark:bg-[#15232f] border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-[#c9a24b] text-sm font-medium inline-flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer whitespace-nowrap">
             <Upload className="w-4 h-4 text-[#c9a24b]" />
             <span>استرجاع</span>
-          </button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".json,application/json"
-            onChange={handleImportFile}
-            className="hidden"
-          />
+            <input
+              type="file"
+              accept=".json,.txt,application/json,text/plain,application/octet-stream"
+              onChange={(e) => void handleImportFile(e)}
+              className="sr-only"
+            />
+          </label>
         </div>
       </div>
 

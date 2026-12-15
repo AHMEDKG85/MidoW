@@ -16,18 +16,23 @@ interface Props {
 export function LiquidThumb({ index, className, items, pad = 0, count = 4 }: Props) {
   const ref = useRef<HTMLSpanElement>(null);
   const previous = useRef(index);
+  const prevCount = useRef(count);
   const current = useRef(index);
   current.current = index;
   const position = (i: number) =>
     pad ? `calc(${pad}px + ${i} * (100% - ${pad * 2}px) / ${count})` : `${(i * 100) / count}%`;
+  const latestPositionRef = useRef(position);
+  latestPositionRef.current = position;
 
   useEffect(() => (ref.current ? attachLens(ref.current) : undefined), []);
 
   useEffect(() => {
     const thumb = ref.current;
     const from = previous.current;
+    const countChanged = prevCount.current !== count;
     previous.current = index;
-    if (!thumb || from === index || from < 0 || index < 0) return;
+    prevCount.current = count;
+    if (!thumb || countChanged || from === index || from < 0 || index < 0) return;
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
 
     const jump = Math.abs(index - from);
@@ -50,7 +55,7 @@ export function LiquidThumb({ index, className, items, pad = 0, count = 4 }: Pro
       animation.cancel();
       thumb.classList.remove('is-lens');
     };
-  }, [index]);
+  }, [index, count]);
 
   useEffect(() => {
     const thumb = ref.current;
@@ -125,7 +130,7 @@ export function LiquidThumb({ index, className, items, pad = 0, count = 4 }: Pro
       if (!dragged) {
         if (event.type !== 'pointerup') {
           thumb.classList.remove('is-lens');
-          thumb.style.insetInlineStart = position(Math.max(0, current.current));
+          thumb.style.insetInlineStart = latestPositionRef.current(Math.max(0, current.current));
           return;
         }
         if (pressedSlot >= 0 && pressedSlot !== current.current) {
@@ -133,7 +138,7 @@ export function LiquidThumb({ index, className, items, pad = 0, count = 4 }: Pro
           clearTapTimer();
           tapFallbackTimer = window.setTimeout(() => {
             thumb.classList.remove('is-lens');
-            thumb.style.insetInlineStart = position(Math.max(0, current.current));
+            thumb.style.insetInlineStart = latestPositionRef.current(Math.max(0, current.current));
           }, 220);
         } else {
           playSettle(1.22, 1.34);
@@ -147,7 +152,7 @@ export function LiquidThumb({ index, className, items, pad = 0, count = 4 }: Pro
       const target = event.type === 'pointerup' ? Math.round(slot(event.clientX)) : current.current;
 
       if (target !== current.current) {
-        thumb.style.insetInlineStart = position(Math.max(0, target));
+        thumb.style.insetInlineStart = latestPositionRef.current(Math.max(0, target));
         const targets = Array.from(bar.querySelectorAll<HTMLElement>(items)).filter(
           (el) => !thumb.contains(el),
         );
@@ -157,7 +162,7 @@ export function LiquidThumb({ index, className, items, pad = 0, count = 4 }: Pro
           thumb.classList.remove('is-lens');
         }, 720);
       } else {
-        thumb.style.insetInlineStart = position(Math.max(0, current.current));
+        thumb.style.insetInlineStart = latestPositionRef.current(Math.max(0, current.current));
         playSettle(1.24, 1.36);
       }
     };
@@ -193,6 +198,11 @@ export function LiquidThumb({ index, className, items, pad = 0, count = 4 }: Pro
     return () => {
       clearTapTimer();
       settleAnim?.cancel();
+      startX = null;
+      dragged = false;
+      thumb.classList.remove('is-lens', 'is-pressed', 'is-dragging');
+      thumb.style.transform = '';
+      thumb.style.insetInlineStart = latestPositionRef.current(Math.max(0, current.current));
       bar.removeEventListener('pointerdown', down);
       bar.removeEventListener('click', click, true);
       bar.removeEventListener('dragstart', noNativeDrag);

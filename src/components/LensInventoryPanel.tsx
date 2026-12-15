@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React from 'react';
 import { User } from 'firebase/auth';
 import {
   AlertCircle,
@@ -27,6 +27,7 @@ import {
   LensMissingOrderStatus,
 } from '../utils/lensOrders';
 import { AuthErrorSummary } from '../utils/optics';
+import { readUploadedTextFile } from '../utils/customerBackup';
 
 interface LensInventoryPanelProps {
   lensUser: User | null;
@@ -75,8 +76,6 @@ export const LensInventoryPanel: React.FC<LensInventoryPanelProps> = ({
   onDismissError,
   onToast,
 }) => {
-  const fileInputRef = useRef<HTMLInputElement>(null);
-
   const handleConnect = async () => {
     const ok = await onConnectCloud();
     if (ok) {
@@ -84,22 +83,21 @@ export const LensInventoryPanel: React.FC<LensInventoryPanelProps> = ({
     }
   };
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const input = e.currentTarget;
+    const file = input.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const parsed = onImportJsonText(String(reader.result || ''));
-        onToast(
-          `تم استيراد بيانات مخزن العدسات (${Object.keys(parsed.sheets).length} صفحات)`
-        );
-      } catch (err) {
-        onToast(err instanceof Error ? err.message : 'ملف مخزن العدسات غير صالح');
-      }
-    };
-    reader.readAsText(file);
-    e.target.value = '';
+    try {
+      const rawText = (await readUploadedTextFile(file)).replace(/^\uFEFF/, '');
+      const parsed = onImportJsonText(rawText);
+      onToast(
+        `تم استيراد بيانات مخزن العدسات (${Object.keys(parsed.sheets).length} صفحات)`
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'ملف مخزن العدسات غير صالح');
+    } finally {
+      input.value = '';
+    }
   };
 
   const handleCopyHostname = async (hostname: string) => {
@@ -207,21 +205,16 @@ export const LensInventoryPanel: React.FC<LensInventoryPanelProps> = ({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="min-h-[40px] px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-[#c9a24b] inline-flex items-center gap-1.5 cursor-pointer"
-          >
+          <label className="min-h-[40px] px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-[#c9a24b] inline-flex items-center gap-1.5 cursor-pointer">
             <Upload className="w-3.5 h-3.5 text-[#c9a24b]" />
             <span>استيراد ملف المخزن (.json)</span>
-          </button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".json,application/json"
-            onChange={handleFileChange}
-            className="hidden"
-          />
+            <input
+              type="file"
+              accept=".json,.txt,application/json,text/plain,application/octet-stream"
+              onChange={(e) => void handleFileChange(e)}
+              className="sr-only"
+            />
+          </label>
 
           {inventory && !lensUser && (
             <button

@@ -1,3 +1,25 @@
+/** Strip optional UTF-8 BOM and parse backup JSON safely. */
+export function parseBackupJsonText(rawText: string): unknown {
+  const cleaned = String(rawText || '').replace(/^\uFEFF/, '').trim();
+  if (!cleaned) {
+    throw new Error('Empty backup file');
+  }
+  return JSON.parse(cleaned);
+}
+
+/** Read an uploaded file as UTF-8 text with FileReader fallback for older WebViews. */
+export async function readUploadedTextFile(file: File): Promise<string> {
+  if (typeof file.text === 'function') {
+    return file.text();
+  }
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(reader.error || new Error('Failed to read file'));
+    reader.readAsText(file);
+  });
+}
+
 /** Extract customer records from both legacy array exports and wrapped backups. */
 export function extractCustomerBackupRecords(value: unknown): unknown[] | null {
   if (Array.isArray(value)) return value;
@@ -13,6 +35,25 @@ export function extractCustomerBackupRecords(value: unknown): unknown[] | null {
     const nested = record[key];
     if (nested && typeof nested === 'object') {
       const extracted = extractCustomerBackupRecords(nested);
+      if (extracted) return extracted;
+    }
+  }
+  return null;
+}
+
+/** Extract repair records from raw array exports or wrapped backup objects. */
+export function extractRepairBackupRecords(value: unknown): unknown[] | null {
+  if (Array.isArray(value)) return value;
+  if (!value || typeof value !== 'object') return null;
+
+  const record = value as Record<string, unknown>;
+  for (const key of ['repairs', 'repairRecords']) {
+    if (Array.isArray(record[key])) return record[key] as unknown[];
+  }
+  for (const key of ['data', 'state', 'payload', 'backup']) {
+    const nested = record[key];
+    if (nested && typeof nested === 'object') {
+      const extracted = extractRepairBackupRecords(nested);
       if (extracted) return extracted;
     }
   }

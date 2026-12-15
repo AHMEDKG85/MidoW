@@ -373,7 +373,11 @@ export const Header: React.FC<HeaderProps> = ({
         />
       )}
       <header className={`lg-header sticky ${menuRendered ? 'z-50' : 'z-30'}`}>
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-5">
+        <div
+          className={`max-w-7xl mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center ${
+            pageAction ? 'justify-between' : 'justify-center md:justify-between'
+          } gap-2 sm:gap-5`}
+        >
           {/* Zone 1: Brand Wordmark */}
           <a
             href="#customers"
@@ -391,7 +395,7 @@ export const Header: React.FC<HeaderProps> = ({
 
           {/* Zone 2: Top Navigation (ONLY 3 primary items) + Hamburger Menu Button */}
           <div
-            className="lg-topbar flex items-center gap-2 sm:gap-4 min-w-0"
+            className="lg-topbar max-md:contents flex items-center gap-2 sm:gap-4 min-w-0"
             style={{ gridTemplateColumns: `repeat(${slotCount}, ${slotCount > 4 ? 96 : 112}px)` }}
           >
             <LiquidThumb
@@ -447,7 +451,7 @@ export const Header: React.FC<HeaderProps> = ({
             </nav>
 
             {/* Hamburger Menu Button + Dropdown Drawer */}
-            <div ref={menuContainerRef} className="relative">
+            <div ref={menuContainerRef} className="relative max-md:contents">
               <button
                 ref={desktopMenuBtnRef}
                 type="button"
@@ -570,7 +574,13 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
 
           {/* زر الإضافة يتغير حسب الصفحة، ويختفي في الصفحات التي ليس لها إضافة */}
-          <div className="shrink-0 min-h-[40px] md:min-w-[140px] flex justify-end">
+          <div
+            className={
+              pageAction
+                ? 'shrink-0 min-h-[40px] md:min-w-[140px] flex justify-end'
+                : 'hidden md:flex shrink-0 min-h-[40px] md:min-w-[140px] justify-end'
+            }
+          >
             {pageAction && (
             <button
               type="button"

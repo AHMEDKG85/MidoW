@@ -42,9 +42,13 @@ export function attachLens(thumb: HTMLElement): () => void {
       if (!view) return;
       const t = thumb.getBoundingClientRect();
       const b = bar.getBoundingClientRect();
+      const baseW = thumb.offsetWidth || w;
+      const baseH = thumb.offsetHeight || h;
+      copy.style.width = `${bar.offsetWidth}px`;
+      copy.style.height = `${bar.offsetHeight}px`;
       // المؤشر نفسه مكبر أثناء الحركة أو السحب، فنلغي تكبيره من النسخة الداخلية
-      const sx = t.width / w || 1;
-      const sy = t.height / h || 1;
+      const sx = t.width / baseW || 1;
+      const sy = t.height / baseH || 1;
       const cx = t.left + t.width / 2 - b.left;
       const cy = t.top + t.height / 2 - b.top;
       copy.style.transform = `translate3d(${((t.width / 2 - zoom * cx) / sx).toFixed(2)}px, ${((t.height / 2 - zoom * cy) / sy).toFixed(2)}px, 0) scale(${(zoom / sx).toFixed(4)}, ${(zoom / sy).toFixed(4)})`;
@@ -58,9 +62,16 @@ export function attachLens(thumb: HTMLElement): () => void {
     if (moving && !view) start();
     else if (!moving && view) stop();
   });
+  const barObserver = new MutationObserver(() => {
+    if (!view) return;
+    stop();
+    if (thumb.classList.contains('is-lens')) start();
+  });
   observer.observe(thumb, { attributes: true, attributeFilter: ['class'] });
+  barObserver.observe(bar, { childList: true });
   return () => {
     observer.disconnect();
+    barObserver.disconnect();
     stop();
   };
 }

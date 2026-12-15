@@ -71,7 +71,13 @@ import {
   summarizeOrderFeedbacks,
 } from './optics';
 import type { CustomerRecord, PriceItem, RepairRecord, WebOrder, WebProduct } from '../types/optics';
-import { extractCustomerBackupRecords, prepareCustomerBackupRecords } from './customerBackup';
+import {
+  extractCustomerBackupRecords,
+  extractRepairBackupRecords,
+  parseBackupJsonText,
+  prepareCustomerBackupRecords,
+} from './customerBackup';
+import { parseInventoryBackupPayload } from '../inventory/lib/backup';
 
 test('calculateRemaining computes total minus paid accurately', () => {
   assert.equal(calculateRemaining(1200, 500), 700);
@@ -1497,4 +1503,25 @@ test('customer backup import accepts legacy arrays and wrapped customer backups'
   assert.deepEqual(prepareCustomerBackupRecords([{ customerName: 'عميل قديم', phoneNumber: '0100', stage: 2 }]), [
     { customerName: 'عميل قديم', phoneNumber: '0100', stage: 2, id: undefined, name: 'عميل قديم', phone: '0100', frame: undefined, lens: undefined, date: undefined, status: 2, hist: undefined, tok: undefined, pickupDate: undefined, delivered: undefined },
   ]);
+});
+
+test('backup parsing strips UTF-8 BOM and extracts wrapped repair and inventory backups', () => {
+  const repair = { id: 'rep_1', name: 'عميل تصليح' };
+  const bomJson = `\uFEFF${JSON.stringify({ data: { repairs: [repair] } })}`;
+  const parsed = parseBackupJsonText(bomJson);
+  assert.deepEqual(extractRepairBackupRecords(parsed), [repair]);
+  assert.deepEqual(extractRepairBackupRecords([repair]), [repair]);
+  assert.equal(extractRepairBackupRecords({ customers: [repair] }), null);
+
+  const invJson = `\uFEFF${JSON.stringify({
+    version: 1,
+    exportedAtMs: 1700000000000,
+    categories: [{ id: 'cat_1', name: 'Frames', nameAr: 'إطارات', status: 'active' }],
+    models: [{ id: 'mod_1', sku: 'RB1', name: 'RayBan', status: 'active' }],
+    variants: [{ id: 'var_1', modelId: 'mod_1', colorName: 'Black', qty: 3, price: 500, barcode: '123456', status: 'active' }],
+  })}`;
+  const inv = parseInventoryBackupPayload(invJson);
+  assert.ok(inv);
+  assert.equal(inv.models.length, 1);
+  assert.equal(inv.variants.length, 1);
 });

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Download, RotateCcw, Settings, ShieldCheck, Trash2, Upload } from 'lucide-react';
 import { getInvDict } from '../i18n';
 import { downloadInventoryBackupJson, parseInventoryBackupPayload } from '../lib/backup';
+import { readUploadedTextFile } from '../../utils/customerBackup';
 import {
   InvBackupPayload,
   InvBackupRecord,
@@ -89,9 +90,19 @@ export const TrashView: React.FC<TrashViewProps> = ({
                 <button
                   type="button"
                   onClick={() =>
-                    void onRestoreModel(m.id).then(() =>
-                      onToast(lang === 'en' ? 'Model restored' : 'تم استعادة الموديل')
-                    )
+                    void onRestoreModel(m.id)
+                      .then(() =>
+                        onToast(lang === 'en' ? 'Model restored' : 'تم استعادة الموديل')
+                      )
+                      .catch((e) =>
+                        onToast(
+                          e instanceof Error
+                            ? e.message
+                            : lang === 'en'
+                            ? 'Failed to restore model'
+                            : 'تعذر استعادة الموديل'
+                        )
+                      )
                   }
                   className="min-h-[36px] px-3 rounded-xl bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
                 >
@@ -130,9 +141,19 @@ export const TrashView: React.FC<TrashViewProps> = ({
                 <button
                   type="button"
                   onClick={() =>
-                    void onRestoreVariant(v.id).then(() =>
-                      onToast(lang === 'en' ? 'Variant restored' : 'تم استعادة اللون')
-                    )
+                    void onRestoreVariant(v.id)
+                      .then(() =>
+                        onToast(lang === 'en' ? 'Variant restored' : 'تم استعادة اللون')
+                      )
+                      .catch((e) =>
+                        onToast(
+                          e instanceof Error
+                            ? e.message
+                            : lang === 'en'
+                            ? 'Failed to restore variant'
+                            : 'تعذر استعادة اللون'
+                        )
+                      )
                   }
                   className="min-h-[36px] px-3 rounded-xl bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
                 >
@@ -173,9 +194,19 @@ export const TrashView: React.FC<TrashViewProps> = ({
                 <button
                   type="button"
                   onClick={() =>
-                    void onRestoreCategory(c.id).then(() =>
-                      onToast(lang === 'en' ? 'Category restored' : 'تم استعادة التصنيف')
-                    )
+                    void onRestoreCategory(c.id)
+                      .then(() =>
+                        onToast(lang === 'en' ? 'Category restored' : 'تم استعادة التصنيف')
+                      )
+                      .catch((e) =>
+                        onToast(
+                          e instanceof Error
+                            ? e.message
+                            : lang === 'en'
+                            ? 'Failed to restore category'
+                            : 'تعذر استعادة التصنيف'
+                        )
+                      )
                   }
                   className="min-h-[36px] px-3 rounded-xl bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
                 >
@@ -217,9 +248,19 @@ export const TrashView: React.FC<TrashViewProps> = ({
                   <button
                     type="button"
                     onClick={() =>
-                      void onRestoreBranch(b.id).then(() =>
-                        onToast(lang === 'en' ? 'Branch restored' : 'تم استعادة الفرع')
-                      )
+                      void onRestoreBranch(b.id)
+                        .then(() =>
+                          onToast(lang === 'en' ? 'Branch restored' : 'تم استعادة الفرع')
+                        )
+                        .catch((e) =>
+                          onToast(
+                            e instanceof Error
+                              ? e.message
+                              : lang === 'en'
+                              ? 'Failed to restore branch'
+                              : 'تعذر استعادة الفرع'
+                          )
+                        )
                     }
                     className="min-h-[36px] px-3 rounded-xl bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
                   >
@@ -291,20 +332,23 @@ export const BackupView: React.FC<BackupViewProps> = ({
     }
   };
 
-  const handleUploadBackupFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+  const handleUploadBackupFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const input = e.currentTarget;
+    const file = input.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const parsed = parseInventoryBackupPayload(String(reader.result || ''));
+    try {
+      const rawText = await readUploadedTextFile(file);
+      const parsed = parseInventoryBackupPayload(rawText);
       if (!parsed) {
         onToast(lang === 'en' ? 'Invalid backup JSON file' : 'ملف النسخة الاحتياطية غير صالح');
         return;
       }
       setPendingRestore(parsed);
-    };
-    reader.readAsText(file);
-    e.target.value = '';
+    } catch {
+      onToast(lang === 'en' ? 'Failed to read backup file' : 'تعذر قراءة ملف النسخة الاحتياطية');
+    } finally {
+      input.value = '';
+    }
   };
 
   return (
@@ -337,9 +381,9 @@ export const BackupView: React.FC<BackupViewProps> = ({
               <span>{dict.actions.restoreBackup}</span>
               <input
                 type="file"
-                accept=".json,application/json"
-                onChange={handleUploadBackupFile}
-                className="hidden"
+                accept=".json,.txt,application/json,text/plain,application/octet-stream"
+                onChange={(e) => void handleUploadBackupFile(e)}
+                className="sr-only"
               />
             </label>
           </div>

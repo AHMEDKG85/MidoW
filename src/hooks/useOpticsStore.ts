@@ -4758,10 +4758,34 @@ export function useOpticsStore() {
   );
 
   const importRepairs = useCallback(
-    (rawArray: unknown[]): number => {
+    (rawArray: unknown[], options?: { forceFreshIds?: boolean }): number => {
+      const currentRepairs = repairsRef.current;
+      const existingOwnedIds = new Set(currentRepairs.map((r) => r.id));
+      const usedTokens = new Set(currentRepairs.map((r) => r.tok));
       const normalized = rawArray
         .map(normalizeRepairRecord)
-        .filter((x): x is RepairRecord => x !== null);
+        .filter((x): x is RepairRecord => x !== null)
+        .map((rec) => {
+          const foreignOwner =
+            Boolean(user?.uid) &&
+            Boolean(rec.ownerId) &&
+            rec.ownerId !== 'local' &&
+            rec.ownerId !== user?.uid;
+          const shouldRekey =
+            Boolean(options?.forceFreshIds) ||
+            (foreignOwner && !existingOwnedIds.has(rec.id)) ||
+            rec.id.startsWith('demo_');
+          const nextId = shouldRekey ? generateRepairId() : rec.id;
+          const nextTok =
+            shouldRekey || usedTokens.has(rec.tok) ? generateToken(16) : rec.tok;
+          usedTokens.add(nextTok);
+          return {
+            ...rec,
+            id: nextId,
+            tok: nextTok,
+            ...(user?.uid ? { ownerId: user.uid } : {}),
+          };
+        });
       if (normalized.length === 0) return 0;
 
       applyRepairsUpdate((prev) => {
@@ -4778,11 +4802,11 @@ export function useOpticsStore() {
       }
       return normalized.length;
     },
-    [applyRepairsUpdate, queueOrSyncRepairUpsert]
+    [user?.uid, applyRepairsUpdate, queueOrSyncRepairUpsert]
   );
 
   const loadSampleRepairs = useCallback(() => {
-    return importRepairs(SAMPLE_REPAIRS);
+    return importRepairs(SAMPLE_REPAIRS, { forceFreshIds: true });
   }, [importRepairs]);
 
   const queueOrSyncWebProductUpsert = useCallback(

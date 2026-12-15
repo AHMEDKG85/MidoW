@@ -2661,16 +2661,11 @@ export function useInventoryStore(source: InvSource) {
         if (varMode === 'update') {
           ops.push((b) =>
             b.update(varRef, {
-              qty,
-              lastMovementId,
-              updatedAt: serverTimestamp(),
-            })
-          );
-          ops.push((b) =>
-            b.update(varRef, {
               colorName: String(v.colorName || 'افتراضي').trim().slice(0, 60) || 'افتراضي',
+              qty,
               price,
               lowStockThreshold,
+              lastMovementId,
               ...(v.imageId ? { imageId: toFirestoreSafeId(v.imageId, 'img').slice(0, 64) } : {}),
               updatedAt: serverTimestamp(),
             })

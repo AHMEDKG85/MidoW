@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Cake,
   Download,
@@ -30,7 +30,12 @@ import {
   formatArabicPickupDate,
   isBirthdayToday,
 } from '../utils/optics';
-import { extractCustomerBackupRecords, prepareCustomerBackupRecords } from '../utils/customerBackup';
+import {
+  extractCustomerBackupRecords,
+  parseBackupJsonText,
+  prepareCustomerBackupRecords,
+  readUploadedTextFile,
+} from '../utils/customerBackup';
 import {
   formatFamilyRelationshipLabel,
   hasRxTupleValues,
@@ -86,7 +91,6 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
   const [armedDeleteId, setArmedDeleteId] = useState<string | null>(null);
   const [deductedDeleteChoiceCustomer, setDeductedDeleteChoiceCustomer] =
     useState<CustomerRecord | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!armedDeleteId) return;
@@ -153,42 +157,63 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
     }
   };
 
-  const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const input = e.currentTarget;
+    const file = input.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = async () => {
-      try {
-        const parsed: unknown = JSON.parse(String(reader.result || ''));
-        const records = extractCustomerBackupRecords(parsed);
-        if (!records) {
-          onToast('الملف لا يحتوي على قائمة عملاء معروفة');
-          return;
-        }
-        const wrapper = parsed && typeof parsed === 'object' ? parsed as Record<string, unknown> : {};
-        const inventoryBackup = wrapper.inventoryBackup
-          ? parseInventoryBackupPayload(JSON.stringify(wrapper.inventoryBackup))
-          : null;
-        if (inventoryBackup && onRestoreInventoryBackup) {
-          await onRestoreInventoryBackup(inventoryBackup);
-        }
-        const preparedRecords = prepareCustomerBackupRecords(records);
-        const count = preparedRecords.length > 0 ? onImportCustomers(preparedRecords) : 0;
-        if (count === 0 && !inventoryBackup) {
-          onToast('لم يتم العثور على عملاء صالحين داخل النسخة الاحتياطية');
-          return;
-        }
-        onToast(
-          `تم استرجاع ${count} عميل${inventoryBackup ? ` ومخزون النظارات (${inventoryBackup.variants.length} لون/مقاس)` : ''}`
-        );
-      } catch (error) {
-        console.error('Customer backup import failed:', error);
-        onToast('تعذر قراءة الملف: تأكد أنه ملف JSON سليم');
+    try {
+      const rawText = await readUploadedTextFile(file);
+      const parsed: unknown = parseBackupJsonText(rawText);
+      const records = extractCustomerBackupRecords(parsed);
+      const wrapper = parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+      const inventoryBackup = wrapper?.inventoryBackup
+        ? parseInventoryBackupPayload(JSON.stringify(wrapper.inventoryBackup))
+        : parseInventoryBackupPayload(rawText);
+
+      if (!records && !inventoryBackup) {
+        onToast('الملف لا يحتوي على قائمة عملاء أو نسخة مخزون معروفة');
+        return;
       }
-    };
-    reader.onerror = () => onToast('حدث خطأ أثناء قراءة ملف النسخة الاحتياطية');
-    reader.readAsText(file);
-    e.target.value = '';
+
+      let inventoryRestored = false;
+      let inventoryError: string | null = null;
+      if (inventoryBackup && onRestoreInventoryBackup) {
+        try {
+          await onRestoreInventoryBackup(inventoryBackup);
+          inventoryRestored = true;
+        } catch (invErr) {
+          console.error('Inventory backup restore failed:', invErr);
+          inventoryError =
+            invErr instanceof Error && invErr.message
+              ? invErr.message
+              : 'تعذر استرجاع مخزون النظارات';
+        }
+      }
+
+      const preparedRecords = records ? prepareCustomerBackupRecords(records) : [];
+      const count = preparedRecords.length > 0 ? onImportCustomers(preparedRecords) : 0;
+
+      if (count > 0 && inventoryRestored && inventoryBackup) {
+        onToast(
+          `تم استرجاع ${count} عميل ومخزون النظارات (${inventoryBackup.variants.length} لون/مقاس)`
+        );
+      } else if (count > 0 && inventoryError) {
+        onToast(`تم استرجاع ${count} عميل، لكن تعذر استرجاع المخزون: ${inventoryError}`);
+      } else if (count > 0) {
+        onToast(`تم استرجاع ${count} عميل بنجاح`);
+      } else if (inventoryRestored && inventoryBackup) {
+        onToast(`تم استرجاع مخزون النظارات (${inventoryBackup.variants.length} لون/مقاس)`);
+      } else if (inventoryError) {
+        onToast(inventoryError);
+      } else {
+        onToast('لم يتم العثور على بيانات صالحة داخل النسخة الاحتياطية');
+      }
+    } catch (error) {
+      console.error('Customer backup import failed:', error);
+      onToast('تعذر قراءة الملف: تأكد أنه ملف JSON سليم');
+    } finally {
+      input.value = '';
+    }
   };
 
   const handleDeleteClick = (id: string) => {
@@ -249,21 +274,16 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
             <span>حفظ نسخة</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="min-h-[44px] px-3.5 py-2 rounded-2xl border border-white/50 dark:border-white/10 bg-white/55 dark:bg-white/[0.07] backdrop-blur-2xl shadow-[0_8px_24px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.65)] dark:shadow-[0_8px_24px_rgba(0,0,0,0.22),inset_0_1px_0_rgba(255,255,255,0.08)] hover:border-[#c9a24b]/70 hover:bg-white/75 dark:hover:bg-white/[0.11] text-slate-800 dark:text-slate-100 text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all duration-300 ease-out hover:-translate-y-0.5 active:scale-[0.97] cursor-pointer whitespace-nowrap shrink-0"
-          >
+          <label className="min-h-[44px] px-3.5 py-2 rounded-2xl border border-white/50 dark:border-white/10 bg-white/55 dark:bg-white/[0.07] backdrop-blur-2xl shadow-[0_8px_24px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.65)] dark:shadow-[0_8px_24px_rgba(0,0,0,0.22),inset_0_1px_0_rgba(255,255,255,0.08)] hover:border-[#c9a24b]/70 hover:bg-white/75 dark:hover:bg-white/[0.11] text-slate-800 dark:text-slate-100 text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all duration-300 ease-out hover:-translate-y-0.5 active:scale-[0.97] cursor-pointer whitespace-nowrap shrink-0">
             <Upload className="w-4 h-4 text-[#c9a24b]" />
             <span>استرجاع</span>
-          </button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".json,application/json"
-            onChange={handleImportFile}
-            className="hidden"
-          />
+            <input
+              type="file"
+              accept=".json,.txt,application/json,text/plain,application/octet-stream"
+              onChange={(e) => void handleImportFile(e)}
+              className="sr-only"
+            />
+          </label>
         </div>
       </div>
 
