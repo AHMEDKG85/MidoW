@@ -117,8 +117,8 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={lang === 'en' ? 'Barcode Scanner' : 'ماسح الباركود'}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4"
+      aria-label={lang === 'en' ? 'Barcode Scanner' : 'ماسح QR والباركود'}
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4"
       onClick={onClose}
     >
       <div

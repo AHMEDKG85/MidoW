@@ -3,7 +3,6 @@ import { animateGenieMenu } from './lensEffect';
 import {
   AlertTriangle,
   Calendar,
-  Camera,
   Check,
   Crown,
   Glasses,
@@ -11,6 +10,7 @@ import {
   Package,
   Phone,
   Plus,
+  QrCode,
   Search,
   Tag,
   Trash2,
@@ -39,7 +39,12 @@ import {
   InvVariant,
 } from '../inventory/types';
 import { getBranchDisplayName, projectVariantsForBranch } from '../inventory/lib/branches';
+import {
+  findActiveVariantByBarcodeOrSku,
+  normalizeBarcodeQuery,
+} from '../inventory/lib/barcodeSaleLookup';
 import { buildSaleLinesFromVariantSelection } from '../inventory/lib/saleIntegration';
+import { BarcodePreviewCanvas } from '../inventory/components/BarcodePreviewCanvas';
 import { BarcodeScannerModal } from '../inventory/components/BarcodeScannerModal';
 import {
   calculateAutoTotal,
@@ -584,12 +589,16 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (scannerTargetIdx !== null) {
+          setScannerTargetIdx(null);
+          return;
+        }
         handleRequestClose();
       }
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, handleRequestClose]);
+  }, [isOpen, scannerTargetIdx, handleRequestClose]);
 
   useEffect(() => {
     return () => {
@@ -834,14 +843,16 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
   const handleInventoryBarcodeDetected = (code: string) => {
     const targetIdx = scannerTargetIdx ?? 0;
     setScannerTargetIdx(null);
-    const clean = code.trim().toUpperCase();
-    const matched = branchProjectedVariants.find(
-      (v) => v.barcode.toUpperCase() === clean || v.sku.toUpperCase() === clean
-    );
+    const clean = normalizeBarcodeQuery(code);
+    const matched =
+      findActiveVariantByBarcodeOrSku(code, branchProjectedVariants) ||
+      branchProjectedVariants.find((v) => v.id.toUpperCase() === clean) ||
+      null;
     if (!matched) {
-      onToast(`لا يوجد شمبر نشط في المخزون بهذا الباركود: ${clean}`);
+      onToast(`لا يوجد شمبر نشط في المخزون بكود QR هذا: ${clean || code.trim()}`);
       return;
     }
+    playOkSound();
     handleAssignInventoryVariantToCard(targetIdx, matched.id);
   };
 
@@ -1073,13 +1084,14 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="customer-modal-title"
-      className={`lg-genie-backdrop lg-modal-backdrop lg-customer-modal-backdrop ${isClosing ? 'is-closing' : ''} fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-2.5 sm:p-4`}
-      onClick={handleRequestClose}
-    >
+    <>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="customer-modal-title"
+        className={`lg-genie-backdrop lg-modal-backdrop lg-customer-modal-backdrop ${isClosing ? 'is-closing' : ''} fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-2.5 sm:p-4`}
+        onClick={handleRequestClose}
+      >
       <div
         ref={dialogRef}
         className={`lg-genie-dialog lg-modal-dialog lg-customer-modal-dialog ${isClosing ? 'is-closing pointer-events-none' : ''} w-full max-w-2xl max-h-[93vh] overflow-y-auto rounded-3xl bg-white dark:bg-[#15232f] border border-slate-200 dark:border-slate-800 shadow-2xl`}
@@ -1284,14 +1296,30 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                 <Glasses className="w-4 h-4 text-[#c9a24b]" />
                 <span>النظارات والمقاسات ({glassesDrafts.length})</span>
               </h3>
-              <button
-                type="button"
-                onClick={handleAddGlassesItem}
-                className="min-h-[36px] px-3 rounded-xl bg-[#e3f2fb] dark:bg-[#1b3042] hover:border-[#c9a24b] border border-[#c9a24b]/40 text-xs font-bold text-[#1b3042] dark:text-[#e8cf8b] inline-flex items-center gap-1 cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5 text-[#c9a24b]" />
-                <span>إضافة نظارة أخرى</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {inventoryVariants.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const firstUnlinked = glassesDrafts.findIndex((d) => !d.invVariantId);
+                      setScannerTargetIdx(firstUnlinked >= 0 ? firstUnlinked : 0);
+                    }}
+                    aria-label="مسح QR لربط شمبر من المخزون"
+                    className="min-h-[36px] px-3 rounded-xl lg-gold-glass bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm cursor-pointer active:scale-[0.98]"
+                  >
+                    <QrCode className="w-3.5 h-3.5" />
+                    <span>مسح QR</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleAddGlassesItem}
+                  className="min-h-[36px] px-3 rounded-xl bg-[#e3f2fb] dark:bg-[#1b3042] hover:border-[#c9a24b] border border-[#c9a24b]/40 text-xs font-bold text-[#1b3042] dark:text-[#e8cf8b] inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5 text-[#c9a24b]" />
+                  <span>إضافة نظارة أخرى</span>
+                </button>
+              </div>
             </div>
 
             {glassesDrafts.map((item, idx) => {
@@ -1476,10 +1504,11 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                         <button
                           type="button"
                           onClick={() => setScannerTargetIdx(idx)}
-                          className="text-[11px] font-bold text-[#8f6c1e] dark:text-[#e8cf8b] inline-flex items-center gap-1 cursor-pointer hover:underline"
+                          aria-label={`مسح QR أو باركود للنظارة ${idx + 1}`}
+                          className="min-h-[32px] px-2.5 rounded-xl lg-gold-glass bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white text-[11px] font-bold inline-flex items-center gap-1.5 shadow-sm cursor-pointer active:scale-[0.98] shrink-0"
                         >
-                          <Camera className="w-3 h-3" />
-                          <span>مسح باركود</span>
+                          <QrCode className="w-3.5 h-3.5" />
+                          <span>مسح QR</span>
                         </button>
                       </div>
 
@@ -1585,13 +1614,29 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                             getSelectedQtyAcrossDrafts(linkedVar.id, idx)
                         );
                         return (
-                          <div className="lg-reveal flex items-center justify-between gap-2 text-[11px] bg-white dark:bg-[#0d1722] rounded-lg px-2 py-1.5 border border-slate-200 dark:border-slate-700">
-                            <span className="font-bold truncate">
-                              {linkedVar.modelName} · {linkedVar.colorName}
-                              <span className="text-slate-400 font-normal ms-1.5">
-                                (الحد المتاح: {maxForCard})
-                              </span>
-                            </span>
+                          <div className="lg-reveal flex items-center justify-between gap-2 text-[11px] bg-white dark:bg-[#0d1722] rounded-lg px-2.5 py-2 border border-slate-200 dark:border-slate-700">
+                            <div className="flex items-center gap-2 min-w-0">
+                              {linkedVar.barcode && (
+                                <BarcodePreviewCanvas
+                                  value={linkedVar.barcode}
+                                  height={40}
+                                  className="shrink-0 p-0.5"
+                                />
+                              )}
+                              <div className="min-w-0">
+                                <div className="font-bold truncate">
+                                  {linkedVar.modelName} · {linkedVar.colorName}
+                                </div>
+                                <div className="text-slate-400 font-normal flex flex-wrap items-center gap-x-1.5">
+                                  {linkedVar.barcode && (
+                                    <span dir="ltr" className="font-mono-num text-[#8f6c1e] dark:text-[#e8cf8b]">
+                                      QR: {linkedVar.barcode}
+                                    </span>
+                                  )}
+                                  <span>(الحد المتاح: {maxForCard})</span>
+                                </div>
+                              </div>
+                            </div>
                             <div className="flex items-center gap-1 shrink-0">
                               <button
                                 type="button"
@@ -2163,12 +2208,13 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
           </div>
         </form>
       </div>
-      <BarcodeScannerModal
-        isOpen={scannerTargetIdx !== null}
-        lang="ar"
-        onDetected={handleInventoryBarcodeDetected}
-        onClose={() => setScannerTargetIdx(null)}
-      />
     </div>
+    <BarcodeScannerModal
+      isOpen={scannerTargetIdx !== null}
+      lang="ar"
+      onDetected={handleInventoryBarcodeDetected}
+      onClose={() => setScannerTargetIdx(null)}
+    />
+  </>
   );
 };
