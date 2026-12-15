@@ -1605,6 +1605,21 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
           shopName={store.settings.shopName}
           customers={store.customers}
           repairs={store.repairs}
+          priceItems={store.priceItems}
+          variants={inventoryStore.activeVariants}
+          lowStockAlerts={inventoryStore.lowStockAlerts}
+          orderFeedbacks={store.orderFeedbacks}
+          settings={store.settings}
+          onNavigate={navigate}
+          onAddCustomer={() => handleOpenAdd()}
+          onAddRepair={handleOpenAddRepair}
+          onOpenOrder={(customerId) => setOrderModalCustomerId(customerId)}
+          onOpenInvoice={({ customerId, repairId }) => {
+            setInvoiceCustomerId(customerId ?? null);
+            setInvoiceRepairId(repairId ?? null);
+          }}
+          onAdvanceStage={handleAdvanceStage}
+          onToast={showToast}
         />
 
         <CustomerFormModal

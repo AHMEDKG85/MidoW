@@ -134,7 +134,19 @@ export const OrdersWhatsAppPage: React.FC<OrdersWhatsAppPageProps> = ({
   };
 
   const filtersAndSearch = (
-    <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="flex flex-col gap-3">
+      <div className="relative w-full">
+        <Search className="w-4 h-4 text-[#c9a24b] absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none z-10" />
+        <input
+          type="search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="بحث في الطلبات..."
+          aria-label="بحث في الطلبات"
+          className="lg-glass w-full min-h-[50px] pr-11 pl-4 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-[#c9a24b]"
+        />
+      </div>
+
       <div
         role="group"
         aria-label="تصفية الطلبات"
@@ -160,18 +172,6 @@ export const OrdersWhatsAppPage: React.FC<OrdersWhatsAppPageProps> = ({
             <span className="tabular-nums">{count}</span>
           </button>
         ))}
-      </div>
-
-      <div className="relative flex-1 min-w-[200px] max-w-sm">
-        <Search className="w-4 h-4 text-[#c9a24b] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-        <input
-          type="search"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="بحث في الطلبات..."
-          aria-label="بحث في الطلبات"
-          className="w-full min-h-[42px] pr-10 pl-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] text-sm focus:outline-none focus:border-[#c9a24b]"
-        />
       </div>
     </div>
   );

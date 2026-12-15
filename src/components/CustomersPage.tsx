@@ -309,16 +309,16 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
             <table className="w-full border-collapse text-xs lg:text-sm">
               <thead>
                 <tr className="bg-[#e3f2fb]/75 dark:bg-[#1b3042] text-[#8f6c1e] dark:text-[#e8cf8b] text-xs font-bold">
-                  <th className="px-2.5 py-3 text-right whitespace-nowrap">التاريخ</th>
-                  <th className="px-2.5 py-3 text-right whitespace-nowrap">العميل</th>
-                  <th className="px-2.5 py-3 text-right whitespace-nowrap">الهاتف</th>
-                  <th className="px-2.5 py-3 text-right whitespace-nowrap">الشمبر · العدسات</th>
-                  <th className="px-2.5 py-3 text-right whitespace-nowrap">الكلي</th>
-                  <th className="px-2.5 py-3 text-right whitespace-nowrap">المدفوع</th>
-                  <th className="px-2.5 py-3 text-right whitespace-nowrap">الباقي</th>
-                  <th className="px-2.5 py-3 text-center whitespace-nowrap">المقاس (R / L)</th>
-                  <th className="px-2.5 py-3 text-right whitespace-nowrap">الحالة</th>
-                  <th className="px-2.5 py-3 text-left whitespace-nowrap">إجراءات</th>
+                  <th className="px-2 py-3 text-right whitespace-nowrap">التاريخ</th>
+                  <th className="px-2 py-3 text-right whitespace-nowrap">العميل</th>
+                  <th className="px-2 py-3 text-right whitespace-nowrap">الهاتف</th>
+                  <th className="px-2 py-3 text-right whitespace-nowrap">الشمبر · العدسات</th>
+                  <th className="px-1.5 py-3 text-right whitespace-nowrap">الكلي</th>
+                  <th className="px-1.5 py-3 text-right whitespace-nowrap">المدفوع</th>
+                  <th className="px-1.5 py-3 text-right whitespace-nowrap">الباقي</th>
+                  <th className="px-2 py-3 text-center whitespace-nowrap">المقاس (R / L)</th>
+                  <th className="px-2 py-3 text-right whitespace-nowrap">الحالة</th>
+                  <th className="lg-sticky-actions-col px-2 py-3 text-center whitespace-nowrap">إجراءات</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -334,12 +334,12 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
                   return (
                     <tr
                       key={c.id}
-                      className="hover:bg-[#e3f2fb]/40 dark:hover:bg-[#1b3042]/45 transition-colors"
+                      className="group hover:bg-[#e3f2fb]/40 dark:hover:bg-[#1b3042]/45 transition-colors"
                     >
-                      <td className="px-2.5 py-3 text-xs text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
+                      <td className="px-2 py-3 text-[11px] leading-tight text-slate-500 dark:text-slate-400 tabular-nums min-w-[82px] max-w-[98px]">
                         {formatArabicDateTime(c.date)}
                       </td>
-                      <td className="px-2.5 py-3 font-semibold whitespace-nowrap">
+                      <td className="px-2 py-3 font-semibold whitespace-nowrap">
                         <div className="flex items-center gap-2">
                           {c.photo ? (
                             <img
@@ -350,7 +350,7 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
                             />
                           ) : null}
                           <div>
-                            <span className="max-w-[140px] truncate block">{c.name}</span>
+                            <span className="max-w-[122px] truncate block">{c.name}</span>
                             {family && (
                               <button
                                 type="button"
@@ -358,7 +358,7 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
                                 className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-bold text-[#8f6c1e] dark:text-[#e8cf8b] bg-[#f3f9fd] dark:bg-[#1b3042] px-1.5 py-0.5 rounded-md border border-[#c9a24b]/40 hover:border-[#c9a24b] cursor-pointer"
                               >
                                 <Users className="w-3 h-3 shrink-0" />
-                                <span className="truncate max-w-[125px]">
+                                <span className="truncate max-w-[110px]">
                                   {family.name}
                                   {role ? ` · ${formatFamilyRelationshipLabel(role)}` : ''}
                                 </span>
@@ -384,12 +384,12 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
                         </div>
                       </td>
                       <td
-                        className="px-2.5 py-3 text-right text-slate-700 dark:text-slate-300 font-mono-num text-xs whitespace-nowrap"
+                        className="px-2 py-3 text-right text-slate-700 dark:text-slate-300 font-mono-num text-[11px] whitespace-nowrap"
                         dir="ltr"
                       >
                         {c.phone || '—'}
                       </td>
-                      <td className="px-2.5 py-3 text-slate-700 dark:text-slate-300 max-w-[200px]">
+                      <td className="px-2 py-3 text-slate-700 dark:text-slate-300 max-w-[160px]">
                         <div className="truncate">
                           {[c.frame, c.lens].filter(Boolean).join(' · ') || '—'}
                         </div>
@@ -406,14 +406,14 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
                           )}
                         </div>
                       </td>
-                      <td className="px-2.5 py-3 tabular-nums font-medium whitespace-nowrap">
+                      <td className="px-1.5 py-3 tabular-nums font-medium whitespace-nowrap">
                         {c.total}
                       </td>
-                      <td className="px-2.5 py-3 tabular-nums font-semibold text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+                      <td className="px-1.5 py-3 tabular-nums font-semibold text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
                         {c.paid}
                       </td>
                       <td
-                        className={`px-2.5 py-3 tabular-nums font-semibold whitespace-nowrap ${
+                        className={`px-1.5 py-3 tabular-nums font-semibold whitespace-nowrap ${
                           rest > 0
                             ? 'text-rose-700 dark:text-rose-400'
                             : 'text-emerald-700 dark:text-emerald-400'
@@ -422,7 +422,7 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
                         {rest > 0 ? `${rest} ج` : 'خالص'}
                       </td>
                       <td
-                        className="px-2.5 py-3 text-center font-mono-num text-[11px] text-slate-700 dark:text-slate-300 whitespace-nowrap leading-snug"
+                        className="px-2 py-3 text-center font-mono-num text-[11px] text-slate-700 dark:text-slate-300 whitespace-nowrap leading-snug"
                         dir="ltr"
                       >
                         {hasReadingRx && (
@@ -464,7 +464,7 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
                           </div>
                         )}
                       </td>
-                      <td className="px-2.5 py-3 text-xs font-medium whitespace-nowrap">
+                      <td className="px-2 py-3 text-xs font-medium whitespace-nowrap">
                         <div className="space-y-1">
                           {c.delivered ? (
                             <span className="text-emerald-700 dark:text-emerald-400 font-bold">
@@ -475,7 +475,7 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
                               aria-label={`تغيير حالة ${c.name}`}
                               value={Math.max(0, Math.min(4, c.status || 0))}
                               onChange={(e) => onChangeStage(c.id, Number(e.target.value))}
-                              className={`min-h-[32px] px-2 py-1 rounded-lg border text-xs font-semibold bg-white dark:bg-[#0d1722] cursor-pointer focus:outline-none focus:border-[#c9a24b] ${
+                              className={`min-h-[32px] max-w-[126px] px-2 py-1 rounded-lg border text-xs font-semibold bg-white dark:bg-[#0d1722] cursor-pointer focus:outline-none focus:border-[#c9a24b] ${
                                 c.status === 4
                                   ? 'border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-400'
                                   : 'border-slate-200 dark:border-slate-700 text-[#8f6c1e] dark:text-[#e8cf8b]'
@@ -495,58 +495,65 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
                           )}
                         </div>
                       </td>
-                      <td className="px-2.5 py-3 whitespace-nowrap">
-                        <div className="flex items-center justify-end gap-1.5">
-                          {onOpenCustomerProfile && (
+                      <td className="lg-sticky-actions-col px-2 py-2.5 whitespace-nowrap">
+                        <div className="flex flex-col items-center gap-1.5 min-w-[122px]">
+                          <div className="flex items-center justify-center gap-1">
+                            {onOpenCustomerProfile && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenCustomerProfile(profileId, 'info')}
+                                aria-label={`ملف وعائلة ${c.name}`}
+                                title="الملف الشخصي والعائلة"
+                                className="min-h-[30px] min-w-[32px] px-2 rounded-xl border border-[#c9a24b]/50 bg-[#f3f9fd] dark:bg-[#1b3042] text-[#8f6c1e] dark:text-[#e8cf8b] hover:border-[#c9a24b] inline-flex items-center justify-center shadow-xs transition-all active:scale-[0.96] cursor-pointer"
+                              >
+                                <Users className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                             <button
                               type="button"
-                              onClick={() => onOpenCustomerProfile(profileId, 'info')}
-                              aria-label={`ملف وعائلة ${c.name}`}
-                              title="الملف الشخصي والعائلة"
-                              className="min-h-[36px] min-w-[36px] px-2 rounded-xl border border-[#c9a24b]/50 bg-[#f3f9fd] dark:bg-[#1b3042] text-[#8f6c1e] dark:text-[#e8cf8b] hover:border-[#c9a24b] inline-flex items-center justify-center shadow-xs transition-all active:scale-[0.96] cursor-pointer"
+                              onClick={() => onOpenInvoice(c)}
+                              aria-label={`فاتورة ${c.name}`}
+                              title="طباعة كاشير / حفظ صورة الوصل"
+                              className="min-h-[30px] min-w-[32px] px-2 rounded-xl border border-slate-200/80 dark:border-slate-700 bg-[#f3f9fd] dark:bg-[#1b3042] text-[#8f6c1e] dark:text-[#e8cf8b] hover:border-[#c9a24b] inline-flex items-center justify-center shadow-xs transition-all active:scale-[0.96] cursor-pointer"
                             >
-                              <Users className="w-4 h-4" />
+                              <Printer className="w-3.5 h-3.5" />
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => onOpenInvoice(c)}
-                            aria-label={`فاتورة ${c.name}`}
-                            title="طباعة كاشير / حفظ صورة الوصل"
-                            className="min-h-[36px] min-w-[36px] px-2 rounded-xl border border-slate-200/80 dark:border-slate-700 bg-[#f3f9fd] dark:bg-[#1b3042] text-[#8f6c1e] dark:text-[#e8cf8b] hover:border-[#c9a24b] inline-flex items-center justify-center shadow-xs transition-all active:scale-[0.96] cursor-pointer"
-                          >
-                            <Printer className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onOpenOrder(c)}
-                            aria-label={`متابعة وواتساب ${c.name}`}
-                            title="متابعة الطلب وواتساب"
-                            className="min-h-[36px] min-w-[36px] px-2 rounded-xl border border-sky-200/80 dark:border-slate-700 bg-[#e3f2fb] dark:bg-[#1b3042] text-[#8f6c1e] dark:text-[#e8cf8b] hover:border-[#c9a24b] inline-flex items-center justify-center shadow-xs transition-all active:scale-[0.96] cursor-pointer"
-                          >
-                            <Send className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onEditCustomer(c)}
-                            aria-label={`تعديل ${c.name}`}
-                            title="تعديل بيانات العميل"
-                            className="min-h-[36px] min-w-[36px] px-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:border-[#c9a24b] inline-flex items-center justify-center shadow-xs transition-all active:scale-[0.96] cursor-pointer"
-                          >
-                            <Edit3 className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteClick(c.id)}
-                            aria-label={isArmed ? `تأكيد حذف ${c.name}` : `حذف ${c.name}`}
-                            className={`min-h-[36px] min-w-[36px] px-2 rounded-xl text-xs font-semibold inline-flex items-center justify-center shadow-xs transition-all active:scale-[0.96] cursor-pointer ${
-                              isArmed
-                                ? 'bg-rose-600 text-white'
-                                : 'border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-400 hover:bg-rose-600 hover:text-white'
-                            }`}
-                          >
-                            {isArmed ? 'تأكيد الحذف؟' : <Trash2 className="w-4 h-4" />}
-                          </button>
+                            <button
+                              type="button"
+                              onClick={() => onOpenOrder(c)}
+                              aria-label={`متابعة وواتساب ${c.name}`}
+                              title="متابعة الطلب وواتساب"
+                              className="min-h-[30px] min-w-[32px] px-2 rounded-xl border border-sky-200/80 dark:border-slate-700 bg-[#e3f2fb] dark:bg-[#1b3042] text-[#8f6c1e] dark:text-[#e8cf8b] hover:border-[#c9a24b] inline-flex items-center justify-center shadow-xs transition-all active:scale-[0.96] cursor-pointer"
+                            >
+                              <Send className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                          <div className="flex items-center justify-center gap-1 w-full">
+                            <button
+                              type="button"
+                              onClick={() => onEditCustomer(c)}
+                              aria-label={`تعديل ${c.name}`}
+                              title="تعديل بيانات العميل"
+                              className="flex-1 min-h-[30px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-100 hover:border-[#c9a24b] text-[11px] font-bold inline-flex items-center justify-center gap-1 shadow-xs transition-all active:scale-[0.96] cursor-pointer"
+                            >
+                              <Edit3 className="w-3.5 h-3.5 shrink-0" />
+                              <span>تعديل</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteClick(c.id)}
+                              aria-label={isArmed ? `تأكيد حذف ${c.name}` : `حذف ${c.name}`}
+                              title={isArmed ? 'اضغط للتأكيد' : 'حذف العميل'}
+                              className={`flex-1 min-h-[30px] px-2.5 rounded-xl text-[11px] font-bold inline-flex items-center justify-center gap-1 shadow-xs transition-all active:scale-[0.96] cursor-pointer ${
+                                isArmed
+                                  ? 'bg-rose-600 text-white'
+                                  : 'border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-400 hover:bg-rose-600 hover:text-white'
+                              }`}
+                            >
+                              <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                              <span>{isArmed ? 'تأكيد؟' : 'حذف'}</span>
+                            </button>
+                          </div>
                         </div>
                       </td>
                     </tr>

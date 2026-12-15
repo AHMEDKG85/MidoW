@@ -4,7 +4,9 @@ import http from 'node:http';
 import path from 'node:path';
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
-import 'dotenv/config';
+import dotenv from 'dotenv';
+dotenv.config({ path: '.env.local' });
+dotenv.config();
 import ExcelJS from 'exceljs';
 import {
   authorizeTrackingSyncRequest,
@@ -454,6 +456,15 @@ async function startServer() {
       ok: true,
       service: 'mido-optics-dashboard',
       webhookSecretConfigured: Boolean(String(process.env.MIDO_SYNC_SECRET || '').trim()),
+      assistantConfigured: Boolean(
+        String(
+          process.env.GEMINI_API_KEY ||
+            process.env.GOOGLE_API_KEY ||
+            process.env.API_KEY ||
+            process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
+            '',
+        ).trim(),
+      ),
       pendingWebhookOrders: webhookOrders.length,
     });
   });

@@ -291,13 +291,13 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
             </header>
 
             {/* Details rows */}
-            <div className="space-y-1.5 pb-2.5 border-b border-dashed border-slate-400">
+            <div className="space-y-1.5 pb-2.5 border-b border-dashed border-slate-400 text-slate-900">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-slate-500">العميل:</span>
+                <span className="text-slate-600 font-semibold">العميل:</span>
                 <span className="font-bold text-slate-900 text-left">{activeRecord.name}</span>
               </div>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-slate-500">الهاتف:</span>
+                <span className="text-slate-600 font-semibold">الهاتف:</span>
                 <span className="font-mono-num font-semibold text-slate-900" dir="ltr">
                   {activeRecord.phone || '—'}
                 </span>
@@ -306,23 +306,23 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
               {repair ? (
                 <>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-slate-500">نوع النظارة:</span>
-                    <span className="font-semibold text-left">{repair.glassesType || '—'}</span>
+                    <span className="text-slate-600 font-semibold">نوع النظارة:</span>
+                    <span className="font-semibold text-slate-900 text-left">{repair.glassesType || '—'}</span>
                   </div>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-slate-500">نوع اللحام:</span>
-                    <span className="font-semibold text-left">{repair.weldingType || '—'}</span>
+                    <span className="text-slate-600 font-semibold">نوع اللحام:</span>
+                    <span className="font-semibold text-slate-900 text-left">{repair.weldingType || '—'}</span>
                   </div>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-slate-500">اسم المندوب:</span>
-                    <span className="font-semibold text-left">
+                    <span className="text-slate-600 font-semibold">اسم المندوب:</span>
+                    <span className="font-semibold text-slate-900 text-left">
                       {repair.representativeName || '—'}
                     </span>
                   </div>
                   {repair.notes && (
                     <div className="flex items-start justify-between gap-2">
-                      <span className="text-slate-500 shrink-0">ملاحظات:</span>
-                      <span className="font-medium text-left">{repair.notes}</span>
+                      <span className="text-slate-600 font-semibold shrink-0">ملاحظات:</span>
+                      <span className="font-medium text-slate-900 text-left">{repair.notes}</span>
                     </div>
                   )}
                 </>
@@ -331,7 +331,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                   <>
                     {customer.usageType && (
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-slate-500">الاستخدام:</span>
+                        <span className="text-slate-600 font-semibold">الاستخدام:</span>
                         <span className="font-bold text-slate-900">
                           {USAGE_TYPE_LABELS[customer.usageType]}
                         </span>
@@ -339,7 +339,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                     )}
                     {Array.isArray(customer.glassesItems) && customer.glassesItems.length > 1 ? (
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-slate-500">عدد النظارات:</span>
+                        <span className="text-slate-600 font-semibold">عدد النظارات:</span>
                         <span className="font-bold text-slate-900">
                           {customer.glassesItems.length} نظارات
                         </span>
@@ -347,12 +347,12 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                     ) : (
                       <>
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-slate-500">الشمبر:</span>
-                          <span className="font-semibold text-left">{customer.frame || '—'}</span>
+                          <span className="text-slate-600 font-semibold">الشمبر:</span>
+                          <span className="font-semibold text-slate-900 text-left">{customer.frame || '—'}</span>
                         </div>
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-slate-500">العدسات:</span>
-                          <span className="font-semibold text-left">{customer.lens || '—'}</span>
+                          <span className="text-slate-600 font-semibold">العدسات:</span>
+                          <span className="font-semibold text-slate-900 text-left">{customer.lens || '—'}</span>
                         </div>
                       </>
                     )}

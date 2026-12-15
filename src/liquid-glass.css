@@ -24,9 +24,14 @@
   .min-h-screen[class*="bg-"] { background-color: transparent !important; }
 
   /* glass cards */
-  :is(.bg-white,[class*="dark:bg-[#15232f]"]):is(.rounded-xl,.rounded-2xl,.rounded-3xl),
+  :is(.bg-white:not(.invoice-print-sheet),[class*="dark:bg-[#15232f]"]):is(.rounded-xl,.rounded-2xl,.rounded-3xl),
   :root.dark [class*="dark:bg-[#15232f]"] {
     background-color: var(--lg-surface); border-color: var(--lg-line); box-shadow: var(--lg-shadow); }
+  .invoice-print-sheet {
+    background-color: #ffffff !important; color: #0f172a !important;
+    border-color: #cbd5e1 !important;
+    box-shadow: 0 14px 36px -14px rgba(15,23,42,.38) !important; }
+  .invoice-print-sheet thead th { background-color: #f1f5f9 !important; color: #0f172a !important; }
   :is(.rounded-2xl,.rounded-3xl).border { border-radius: 1.6rem; }
   [class*="bg-[#f3f9fd]"]:not(.min-h-screen), :root.dark [class*="dark:bg-[#0d1722]"]:not(.min-h-screen),
   :root.dark :is([class*="dark:bg-[#101c28]"],[class*="dark:bg-[#192b3b]"],[class*="dark:bg-[#1b3042]"],[class*="dark:bg-[#1a2936]"],[class*="dark:bg-[#1f2c39]"]) {
@@ -147,6 +152,7 @@
 
   /* tables, icons, page entry */
   thead th { background-color: var(--lg-inset); }
+  .invoice-print-sheet thead th { background-color: #f1f5f9 !important; color: #0f172a !important; }
   tbody tr { transition: background-color .15s; }
   tbody tr:hover { background-color: var(--lg-inset); }
   .lucide { stroke-width: 1.8; }
@@ -328,16 +334,68 @@
   :root .lg-customer-card :is(.lg-tile, button:not(.lg-gold-glass), select:not(:focus-visible)) {
     border: 1px solid rgba(255,255,255,.9); border-radius: 1.1rem;
     box-shadow: inset 0 1.5px 1px rgba(255,255,255,.9), inset 0 -1px 2px rgba(255,255,255,.5), 0 6px 14px -10px rgba(20,40,80,.4); }
-  :root .lg-customer-card :is(.lg-tile, button:not(.lg-gold-glass)) {
+  :root .lg-customer-card :is(.lg-tile, button:not(.lg-gold-glass):not([class*="bg-emerald"])) {
     background-image: linear-gradient(180deg, rgba(255,255,255,.55), rgba(255,255,255,.08) 50%, rgba(255,255,255,.25)); }
   :root.dark .lg-customer-card :is(.lg-tile, button:not(.lg-gold-glass), select:not(:focus-visible)) {
     border-color: rgba(255,255,255,.2);
     box-shadow: inset 0 1.5px 1px rgba(255,255,255,.24), inset 0 -1px 2px rgba(255,255,255,.1), 0 8px 16px -10px rgba(0,0,0,.65); }
-  :root.dark .lg-customer-card :is(.lg-tile, button:not(.lg-gold-glass)) {
+  :root.dark .lg-customer-card :is(.lg-tile, button:not(.lg-gold-glass):not([class*="bg-emerald"])) {
     background-image: linear-gradient(180deg, rgba(255,255,255,.13), rgba(255,255,255,.01) 52%, rgba(255,255,255,.06)); }
 
   @media (prefers-reduced-transparency: reduce) {
     :root article.lg-customer-card, :root.dark article.lg-customer-card { background: var(--lg-bg); }
+  }
+
+  /* نافذة المساعد الذكي: زجاج مصنفر عالي التغطية حتى لا يشفّ الكلام تحتها */
+  :root article.lg-customer-card.lg-assistant-dialog {
+    background: radial-gradient(75% 42% at 100% 0, rgba(95,180,255,.16), transparent 68%),
+      radial-gradient(75% 42% at 0 100%, rgba(255,190,115,.14), transparent 68%),
+      linear-gradient(165deg, rgba(255,255,255,.96), rgba(244,248,255,.94) 55%, rgba(252,253,255,.96)) !important;
+    background-color: rgba(248,251,255,.96) !important;
+    border-color: rgba(255,255,255,.92) !important;
+    -webkit-backdrop-filter: blur(30px) saturate(190%);
+    backdrop-filter: blur(30px) saturate(190%);
+  }
+  :root.dark article.lg-customer-card.lg-assistant-dialog {
+    background: radial-gradient(75% 42% at 100% 0, rgba(80,150,255,.18), transparent 68%),
+      radial-gradient(75% 42% at 0 100%, rgb(var(--t-accent-rgb) / .14), transparent 68%),
+      linear-gradient(165deg, rgba(20,33,56,.95), rgba(11,20,36,.96) 55%, rgba(16,28,48,.95)) !important;
+    background-color: rgba(13,22,40,.96) !important;
+    border-color: rgba(195,220,255,.26) !important;
+    -webkit-backdrop-filter: blur(30px) saturate(190%);
+    backdrop-filter: blur(30px) saturate(190%);
+  }
+
+  /* تثبيت عمود الإجراءات في جدول الكمبيوتر حتى لا يختفي زر التعديل والحذف عند التمرير */
+  :root th.lg-sticky-actions-col,
+  :root td.lg-sticky-actions-col {
+    position: sticky;
+    inset-inline-end: 0;
+    z-index: 2;
+    box-shadow: inset -1px 0 0 rgba(148,163,184,.22), 6px 0 14px -8px rgba(15,23,42,.22);
+  }
+  :root th.lg-sticky-actions-col {
+    z-index: 3;
+    background-color: #e2effa !important;
+  }
+  :root.dark th.lg-sticky-actions-col {
+    background-color: #14253b !important;
+    box-shadow: inset -1px 0 0 rgba(190,212,255,.16), 8px 0 16px -8px rgba(0,0,0,.6);
+  }
+  :root td.lg-sticky-actions-col {
+    background-color: rgba(249,252,255,.97) !important;
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+  }
+  :root tr:hover > td.lg-sticky-actions-col {
+    background-color: #eef6fd !important;
+  }
+  :root.dark td.lg-sticky-actions-col {
+    background-color: rgba(13,22,38,.96) !important;
+    box-shadow: inset -1px 0 0 rgba(190,212,255,.14), 8px 0 16px -8px rgba(0,0,0,.6);
+  }
+  :root.dark tr:hover > td.lg-sticky-actions-col {
+    background-color: #162842 !important;
   }
 }
 

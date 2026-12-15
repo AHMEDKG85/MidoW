@@ -1,51 +1,222 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Check, Copy, Send, Sparkles, Trash2, X } from 'lucide-react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  Check,
+  Copy,
+  FileText,
+  Link2,
+  MessageCircle,
+  Navigation,
+  Plus,
+  Send,
+  Sparkles,
+  Trash2,
+  Wrench,
+  X,
+  Zap,
+} from 'lucide-react';
+import type {
+  AssistantActionType,
+  AssistantSuggestedAction,
+  AssistantWhatsappDraft,
+} from '../../server/assistantService';
+import type { InvVariant } from '../inventory/types';
 import { auth } from '../lib/firebase';
-import type { CustomerRecord, RepairRecord } from '../types/optics';
+import type {
+  CustomerRecord,
+  NavPage,
+  OrderFeedbackRecord,
+  PriceItem,
+  RepairRecord,
+  ShopSettings,
+} from '../types/optics';
+import { ORDER_STAGES } from '../types/optics';
 import { buildAssistantContext } from '../utils/assistantContext';
+import {
+  buildRepairTrackingUrl,
+  formatEgyptianWhatsAppPhone,
+  resolveCustomerTrackingUrl,
+} from '../utils/optics';
+import { deriveTrackingCode, sanitizeTrackingPin } from '../utils/trackingSync';
+import { animateGenieMenu } from './lensEffect';
 
 interface AssistantPanelProps {
   shopName: string;
   customers: CustomerRecord[];
   repairs: RepairRecord[];
+  priceItems: PriceItem[];
+  variants: InvVariant[];
+  lowStockAlerts: InvVariant[];
+  orderFeedbacks: OrderFeedbackRecord[];
+  settings: ShopSettings;
+  onNavigate: (page: NavPage) => void;
+  onAddCustomer: () => void;
+  onAddRepair: () => void;
+  onOpenOrder: (customerId: string) => void;
+  onOpenInvoice: (target: { customerId?: string; repairId?: string }) => void;
+  onAdvanceStage: (customerId: string, nextStage: number) => void;
+  onToast: (msg: string) => void;
 }
 
 interface ChatMessage {
   role: 'user' | 'assistant';
   text: string;
+  whatsappDrafts?: AssistantWhatsappDraft[];
+  suggestedActions?: AssistantSuggestedAction[];
 }
 
 const SUGGESTIONS = [
-  'لخّصلي حالة الطلبات النهارده',
-  'مين اتأخر عن موعد التسليم؟',
-  'اكتبلي رسالة واتساب للعملاء اللي عليهم باقي',
-  'Explain progressive lenses to a customer',
+  'لخّصلي الشغل النهارده والطلبات المتأخرة',
+  'جهّزلي رسائل واتساب للنظارات الجاهزة للاستلام',
+  'مين عليه باقي وجهّز رسائل تذكير واتساب',
+  'حالة نواقص المخزون والأسعار',
 ];
 
-export const AssistantPanel: React.FC<AssistantPanelProps> = ({ shopName, customers, repairs }) => {
+function buildActionIcon(type: AssistantActionType) {
+  switch (type) {
+    case 'open_add_customer':
+      return <Plus className="w-3.5 h-3.5 shrink-0" />;
+    case 'open_add_repair':
+      return <Wrench className="w-3.5 h-3.5 shrink-0" />;
+    case 'open_invoice':
+      return <FileText className="w-3.5 h-3.5 shrink-0" />;
+    case 'advance_stage':
+      return <Zap className="w-3.5 h-3.5 shrink-0" />;
+    case 'navigate':
+    case 'open_order':
+    default:
+      return <Navigation className="w-3.5 h-3.5 shrink-0" />;
+  }
+}
+
+export const AssistantPanel: React.FC<AssistantPanelProps> = ({
+  shopName,
+  customers,
+  repairs,
+  priceItems,
+  variants,
+  lowStockAlerts,
+  orderFeedbacks,
+  settings,
+  onNavigate,
+  onAddCustomer,
+  onAddRepair,
+  onOpenOrder,
+  onOpenInvoice,
+  onAdvanceStage,
+  onToast,
+}) => {
   const [open, setOpen] = useState(false);
+  const [closing, setClosing] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [draftEdits, setDraftEdits] = useState<Record<string, string>>({});
+  const [executedActions, setExecutedActions] = useState<Record<string, boolean>>({});
+  const [selectedTargetKey, setSelectedTargetKey] = useState<string>('');
+
   const endRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const panelRef = useRef<HTMLElement | null>(null);
+  const fabRef = useRef<HTMLButtonElement | null>(null);
+  const genieAnimRef = useRef<Animation | null>(null);
+  const closeTimerRef = useRef<number | null>(null);
+
+  const panelRendered = open || closing;
+
+  const targetOptions = useMemo(() => {
+    const activeCust = customers.filter((c) => !c.delivered).slice(0, 40);
+    const recentDone = customers.filter((c) => c.delivered).slice(0, 10);
+    const activeRep = repairs.filter((r) => !r.delivered).slice(0, 25);
+    return { activeCust, recentDone, activeRep };
+  }, [customers, repairs]);
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    if (open) {
+      endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    }
   }, [messages, loading, open]);
+
+  const requestOpen = () => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    genieAnimRef.current?.cancel();
+    genieAnimRef.current = null;
+    setClosing(false);
+    setOpen(true);
+  };
+
+  const requestClose = () => {
+    if (!open || closing) return;
+    if (
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ) {
+      setOpen(false);
+      setClosing(false);
+      return;
+    }
+    setOpen(false);
+    setClosing(true);
+    genieAnimRef.current?.cancel();
+    genieAnimRef.current = null;
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    const finish = () => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+      setClosing(false);
+    };
+    const el = panelRef.current;
+    if (el) {
+      const anim = animateGenieMenu(el, fabRef.current, 'close');
+      if (anim) {
+        genieAnimRef.current = anim;
+        anim.onfinish = () => {
+          if (genieAnimRef.current === anim) genieAnimRef.current = null;
+          finish();
+        };
+      }
+    }
+    closeTimerRef.current = window.setTimeout(finish, 460);
+  };
+
+  useLayoutEffect(() => {
+    if (!open || !panelRef.current) return;
+    genieAnimRef.current?.cancel();
+    const anim = animateGenieMenu(panelRef.current, fabRef.current, 'open');
+    genieAnimRef.current = anim;
+    if (anim) {
+      anim.onfinish = () => {
+        if (genieAnimRef.current === anim) genieAnimRef.current = null;
+      };
+    }
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key === 'Escape') requestClose();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [open]);
+  }, [open, closing]);
 
-  useEffect(() => () => abortRef.current?.abort(), []);
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+      genieAnimRef.current?.cancel();
+      if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current);
+    };
+  }, []);
 
   const send = async (raw: string) => {
     const text = raw.trim();
@@ -63,20 +234,43 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({ shopName, custom
       const idToken = await auth.currentUser?.getIdToken();
       if (idToken) headers.Authorization = `Bearer ${idToken}`;
 
+      const context = buildAssistantContext(shopName, customers, repairs, {
+        priceItems,
+        variants,
+        lowStockAlerts,
+        orderFeedbacks,
+      });
+
       const res = await fetch('/api/assistant/chat', {
         method: 'POST',
         headers,
         signal: controller.signal,
         body: JSON.stringify({
-          messages: next.slice(-12),
-          context: buildAssistantContext(shopName, customers, repairs),
+          messages: next.slice(-12).map((m) => ({ role: m.role, text: m.text })),
+          context,
         }),
       });
-      const data = (await res.json().catch(() => null)) as { ok?: boolean; reply?: string; error?: string } | null;
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        reply?: string;
+        whatsappDrafts?: AssistantWhatsappDraft[];
+        suggestedActions?: AssistantSuggestedAction[];
+        error?: string;
+      } | null;
+
       if (!res.ok || !data?.ok || !data.reply) {
         throw new Error(data?.error || 'تعذر الوصول للمساعد حالياً.');
       }
-      setMessages((prev) => [...prev, { role: 'assistant', text: data.reply as string }]);
+
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: 'assistant',
+          text: data.reply as string,
+          whatsappDrafts: Array.isArray(data.whatsappDrafts) ? data.whatsappDrafts : [],
+          suggestedActions: Array.isArray(data.suggestedActions) ? data.suggestedActions : [],
+        },
+      ]);
     } catch (err) {
       if ((err as Error).name === 'AbortError') return;
       setError(err instanceof Error ? err.message : 'حصل خطأ غير متوقع.');
@@ -85,11 +279,151 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({ shopName, custom
     }
   };
 
-  const copy = async (text: string, index: number) => {
+  const handleSummarizeForSelectedWhatsApp = () => {
+    if (loading) return;
+    if (!selectedTargetKey) {
+      setInput('لخّص الكلام ده لرسالة واتساب مختصرة ومرتبة:\n');
+      inputRef.current?.focus();
+      return;
+    }
+    const [kind, id] = selectedTargetKey.split(':');
+    if (kind === 'c') {
+      const cust = customers.find((c) => c.id === id);
+      if (cust) {
+        void send(
+          `لخّصلي حالة طلب العميل "${cust.name}" ([id:${cust.id}]) واكتبلي رسالة واتساب قصيرة ومرتبة تشمل الحالة وموعد التسليم والمتبقي لإرسالها مباشرة للعميل.`,
+        );
+      }
+    } else if (kind === 'r') {
+      const rep = repairs.find((r) => r.id === id);
+      if (rep) {
+        void send(
+          `لخّصلي حالة تصليح العميل "${rep.name}" ([id:${rep.id}]) واكتبلي رسالة واتساب قصيرة ومرتبة لإرسالها مباشرة للعميل.`,
+        );
+      }
+    }
+  };
+
+  const resolveDraftTarget = (draft: AssistantWhatsappDraft) => {
+    const cleanName = draft.customerName.trim().toLowerCase();
+    if (draft.targetType === 'repair') {
+      const rep =
+        repairs.find((r) => draft.recordId && r.id === draft.recordId) ||
+        (cleanName ? repairs.find((r) => r.name.trim().toLowerCase() === cleanName) : undefined);
+      if (rep) {
+        const trackingUrl = buildRepairTrackingUrl(
+          window.location.origin,
+          window.location.pathname,
+          rep.tok,
+          settings.publicBaseUrl,
+        );
+        return { phone: rep.phone, label: rep.name, trackingUrl, code: '', pin: '' };
+      }
+    }
+
+    const cust =
+      customers.find((c) => draft.recordId && c.id === draft.recordId) ||
+      (cleanName ? customers.find((c) => c.name.trim().toLowerCase() === cleanName) : undefined);
+    if (cust) {
+      const trackingUrl = resolveCustomerTrackingUrl({
+        origin: window.location.origin,
+        pathname: window.location.pathname,
+        customer: cust,
+        publicBaseUrl: settings.publicBaseUrl,
+        trackingPortalUrl: settings.trackingPortalUrl,
+      });
+      const code = deriveTrackingCode(cust);
+      const pin = sanitizeTrackingPin(cust.trackingPin);
+      return { phone: cust.phone, label: cust.name, trackingUrl, code, pin };
+    }
+
+    const repFallback =
+      repairs.find((r) => draft.recordId && r.id === draft.recordId) ||
+      (cleanName ? repairs.find((r) => r.name.trim().toLowerCase() === cleanName) : undefined);
+    if (repFallback) {
+      const trackingUrl = buildRepairTrackingUrl(
+        window.location.origin,
+        window.location.pathname,
+        repFallback.tok,
+        settings.publicBaseUrl,
+      );
+      return { phone: repFallback.phone, label: repFallback.name, trackingUrl, code: '', pin: '' };
+    }
+
+    return { phone: '', label: draft.customerName || '', trackingUrl: '', code: '', pin: '' };
+  };
+
+  const appendTrackingToDraft = (draftKey: string, currentText: string, target: ReturnType<typeof resolveDraftTarget>) => {
+    if (!target.trackingUrl) return;
+    if (currentText.includes(target.trackingUrl)) {
+      onToast('رابط المتابعة مضاف بالفعل في الرسالة');
+      return;
+    }
+    const extraLines = [
+      target.code ? `رمز الطلب: ${target.code}` : '',
+      target.pin ? `رمز الدخول (PIN): ${target.pin}` : '',
+      `رابط المتابعة:\n${target.trackingUrl}`,
+    ].filter(Boolean);
+    setDraftEdits((prev) => ({
+      ...prev,
+      [draftKey]: `${currentText.trim()}\n\n${extraLines.join('\n')}`,
+    }));
+    onToast('تمت إضافة رابط المتابعة للرسالة');
+  };
+
+  const executeSuggestedAction = (actionKey: string, action: AssistantSuggestedAction) => {
+    switch (action.type) {
+      case 'open_add_customer':
+        requestClose();
+        onAddCustomer();
+        break;
+      case 'open_add_repair':
+        requestClose();
+        onAddRepair();
+        break;
+      case 'open_order':
+        if (customers.some((c) => c.id === action.recordId)) {
+          requestClose();
+          onOpenOrder(action.recordId);
+        } else {
+          onToast('لم يتم العثور على هذا الطلب');
+        }
+        break;
+      case 'open_invoice':
+        if (customers.some((c) => c.id === action.recordId)) {
+          requestClose();
+          onOpenInvoice({ customerId: action.recordId });
+        } else if (repairs.some((r) => r.id === action.recordId)) {
+          requestClose();
+          onOpenInvoice({ repairId: action.recordId });
+        } else {
+          onToast('لم يتم العثور على الفاتورة المطلوبة');
+        }
+        break;
+      case 'advance_stage':
+        if (customers.some((c) => c.id === action.recordId)) {
+          onAdvanceStage(action.recordId, action.nextStage);
+          setExecutedActions((prev) => ({ ...prev, [actionKey]: true }));
+          const stageLabel = ORDER_STAGES[action.nextStage] ?? '';
+          if (stageLabel) onToast(`تم تحديث المرحلة إلى: ${stageLabel}`);
+        } else {
+          onToast('لم يتم العثور على العميل لتحديث مرحلته');
+        }
+        break;
+      case 'navigate':
+        if (action.targetPage) {
+          requestClose();
+          onNavigate(action.targetPage as NavPage);
+        }
+        break;
+    }
+  };
+
+  const copy = async (text: string, key: string) => {
     try {
       await navigator.clipboard.writeText(text);
-      setCopiedIndex(index);
-      window.setTimeout(() => setCopiedIndex((i) => (i === index ? null : i)), 1500);
+      setCopiedKey(key);
+      window.setTimeout(() => setCopiedKey((k) => (k === key ? null : k)), 1500);
     } catch {
       // الحافظة غير متاحة
     }
@@ -98,37 +432,48 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({ shopName, custom
   const clear = () => {
     abortRef.current?.abort();
     setMessages([]);
+    setDraftEdits({});
+    setExecutedActions({});
     setError('');
     setLoading(false);
   };
 
   return (
     <>
-      {!open && (
+      {!panelRendered && (
         <button
+          ref={fabRef}
           type="button"
-          onClick={() => setOpen(true)}
+          onClick={requestOpen}
           aria-label="فتح المساعد الذكي"
-          className="fixed z-40 left-4 bottom-[calc(92px+env(safe-area-inset-bottom,0px))] md:bottom-6 w-14 h-14 rounded-full border border-white/60 bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white grid place-items-center shadow-lg active:scale-95 transition-transform cursor-pointer print:hidden"
+          className="lg-gold-glass fixed z-40 left-3.5 bottom-[calc(86px+env(safe-area-inset-bottom,0px))] md:left-6 md:bottom-6 min-h-[48px] px-4 py-2.5 rounded-full border border-white/70 bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white inline-flex items-center gap-2 shadow-xl active:scale-95 transition-transform cursor-pointer print:hidden"
         >
-          <Sparkles className="w-6 h-6" />
+          <Sparkles className="w-5 h-5 shrink-0" />
+          <span className="text-xs sm:text-sm font-extrabold whitespace-nowrap">مساعد AI</span>
         </button>
       )}
 
-      {open && (
+      {panelRendered && (
         <div className="fixed inset-0 z-[60] print:hidden" role="dialog" aria-modal="true" aria-label="المساعد الذكي">
-          <div className="absolute inset-0 bg-black/40" onClick={() => setOpen(false)} aria-hidden="true" />
+          <div
+            className={`lg-genie-backdrop ${closing ? 'is-closing' : ''} absolute inset-0 bg-slate-950/55 backdrop-blur-[2px]`}
+            onClick={requestClose}
+            aria-hidden="true"
+          />
           <article
-            className="lg-customer-card absolute inset-x-2 bottom-2 top-16 md:inset-x-auto md:left-6 md:bottom-6 md:top-auto md:w-[420px] md:h-[640px] md:max-h-[85vh] flex flex-col rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#15232f] overflow-hidden"
+            ref={panelRef}
+            className="lg-customer-card lg-assistant-dialog lg-genie-dialog absolute inset-x-2 bottom-2 top-14 md:inset-x-auto md:left-6 md:bottom-6 md:top-auto md:w-[440px] md:h-[670px] md:max-h-[86vh] flex flex-col rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#15232f] overflow-hidden shadow-2xl"
           >
             <header className="flex items-center justify-between gap-2 px-4 py-3 border-b border-slate-200/70 dark:border-slate-700/60">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="w-9 h-9 rounded-full bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white grid place-items-center shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="lg-gold-glass w-9 h-9 rounded-full bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white grid place-items-center shrink-0">
                   <Sparkles className="w-5 h-5" />
                 </span>
                 <div className="min-w-0">
-                  <h2 className="text-sm font-extrabold leading-tight">مساعد ميدو · Mido Assistant</h2>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">عربي / English</p>
+                  <h2 className="text-sm font-extrabold leading-tight truncate">مساعد ميدو الذكي</h2>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                    ملخصات الشغل + تلخيص وإرسال واتساب مباشرة
+                  </p>
                 </div>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
@@ -144,7 +489,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({ shopName, custom
                 )}
                 <button
                   type="button"
-                  onClick={() => setOpen(false)}
+                  onClick={requestClose}
                   aria-label="إغلاق"
                   className="w-9 h-9 rounded-full border border-slate-200 dark:border-slate-700 grid place-items-center text-slate-600 dark:text-slate-300 cursor-pointer"
                 >
@@ -153,13 +498,59 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({ shopName, custom
               </div>
             </header>
 
+            {/* شريط سريع لتلخيص حالة عميل/تصليح وإرساله واتساب */}
+            <div className="px-3.5 py-2.5 border-b border-slate-200/70 dark:border-slate-700/60 bg-slate-100/85 dark:bg-slate-900/60 flex items-center gap-2">
+              <select
+                value={selectedTargetKey}
+                onChange={(e) => setSelectedTargetKey(e.target.value)}
+                aria-label="اختيار عميل لتلخيص رسالته عبر واتساب"
+                className="flex-1 min-w-0 min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#101c28] text-xs font-semibold text-slate-800 dark:text-slate-100"
+              >
+                <option value="">تلخيص كلام عام لواتساب (الصق النص تحت)...</option>
+                {targetOptions.activeCust.length > 0 && (
+                  <optgroup label="الطلبات النشطة">
+                    {targetOptions.activeCust.map((c) => (
+                      <option key={c.id} value={`c:${c.id}`}>
+                        {c.name} — {ORDER_STAGES[c.status] ?? ''}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {targetOptions.activeRep.length > 0 && (
+                  <optgroup label="التصليحات النشطة">
+                    {targetOptions.activeRep.map((r) => (
+                      <option key={r.id} value={`r:${r.id}`}>
+                        تصليح: {r.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {targetOptions.recentDone.length > 0 && (
+                  <optgroup label="مُسلّم حديثاً">
+                    {targetOptions.recentDone.map((c) => (
+                      <option key={c.id} value={`c:${c.id}`}>
+                        {c.name} (مُسلّم)
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+              </select>
+              <button
+                type="button"
+                disabled={loading}
+                onClick={handleSummarizeForSelectedWhatsApp}
+                className="min-h-[40px] px-3 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50"
+              >
+                <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                <span>لخّص لواتساب</span>
+              </button>
+            </div>
+
             <div className="flex-1 overflow-y-auto px-3.5 py-3 space-y-3">
               {messages.length === 0 && (
-                <div className="space-y-3">
-                  <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed" dir="auto">
-                    أهلاً! اسألني عن الطلبات والتصليحات والمواعيد والأرصدة، أو خليني أكتبلك رسائل واتساب للعملاء.
-                    <br />
-                    Hi! Ask me about orders, repairs, balances, or lens questions in Arabic or English.
+                <div className="space-y-3 lg-reveal">
+                  <p className="text-sm text-slate-700 dark:text-slate-200 leading-relaxed" dir="auto">
+                    أهلاً! أنا معاك في إدارة المحل: أقدر ألخصلك طلبات اليوم، النواقص، الأرصدة، أنفذ معاك خطوات سريعة، وألخصلك أي رسالة وتبعتها على واتساب بضغطة واحدة.
                   </p>
                   <div className="flex flex-wrap gap-2">
                     {SUGGESTIONS.map((s) => (
@@ -168,7 +559,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({ shopName, custom
                         type="button"
                         onClick={() => void send(s)}
                         dir="auto"
-                        className="lg-tile px-3 py-2 rounded-full border border-slate-200 dark:border-slate-700 text-xs font-semibold text-[#8f6c1e] dark:text-[#e8cf8b] hover:border-[#c9a24b] cursor-pointer text-start"
+                        className="lg-tile px-3 py-2 rounded-full border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-800/80 text-xs font-semibold text-[#8f6c1e] dark:text-[#e8cf8b] hover:border-[#c9a24b] cursor-pointer text-start"
                       >
                         {s}
                       </button>
@@ -178,12 +569,12 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({ shopName, custom
               )}
 
               {messages.map((m, i) => (
-                <div key={i} className={`flex ${m.role === 'user' ? 'justify-start' : 'justify-end'}`}>
+                <div key={i} className={`flex flex-col ${m.role === 'user' ? 'items-start' : 'items-end'} gap-2`}>
                   <div
-                    className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed whitespace-pre-wrap break-words ${
+                    className={`max-w-[92%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed whitespace-pre-wrap break-words ${
                       m.role === 'user'
-                        ? 'bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white'
-                        : 'lg-tile border border-slate-200 dark:border-slate-700 bg-[#f3f9fd] dark:bg-[#1b3042]/70'
+                        ? 'bg-gradient-to-br from-[#c9a24b] to-[#a8832f] text-white border border-white/25 shadow-sm [text-shadow:0_1px_2px_rgba(0,0,0,0.35)] font-medium'
+                        : 'lg-tile border border-slate-200 dark:border-slate-700 bg-[#f3f9fd] dark:bg-[#1b3042]/90 text-slate-900 dark:text-slate-100'
                     }`}
                     dir="auto"
                   >
@@ -191,15 +582,131 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({ shopName, custom
                     {m.role === 'assistant' && (
                       <button
                         type="button"
-                        onClick={() => void copy(m.text, i)}
+                        onClick={() => void copy(m.text, `msg:${i}`)}
                         aria-label="نسخ الرد"
                         className="mt-2 flex items-center gap-1 text-[11px] font-semibold text-[#8f6c1e] dark:text-[#e8cf8b] cursor-pointer"
                       >
-                        {copiedIndex === i ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                        <span>{copiedIndex === i ? 'تم النسخ' : 'نسخ'}</span>
+                        {copiedKey === `msg:${i}` ? (
+                          <Check className="w-3.5 h-3.5" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                        <span>{copiedKey === `msg:${i}` ? 'تم النسخ' : 'نسخ الرد'}</span>
                       </button>
                     )}
                   </div>
+
+                  {/* بطاقات ملخصات واتساب الجاهزة للإرسال المباشر */}
+                  {m.role === 'assistant' &&
+                    m.whatsappDrafts &&
+                    m.whatsappDrafts.length > 0 && (
+                      <div className="w-full max-w-[96%] space-y-2 lg-reveal">
+                        {m.whatsappDrafts.map((draft, dIdx) => {
+                          const draftKey = `wa:${i}:${dIdx}`;
+                          const currentMessage = draftEdits[draftKey] ?? draft.message;
+                          const target = resolveDraftTarget(draft);
+                          const waPhone = target.phone
+                            ? formatEgyptianWhatsAppPhone(target.phone)
+                            : '';
+                          const waUrl = waPhone
+                            ? `https://wa.me/${waPhone}?text=${encodeURIComponent(currentMessage)}`
+                            : `https://wa.me/?text=${encodeURIComponent(currentMessage)}`;
+
+                          return (
+                            <div
+                              key={draftKey}
+                              className="rounded-2xl border border-emerald-300/80 dark:border-emerald-700/70 bg-emerald-50/75 dark:bg-emerald-950/35 p-3 space-y-2"
+                            >
+                              <div className="flex items-center justify-between gap-2 text-xs font-extrabold text-emerald-900 dark:text-emerald-200">
+                                <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                                  <MessageCircle className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                                  <span className="truncate">
+                                    {draft.title}
+                                    {target.label ? ` · ${target.label}` : ''}
+                                  </span>
+                                </span>
+                                {target.phone && (
+                                  <span dir="ltr" className="font-mono-num text-[11px] opacity-80 shrink-0">
+                                    {target.phone}
+                                  </span>
+                                )}
+                              </div>
+
+                              <textarea
+                                value={currentMessage}
+                                onChange={(e) =>
+                                  setDraftEdits((prev) => ({ ...prev, [draftKey]: e.target.value }))
+                                }
+                                rows={3}
+                                dir="auto"
+                                aria-label={`نص رسالة واتساب لـ ${target.label || draft.title}`}
+                                className="w-full px-3 py-2 rounded-xl border border-emerald-200 dark:border-emerald-800/80 bg-white dark:bg-[#0d1722] text-xs leading-relaxed text-slate-900 dark:text-slate-100 resize-y"
+                              />
+
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <a
+                                  href={waUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="min-h-[38px] px-3.5 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+                                >
+                                  <MessageCircle className="w-3.5 h-3.5" />
+                                  <span>{waPhone ? 'إرسال واتساب' : 'اختيار جهة وإرسال'}</span>
+                                </a>
+
+                                <button
+                                  type="button"
+                                  onClick={() => void copy(currentMessage, draftKey)}
+                                  className="min-h-[38px] px-3 py-1.5 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  {copiedKey === draftKey ? (
+                                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                  ) : (
+                                    <Copy className="w-3.5 h-3.5" />
+                                  )}
+                                  <span>{copiedKey === draftKey ? 'تم النسخ' : 'نسخ'}</span>
+                                </button>
+
+                                {target.trackingUrl && !currentMessage.includes(target.trackingUrl) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => appendTrackingToDraft(draftKey, currentMessage, target)}
+                                    className="min-h-[38px] px-3 py-1.5 rounded-full border border-[#c9a24b]/50 bg-[#f9f3e3] dark:bg-[#232018] text-[#8f6c1e] dark:text-[#e8cf8b] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <Link2 className="w-3.5 h-3.5" />
+                                    <span>+ رابط المتابعة</span>
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                  {/* أزرار تنفيذ خطوات العمل مباشرة */}
+                  {m.role === 'assistant' &&
+                    m.suggestedActions &&
+                    m.suggestedActions.length > 0 && (
+                      <div className="w-full max-w-[96%] flex flex-wrap justify-end gap-1.5 lg-reveal">
+                        {m.suggestedActions.map((act, aIdx) => {
+                          const actionKey = `act:${i}:${aIdx}`;
+                          const done = Boolean(executedActions[actionKey]);
+                          return (
+                            <button
+                              key={actionKey}
+                              type="button"
+                              disabled={done}
+                              onClick={() => executeSuggestedAction(actionKey, act)}
+                              className="min-h-[38px] px-3 py-1.5 rounded-full border border-[#c9a24b]/60 bg-[#f9f3e3] dark:bg-[#262116] text-[#8f6c1e] dark:text-[#e8cf8b] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-65"
+                            >
+                              {done ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : buildActionIcon(act.type)}
+                              <span>{done ? `تم: ${act.label}` : act.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                 </div>
               ))}
 
@@ -233,6 +740,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({ shopName, custom
               className="flex items-end gap-2 px-3 py-3 border-t border-slate-200/70 dark:border-slate-700/60"
             >
               <textarea
+                ref={inputRef}
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => {
@@ -244,7 +752,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({ shopName, custom
                 rows={1}
                 dir="auto"
                 maxLength={2000}
-                placeholder="اكتب سؤالك... / Ask anything..."
+                placeholder="اسأل عن الشغل أو الصق كلام لتلخيصه لواتساب..."
                 aria-label="رسالتك للمساعد"
                 className="flex-1 min-h-[44px] max-h-32 resize-none px-4 py-2.5 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] text-sm focus:outline-none focus:border-[#c9a24b]"
               />
@@ -252,7 +760,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({ shopName, custom
                 type="submit"
                 disabled={loading || !input.trim()}
                 aria-label="إرسال"
-                className="w-11 h-11 rounded-full bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white grid place-items-center shrink-0 disabled:opacity-50 cursor-pointer"
+                className="lg-gold-glass w-11 h-11 rounded-full bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white grid place-items-center shrink-0 disabled:opacity-50 cursor-pointer"
               >
                 <Send className="w-5 h-5 -scale-x-100" />
               </button>
