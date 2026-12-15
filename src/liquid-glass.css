@@ -5,15 +5,15 @@
     --lg-surface: rgba(255,255,255,.66); --lg-raised: rgba(255,255,255,.86);
     --lg-inset: rgba(225,235,249,.6); --lg-line: rgba(255,255,255,.85); --lg-edge: rgba(30,58,100,.13);
     --lg-shadow: inset 0 1px 0 rgba(255,255,255,.9), 0 10px 30px -14px rgba(30,58,100,.28);
-    --lg-gold: #b08a35; --lg-spring: cubic-bezier(.34,1.45,.5,1);
-    --lg-a1: rgba(78,132,220,.22); --lg-a2: rgba(201,162,75,.18);
+    --lg-gold: var(--t-gold); --lg-spring: cubic-bezier(.34,1.45,.5,1);
+    --lg-a1: rgb(var(--t-a1-rgb) / .22); --lg-a2: rgb(var(--t-a2-rgb) / .18);
   }
   :root.dark {
     --lg-bg: #070d1a; --lg-ink: #eef2fa;
     --lg-surface: rgba(30,47,79,.5); --lg-raised: rgba(21,33,58,.86);
     --lg-inset: rgba(10,18,34,.55); --lg-line: rgba(190,212,255,.13); --lg-edge: rgba(190,212,255,.16);
     --lg-shadow: inset 0 1px 0 rgba(255,255,255,.09), 0 16px 40px -18px rgba(0,0,0,.7);
-    --lg-gold: #e3c577; --lg-a1: rgba(48,98,200,.28); --lg-a2: rgba(201,162,75,.13);
+    --lg-gold: var(--t-gold-dark); --lg-a1: rgb(var(--t-a1-rgb) / .28); --lg-a2: rgb(var(--t-a2-rgb) / .13);
   }
   body, .dark body { color: var(--lg-ink); background: var(--lg-bg)
     radial-gradient(60vmax 50vmax at 100% 0, var(--lg-a1), transparent 70%) fixed; }
@@ -124,14 +124,14 @@
   .lg-form-anim :is(input:not([type=checkbox],[type=radio],[type=range],[type=color],[type=file]), select, textarea):focus {
     border-color: var(--lg-gold);
     background-color: var(--lg-raised);
-    box-shadow: 0 0 0 3.5px color-mix(in srgb, var(--lg-gold) 26%, transparent), 0 10px 22px -12px rgba(201,162,75,.52);
+    box-shadow: 0 0 0 3.5px color-mix(in srgb, var(--lg-gold) 26%, transparent), 0 10px 22px -12px rgb(var(--t-accent-rgb) / .52);
     outline: 2px solid transparent;
     animation: lg-field-focus .32s var(--lg-spring) both; }
   .lg-field-card {
     transition: border-color .26s ease, box-shadow .34s var(--lg-spring), background-color .26s ease; }
   .lg-field-card:focus-within {
     border-color: color-mix(in srgb, var(--lg-gold) 65%, var(--lg-line)) !important;
-    box-shadow: inset 0 1px 0 rgba(255,255,255,.45), 0 12px 28px -14px rgba(201,162,75,.42) !important; }
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.45), 0 12px 28px -14px rgb(var(--t-accent-rgb) / .42) !important; }
   .lg-usage-btn {
     transition: transform .3s var(--lg-spring), background-color .24s ease, border-color .24s ease, color .24s ease, box-shadow .3s var(--lg-spring) !important; }
   .lg-usage-btn[aria-pressed="true"] {
@@ -142,7 +142,7 @@
   /* press and hover */
   button, [role="button"] { transition: transform .3s var(--lg-spring), background-color .2s, color .2s, box-shadow .2s, opacity .2s; touch-action: manipulation; }
   button:not(:disabled):active { transform: scale(.96); }
-  [class*="bg-[#c9a24b]"]:is(button,a) { box-shadow: inset 0 1px 0 rgba(255,255,255,.45), 0 8px 18px -10px rgba(201,162,75,.8); }
+  [class*="bg-[#c9a24b]"]:is(button,a) { box-shadow: inset 0 1px 0 rgba(255,255,255,.45), 0 8px 18px -10px rgb(var(--t-accent-rgb) / .8); }
   @media (hover:hover) { button:not(:disabled):hover { filter: brightness(1.06); } button .lucide { transition: transform .3s var(--lg-spring); } button:hover .lucide:not(.animate-spin) { transform: scale(1.1); } }
 
   /* tables, icons, page entry */
@@ -292,11 +292,11 @@
 
   /* زجاج ذهبي لأيقونة المحل وزر إضافة عميل */
   .lg-header .lg-gold-glass, .lg-customer-card .lg-gold-glass {
-    border: 1px solid rgba(255,236,185,.65);
+    border: 1px solid rgb(var(--t-light-rgb) / .65);
     background: linear-gradient(180deg, rgba(255,255,255,.42), rgba(255,255,255,.06) 48%, rgba(255,255,255,.18)),
-      linear-gradient(135deg, rgba(222,185,88,.86), rgba(164,126,40,.72));
-    box-shadow: inset 0 1.5px 1.5px rgba(255,255,255,.75), inset 0 -2px 3px rgba(255,232,170,.45),
-      inset 5px 0 9px -5px rgba(255,255,255,.55), 0 8px 20px -8px rgba(201,162,75,.65);
+      linear-gradient(135deg, rgb(var(--t-hi-rgb) / .86), rgb(var(--t-deep-rgb) / .72));
+    box-shadow: inset 0 1.5px 1.5px rgba(255,255,255,.75), inset 0 -2px 3px rgb(var(--t-light-rgb) / .45),
+      inset 5px 0 9px -5px rgba(255,255,255,.55), 0 8px 20px -8px rgb(var(--t-accent-rgb) / .65);
     text-shadow: 0 1px 2px rgba(80,55,5,.45);
     -webkit-backdrop-filter: blur(6px) saturate(180%); backdrop-filter: blur(6px) saturate(180%); }
 
@@ -318,7 +318,7 @@
   :root.dark article.lg-customer-card {
     border-color: rgba(255,255,255,.22);
     background: radial-gradient(70% 40% at 100% 0, rgba(80,150,255,.26), transparent 70%),
-      radial-gradient(70% 40% at 0 100%, rgba(201,162,75,.18), transparent 70%),
+      radial-gradient(70% 40% at 0 100%, rgb(var(--t-accent-rgb) / .18), transparent 70%),
       linear-gradient(165deg, rgba(255,255,255,.13), rgba(30,47,79,.34) 40%, rgba(255,255,255,.06));
     box-shadow: inset 0 1.5px 1.5px rgba(255,255,255,.36), inset 0 -1.5px 2px rgba(255,255,255,.14),
       inset 9px 0 18px -10px rgba(100,185,255,.42), inset -9px 0 18px -10px rgba(255,190,115,.32),

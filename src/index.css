@@ -216,8 +216,8 @@
   --shop-ink: #0f172a;
   --shop-muted: #64748b;
   --shop-line: rgba(15, 23, 42, 0.12);
-  --shop-gold: #a8832f;
-  --shop-gold-soft: rgba(201, 162, 75, 0.14);
+  --shop-gold: var(--t-accent-deep);
+  --shop-gold-soft: rgb(var(--t-accent-rgb) / 0.14);
 }
 
 .dark {
@@ -227,7 +227,7 @@
   --shop-ink: #f1f5f9;
   --shop-muted: #94a3b8;
   --shop-line: rgba(226, 232, 240, 0.14);
-  --shop-gold: #e8cf8b;
+  --shop-gold: var(--t-accent-light);
   --shop-gold-soft: rgba(232, 207, 139, 0.15);
 }
 
@@ -294,7 +294,7 @@
   }
 
   .dark .shop-button-dark {
-    background: linear-gradient(135deg, #d9b65c, #a8832f);
+    background: linear-gradient(135deg, var(--t-accent-hi), var(--t-accent-deep));
     color: #0f172a;
   }
 
@@ -392,7 +392,7 @@
     grid-template-columns: 1fr;
     gap: 2rem;
     align-items: center;
-    border: 1px solid rgba(201, 162, 75, 0.24);
+    border: 1px solid rgb(var(--t-accent-rgb) / 0.24);
   }
 
   @media (min-width: 900px) {
@@ -439,7 +439,7 @@
     font-size: 0.72rem;
     font-weight: 700;
     letter-spacing: 0.14em;
-    color: #e8cf8b;
+    color: var(--t-accent-light);
   }
 
   .shop-hero-index i {
@@ -453,7 +453,7 @@
     position: relative;
     min-height: 260px;
     border-radius: 1.25rem;
-    background: radial-gradient(circle at 50% 45%, rgba(201, 162, 75, 0.22), rgba(15, 23, 42, 0.65));
+    background: radial-gradient(circle at 50% 45%, rgb(var(--t-accent-rgb) / 0.22), rgba(15, 23, 42, 0.65));
     border: 1px solid rgba(255, 255, 255, 0.1);
     overflow: hidden;
     display: flex;
@@ -496,7 +496,7 @@
     z-index: 2;
     font-size: 0.72rem;
     font-weight: 700;
-    color: #e8cf8b;
+    color: var(--t-accent-light);
   }
 
   .shop-hero-side-note {
@@ -874,7 +874,7 @@
     width: 100%;
     height: 100%;
     min-height: 160px;
-    background: radial-gradient(circle at 50% 45%, rgba(201, 162, 75, 0.14), var(--shop-surface));
+    background: radial-gradient(circle at 50% 45%, rgb(var(--t-accent-rgb) / 0.14), var(--shop-surface));
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -1359,7 +1359,7 @@
   }
 
   .shop-method input {
-    accent-color: #a8832f;
+    accent-color: var(--t-accent-deep);
   }
 
   .shop-method small {

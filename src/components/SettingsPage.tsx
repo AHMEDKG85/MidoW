@@ -17,6 +17,7 @@ import {
 import type { TrackingSyncStatus } from '../hooks/useOpticsStore';
 import type { useLensInventory } from '../hooks/useLensInventory';
 import { LensInventoryPanel } from './LensInventoryPanel';
+import { ThemePicker } from './ThemePicker';
 import {
   CustomerRecord,
   DEFAULT_BIRTHDAY_WA_TEMPLATE,
@@ -354,6 +355,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </button>
         </div>
       </div>
+
+      <ThemePicker />
 
       <form onSubmit={(e) => void handleSaveAll(e)} className="space-y-6">
         {/* Standalone Order Tracking Portal Link & Sync */}

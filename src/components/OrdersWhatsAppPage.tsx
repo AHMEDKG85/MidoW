@@ -85,7 +85,7 @@ export const OrdersWhatsAppPage: React.FC<OrdersWhatsAppPageProps> = ({
   onOpenReviews,
   onToast,
 }) => {
-  const [filter, setFilter] = useState<'all' | 'active' | 'ready' | 'due'>('all');
+  const [filter, setFilter] = useState<'all' | 'active' | 'ready'>('all');
   const [search, setSearch] = useState('');
   const dispatchCardRef = useRef<HTMLDivElement>(null);
 
@@ -113,12 +113,6 @@ export const OrdersWhatsAppPage: React.FC<OrdersWhatsAppPageProps> = ({
   const filtered = activeOrders.filter((c) => {
     if (filter === 'active' && c.status >= 4) return false;
     if (filter === 'ready' && c.status < 4) return false;
-    if (filter === 'due') {
-      const u = getPickupUrgency(c.pickupDate, c.delivered);
-      if (u.level !== 'overdue' && u.level !== 'today' && u.level !== 'soon') {
-        return false;
-      }
-    }
     if (!trimmed) return true;
     return (
       c.name.toLowerCase().includes(trimmed) ||
@@ -407,31 +401,29 @@ export const OrdersWhatsAppPage: React.FC<OrdersWhatsAppPageProps> = ({
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => setFilter(filter === 'due' ? 'all' : 'due')}
-            className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold cursor-pointer whitespace-nowrap"
-          >
-            {filter === 'due' ? 'عرض جميع الطلبات' : 'عرض الطلبات العاجلة'}
-          </button>
         </div>
       )}
 
       {/* Filters & Search */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div role="group" aria-label="تصفية الطلبات" className="lg-filters w-full sm:w-[420px]">
+        <div
+          role="group"
+          aria-label="تصفية الطلبات"
+          className="lg-filters w-full sm:w-[320px]"
+          style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}
+        >
           <LiquidThumb
             className="lg-filter-thumb"
             items="button"
             pad={3}
-            index={['all', 'active', 'ready', 'due'].indexOf(filter)}
+            count={3}
+            index={['all', 'active', 'ready'].indexOf(filter)}
           />
           {(
             [
               ['all', 'الكل', activeOrders.length],
               ['active', 'التجهيز', activeOrders.filter((c) => c.status < 4).length],
               ['ready', 'جاهز', activeOrders.filter((c) => c.status >= 4).length],
-              ['due', 'قرب التسليم', urgentOrders.length],
             ] as const
           ).map(([key, label, count]) => (
             <button key={key} type="button" aria-pressed={filter === key} onClick={() => setFilter(key)}>

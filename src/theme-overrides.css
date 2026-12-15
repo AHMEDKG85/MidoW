@@ -1,0 +1,56 @@
+/* يُولَّد تلقائيًا: يربط كلاسات اللون الذهبي القديمة بمتغيرات الثيم (--t-*). لا تعدّله يدويًا،
+   غيّر الألوان من src/themes.ts. القيم هنا هي الثيم الذهبي الافتراضي. */
+:root {
+  --t-accent: #c9a24b; --t-accent-deep: #a8832f; --t-accent-deep-hover: #977427; --t-accent-text: #8f6c1e;
+  --t-accent-light: #e8cf8b; --t-accent-hi: #d9b65c; --t-accent-hi-hover: #e3c26e; --t-accent-tint: #f9f3e3;
+  --t-gold: #b08a35; --t-gold-dark: #e3c577;
+  --t-accent-rgb: 201 162 75; --t-deep-rgb: 164 126 40; --t-hi-rgb: 222 185 88; --t-light-rgb: 255 236 185;
+  --t-a1-rgb: 78 132 220; --t-a2-rgb: 201 162 75;
+}
+.bg-\[\#c9a24b\] { background-color: var(--t-accent); }
+.bg-\[\#c9a24b\]\/15 { background-color: color-mix(in srgb, var(--t-accent) 15%, transparent); }
+.bg-\[\#c9a24b\]\/18 { background-color: color-mix(in srgb, var(--t-accent) 18%, transparent); }
+.bg-\[\#c9a24b\]\/20 { background-color: color-mix(in srgb, var(--t-accent) 20%, transparent); }
+.bg-\[\#c9a24b\]\/25 { background-color: color-mix(in srgb, var(--t-accent) 25%, transparent); }
+.bg-\[\#f9f3e3\] { background-color: var(--t-accent-tint); }
+.border-\[\#a8832f\] { border-color: var(--t-accent-deep); }
+.border-\[\#c9a24b\] { border-color: var(--t-accent); }
+.border-\[\#c9a24b\]\/20 { border-color: color-mix(in srgb, var(--t-accent) 20%, transparent); }
+.border-\[\#c9a24b\]\/25 { border-color: color-mix(in srgb, var(--t-accent) 25%, transparent); }
+.border-\[\#c9a24b\]\/30 { border-color: color-mix(in srgb, var(--t-accent) 30%, transparent); }
+.border-\[\#c9a24b\]\/40 { border-color: color-mix(in srgb, var(--t-accent) 40%, transparent); }
+.border-\[\#c9a24b\]\/45 { border-color: color-mix(in srgb, var(--t-accent) 45%, transparent); }
+.border-\[\#c9a24b\]\/50 { border-color: color-mix(in srgb, var(--t-accent) 50%, transparent); }
+.border-\[\#c9a24b\]\/60 { border-color: color-mix(in srgb, var(--t-accent) 60%, transparent); }
+.border-\[\#e8cf8b\]\/50 { border-color: color-mix(in srgb, var(--t-accent-light) 50%, transparent); }
+:root.dark .dark\:file\:text-\[\#e8cf8b\]::file-selector-button { color: var(--t-accent-light); }
+:root.dark .dark\:text-\[\#e8cf8b\] { color: var(--t-accent-light); }
+.file\:text-\[\#8f6c1e\]::file-selector-button { color: var(--t-accent-text); }
+.fill-\[\#c9a24b\] { fill: var(--t-accent); }
+.focus\:border-\[\#c9a24b\]:focus { border-color: var(--t-accent); }
+.focus\:border-\[\#e8cf8b\]:focus { border-color: var(--t-accent-light); }
+.from-\[\#c9a24b\] { --tw-gradient-from: var(--t-accent); }
+.from-\[\#d9b65c\] { --tw-gradient-from: var(--t-accent-hi); }
+.from-\[\#e8cf8b\] { --tw-gradient-from: var(--t-accent-light); }
+.hover\:bg-\[\#c9a24b\]\/10:hover { background-color: color-mix(in srgb, var(--t-accent) 10%, transparent); }
+.hover\:bg-\[\#c9a24b\]\/20:hover { background-color: color-mix(in srgb, var(--t-accent) 20%, transparent); }
+.hover\:bg-\[\#c9a24b\]\/25:hover { background-color: color-mix(in srgb, var(--t-accent) 25%, transparent); }
+.hover\:bg-\[\#c9a24b\]\/50:hover { background-color: color-mix(in srgb, var(--t-accent) 50%, transparent); }
+.hover\:border-\[\#c9a24b\]:hover { border-color: var(--t-accent); }
+.hover\:border-\[\#c9a24b\]\/40:hover { border-color: color-mix(in srgb, var(--t-accent) 40%, transparent); }
+.hover\:border-\[\#c9a24b\]\/50:hover { border-color: color-mix(in srgb, var(--t-accent) 50%, transparent); }
+.hover\:border-\[\#c9a24b\]\/60:hover { border-color: color-mix(in srgb, var(--t-accent) 60%, transparent); }
+.hover\:border-\[\#c9a24b\]\/70:hover { border-color: color-mix(in srgb, var(--t-accent) 70%, transparent); }
+.hover\:from-\[\#e3c26e\]:hover { --tw-gradient-from: var(--t-accent-hi-hover); }
+.hover\:text-\[\#a8832f\]:hover { color: var(--t-accent-deep); }
+.hover\:text-\[\#c9a24b\]:hover { color: var(--t-accent); }
+.hover\:to-\[\#977427\]:hover { --tw-gradient-to: var(--t-accent-deep-hover); }
+.shadow-\[\#c9a24b\]\/10 { --tw-shadow-color: color-mix(in srgb, var(--t-accent) 10%, transparent); }
+.text-\[\#8f6c1e\] { color: var(--t-accent-text); }
+.text-\[\#a8832f\] { color: var(--t-accent-deep); }
+.text-\[\#c9a24b\] { color: var(--t-accent); }
+.text-\[\#c9a24b\]\/70 { color: color-mix(in srgb, var(--t-accent) 70%, transparent); }
+.text-\[\#d9b65c\] { color: var(--t-accent-hi); }
+.text-\[\#e8cf8b\] { color: var(--t-accent-light); }
+.to-\[\#a8832f\] { --tw-gradient-to: var(--t-accent-deep); }
+.via-\[\#c9a24b\] { --tw-gradient-via: var(--t-accent); }

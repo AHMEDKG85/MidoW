@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { LiquidThumb } from './LiquidThumb';
 import {
   AlertTriangle,
   Archive,
@@ -40,6 +41,7 @@ interface ArchivePageProps {
 }
 
 type FeedbackFilter = 'all' | 'needs_adjustment' | 'rated' | 'pending_feedback';
+const FILTER_KEYS: FeedbackFilter[] = ['all', 'needs_adjustment', 'rated', 'pending_feedback'];
 
 export const ArchivePage: React.FC<ArchivePageProps> = ({
   customers,
@@ -92,54 +94,92 @@ export const ArchivePage: React.FC<ArchivePageProps> = ({
   };
 
   return (
-    <section aria-label="أرشيف الطلبات المسلمة" className="space-y-5">
+    <section aria-label="أرشيف الطلبات المسلمة" className="space-y-3">
+      {/* Search (أولًا) */}
+      <div className="relative w-full">
+        <Search className="w-4 h-4 text-[#c9a24b] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <input
+          type="search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="بحث في الأرشيف بالاسم، الهاتف، الشمبر، العدسة..."
+          aria-label="بحث في أرشيف الطلبات"
+          className="lg-search-glass w-full min-h-[44px] pr-10 pl-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] text-sm focus:outline-none focus:border-[#c9a24b]"
+        />
+      </div>
+
+      {/* Feedback Filter: صف واحد زجاجي */}
+      <div role="group" aria-label="تصفية تقييمات الأرشيف" className="lg-filters w-full">
+        <LiquidThumb
+          className="lg-filter-thumb"
+          items="button"
+          pad={3}
+          index={FILTER_KEYS.indexOf(feedbackFilter)}
+        />
+        {(
+          [
+            ['all', 'الكل', allArchived.length],
+            ['needs_adjustment', 'يحتاج ضبط', summary.pendingAdjustmentCount],
+            ['rated', 'تم التقييم', summary.totalCount],
+            ['pending_feedback', 'بانتظار', Math.max(0, allArchived.length - summary.totalCount)],
+          ] as const
+        ).map(([key, label, count]) => (
+          <button
+            key={key}
+            type="button"
+            aria-pressed={feedbackFilter === key}
+            onClick={() => setFeedbackFilter(key)}
+          >
+            {label}
+            <span className="tabular-nums">{count}</span>
+          </button>
+        ))}
+      </div>
+
       {/* Summary Header Card */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#15232f] p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4">
+      <article className="lg-customer-card rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#15232f] p-3 sm:p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-1">
-          <h2 className="text-base sm:text-lg font-extrabold flex items-center gap-2">
+          <h2 className="text-sm sm:text-lg font-extrabold flex items-center gap-2">
             <Archive className="w-5 h-5 text-[#c9a24b]" />
             <span>أرشيف الطلبات المُسلّمة وتقييمات العملاء</span>
           </h2>
-          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-            يتم حفظ الطلبات المُسلّمة هنا مع إمكانية إرسال رسالة التقييم وطلب الضبط عبر واتساب ومتابعة تقييمات العملاء وحل أي ملاحظات ضبط.
-          </p>
         </div>
 
-        <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2.5 w-full sm:w-auto">
-          <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-[#f3f9fd] dark:bg-[#1b3042]/80 px-3.5 py-2 text-center">
+        <div className="grid grid-cols-4 sm:flex sm:flex-wrap sm:items-center gap-1.5 sm:gap-2.5 w-full sm:w-auto">
+          <div className="lg-tile rounded-xl border border-slate-200 dark:border-slate-700 bg-[#f3f9fd] dark:bg-[#1b3042]/80 px-1.5 sm:px-3.5 py-1.5 sm:py-2 text-center">
             <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
               المؤرشفة
             </div>
-            <div className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white tabular-nums">
+            <div className="text-sm sm:text-lg font-extrabold text-slate-900 dark:text-white tabular-nums">
               {allArchived.length}
             </div>
           </div>
-          <div className="rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30 px-3.5 py-2 text-center">
+          <div className="lg-tile rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30 px-1.5 sm:px-3.5 py-1.5 sm:py-2 text-center">
             <div className="text-[11px] font-semibold text-amber-800 dark:text-amber-300">
               تقييمات ({summary.totalCount})
             </div>
-            <div className="text-base sm:text-lg font-extrabold text-amber-700 dark:text-amber-300 tabular-nums">
+            <div className="text-sm sm:text-lg font-extrabold text-amber-700 dark:text-amber-300 tabular-nums">
               {summary.totalCount > 0 ? `${summary.avgGlassesRating} ★` : '—'}
             </div>
           </div>
-          <div className="rounded-xl border border-rose-200 dark:border-rose-800/70 bg-rose-50/70 dark:bg-rose-950/30 px-3.5 py-2 text-center">
+          <div className="lg-tile rounded-xl border border-rose-200 dark:border-rose-800/70 bg-rose-50/70 dark:bg-rose-950/30 px-1.5 sm:px-3.5 py-1.5 sm:py-2 text-center">
             <div className="text-[11px] font-semibold text-rose-700 dark:text-rose-300">
               يحتاج ضبط
             </div>
-            <div className="text-base sm:text-lg font-extrabold text-rose-700 dark:text-rose-300 tabular-nums">
+            <div className="text-sm sm:text-lg font-extrabold text-rose-700 dark:text-rose-300 tabular-nums">
               {summary.pendingAdjustmentCount}
             </div>
           </div>
-          <div className="rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/35 px-3.5 py-2 text-center">
+          <div className="lg-tile rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/35 px-1.5 sm:px-3.5 py-1.5 sm:py-2 text-center">
             <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
-              إجمالي المحصل
+              المحصل (ج.م)
             </div>
-            <div className="text-base sm:text-lg font-extrabold text-emerald-700 dark:text-emerald-300 tabular-nums">
-              {totalCollected.toLocaleString('en-US')} ج.م
+            <div className="text-sm sm:text-lg font-extrabold text-emerald-700 dark:text-emerald-300 tabular-nums">
+              {totalCollected.toLocaleString('en-US')}
             </div>
           </div>
         </div>
-      </div>
+      </article>
 
       {/* Pending Adjustments Alert Banner */}
       {summary.pendingAdjustmentCount > 0 && (
@@ -176,50 +216,6 @@ export const ArchivePage: React.FC<ArchivePageProps> = ({
           </button>
         </div>
       )}
-
-      {/* Search Bar & Feedback Filter */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div
-          role="group"
-          aria-label="تصفية تقييمات الأرشيف"
-          className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-white dark:bg-[#15232f] border border-slate-200 dark:border-slate-800"
-        >
-          {[
-            ['all', `الكل (${allArchived.length})`],
-            ['needs_adjustment', `يحتاج ضبط (${summary.pendingAdjustmentCount})`],
-            ['rated', `تم التقييم (${summary.totalCount})`],
-            ['pending_feedback', `بانتظار التقييم (${Math.max(0, allArchived.length - summary.totalCount)})`],
-          ].map(([key, label]) => {
-            const active = feedbackFilter === key;
-            return (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setFeedbackFilter(key as FeedbackFilter)}
-                className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                  active
-                    ? 'bg-[#c9a24b] text-white'
-                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                {label}
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="relative flex-1 min-w-[220px] max-w-md">
-          <Search className="w-4 h-4 text-[#c9a24b] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="بحث في الأرشيف بالاسم، الهاتف، الشمبر، العدسة أو الكود..."
-            aria-label="بحث في أرشيف الطلبات"
-            className="w-full min-h-[42px] pr-10 pl-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] text-sm focus:outline-none focus:border-[#c9a24b]"
-          />
-        </div>
-      </div>
 
       {/* Empty States or Archived Orders Grid */}
       {allArchived.length === 0 ? (
@@ -272,7 +268,7 @@ export const ArchivePage: React.FC<ArchivePageProps> = ({
             return (
               <article
                 key={c.id}
-                className={`rounded-2xl border bg-white dark:bg-[#15232f] p-4 sm:p-5 flex flex-col justify-between gap-4 ${
+                className={`lg-customer-card rounded-2xl border bg-white dark:bg-[#15232f] p-4 sm:p-5 flex flex-col justify-between gap-4 ${
                   hasPendingAdjustment
                     ? 'border-amber-400 dark:border-amber-600'
                     : 'border-slate-200 dark:border-slate-800'
@@ -299,7 +295,7 @@ export const ArchivePage: React.FC<ArchivePageProps> = ({
                   </div>
 
                   {/* Financial Summary */}
-                  <div className="grid grid-cols-3 gap-2 rounded-xl bg-[#f3f9fd] dark:bg-[#1b3042]/70 border border-slate-200/80 dark:border-slate-700/70 p-2.5 text-center text-xs tabular-nums">
+                  <div className="lg-tile grid grid-cols-3 gap-2 rounded-xl bg-[#f3f9fd] dark:bg-[#1b3042]/70 border border-slate-200/80 dark:border-slate-700/70 p-2.5 text-center text-xs tabular-nums">
                     <div>
                       <div className="text-slate-500 dark:text-slate-400">الكلي</div>
                       <div className="font-extrabold text-slate-900 dark:text-white mt-0.5">

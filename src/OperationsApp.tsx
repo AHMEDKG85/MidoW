@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { Header } from './components/Header';
 import { SyncToolbar } from './components/SyncToolbar';
+import { AssistantPanel } from './components/AssistantPanel';
 import { CustomersPage } from './components/CustomersPage';
 import {
   OrdersWhatsAppPage,
@@ -980,6 +981,7 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
           activePage={routeState.page}
           onNavigate={navigate}
           onAddCustomer={handleOpenAdd}
+          onAddRepair={handleOpenAddRepair}
           shopName={store.settings.shopName}
           syncIssuesCount={store.syncErrorLogs.length + store.pendingCount}
           unreadReviewsCount={unreadReviewsCount}
@@ -1590,6 +1592,12 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
             />
           )}
         </main>
+
+        <AssistantPanel
+          shopName={store.settings.shopName}
+          customers={store.customers}
+          repairs={store.repairs}
+        />
 
         <CustomerFormModal
           isOpen={formOpen}
