@@ -3,6 +3,7 @@ import { animateGenieMenu } from './lensEffect';
 import {
   AlertTriangle,
   Calendar,
+  Camera,
   Check,
   Crown,
   Glasses,
@@ -10,8 +11,6 @@ import {
   Package,
   Phone,
   Plus,
-  QrCode,
-  Search,
   Tag,
   Trash2,
   User,
@@ -205,7 +204,6 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
   const [scannerTargetIdx, setScannerTargetIdx] = useState<number | null>(null);
   const [servicesExtraTotal, setServicesExtraTotal] = useState(0);
   const [completeImmediately, setCompleteImmediately] = useState(false);
-  const [variantSearchByIdx, setVariantSearchByIdx] = useState<Record<number, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const submittingRef = useRef(false);
 
@@ -228,7 +226,6 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
     setScannerTargetIdx(null);
     setShowFamilyMembersViewer(false);
     setCompleteImmediately(false);
-    setVariantSearchByIdx({});
     setSelectedBranchId(
       existingSaleLink?.branchId ||
         defaultBranchId ||
@@ -1297,20 +1294,18 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                 <span>النظارات والمقاسات ({glassesDrafts.length})</span>
               </h3>
               <div className="flex flex-wrap items-center gap-2">
-                {inventoryVariants.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const firstUnlinked = glassesDrafts.findIndex((d) => !d.invVariantId);
-                      setScannerTargetIdx(firstUnlinked >= 0 ? firstUnlinked : 0);
-                    }}
-                    aria-label="مسح QR لربط شمبر من المخزون"
-                    className="min-h-[36px] px-3 rounded-xl lg-gold-glass bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm cursor-pointer active:scale-[0.98]"
-                  >
-                    <QrCode className="w-3.5 h-3.5" />
-                    <span>مسح QR</span>
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const firstUnlinked = glassesDrafts.findIndex((d) => !d.invVariantId);
+                    setScannerTargetIdx(firstUnlinked >= 0 ? firstUnlinked : 0);
+                  }}
+                  aria-label="مسح باركود لربط شمبر من المخزون"
+                  className="min-h-[36px] px-3 rounded-xl lg-gold-glass bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm cursor-pointer active:scale-[0.98]"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>مسح باركود</span>
+                </button>
                 <button
                   type="button"
                   onClick={handleAddGlassesItem}
@@ -1494,182 +1489,130 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                   </div>
 
                   {/* Per-Glasses Inventory Frame Linking (supports all glasses items in invoice) */}
-                  {inventoryVariants.length > 0 && (
-                    <div className="lg-field-card rounded-xl border border-[#c9a24b]/50 bg-[#fbf6ea] dark:bg-[#1a2936] p-2.5 space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-bold text-[#8f6c1e] dark:text-[#e8cf8b] inline-flex items-center gap-1">
-                          <Package className="w-3.5 h-3.5" />
-                          <span>ربط شمبر من المخزون (نظارة #{idx + 1} · اختياري)</span>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setScannerTargetIdx(idx)}
-                          aria-label={`مسح QR أو باركود للنظارة ${idx + 1}`}
-                          className="min-h-[32px] px-2.5 rounded-xl lg-gold-glass bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white text-[11px] font-bold inline-flex items-center gap-1.5 shadow-sm cursor-pointer active:scale-[0.98] shrink-0"
-                        >
-                          <QrCode className="w-3.5 h-3.5" />
-                          <span>مسح QR</span>
-                        </button>
-                      </div>
-
-                      {idx === 0 && activeBranches.length > 1 && (
-                        <div className="flex items-center gap-2">
-                          <label
-                            htmlFor="cust-inv-branch"
-                            className="text-[11px] font-bold text-[#8f6c1e] dark:text-[#e8cf8b] whitespace-nowrap"
-                          >
-                            الفرع:
-                          </label>
-                          <select
-                            id="cust-inv-branch"
-                            aria-label="فرع الخصم من المخزون"
-                            value={selectedBranchId}
-                            onChange={(e) => setSelectedBranchId(e.target.value)}
-                            className="flex-1 min-h-[34px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-xs font-semibold"
-                          >
-                            {activeBranches.map((b) => (
-                              <option key={b.id} value={b.id}>
-                                [{b.code}] {getBranchDisplayName(b, 'ar')}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      )}
-
-                      {idx === 0 && existingSaleLink?.state === 'deducted' && (
-                        <p className="lg-reveal-inline text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
-                          تم خصم المخزون عند التسليم ({existingSaleLink.lines.map((l) => `${l.modelName} ${l.colorName} ×${l.qty}`).join(' · ')}) — يمكنك التعديل وسيتم تسوية الفرق تلقائياً عند الحفظ.
-                        </p>
-                      )}
-                      {idx === 0 && existingSaleLink?.state === 'shortfall' && (
-                        <p className="lg-reveal-inline text-[11px] font-semibold text-amber-700 dark:text-amber-300">
-                          يوجد عجز مخزون سابق ({existingSaleLink.shortfallNote || 'عدّل الشمبر أو الكمية للمتابعة'}).
-                        </p>
-                      )}
-                      {idx === 0 && existingSaleLink?.state === 'cancelled' && (
-                        <p className="lg-reveal-inline text-[11px] font-semibold text-slate-500">
-                          تم إلغاء ربط المخزون سابقاً — اختيار شمبر جديد سيعيد ربط الفاتورة.
-                        </p>
-                      )}
-
-                      <div className="relative">
-                        <Search className="w-3.5 h-3.5 text-[#c9a24b] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                        <input
-                          type="search"
-                          value={variantSearchByIdx[idx] || ''}
-                          onChange={(e) =>
-                            setVariantSearchByIdx((prev) => ({
-                              ...prev,
-                              [idx]: e.target.value,
-                            }))
-                          }
-                          placeholder="بحث برقم الكود (SKU) أو الباركود أو اسم الموديل..."
-                          aria-label={`بحث في المخزون لنظارة ${idx + 1}`}
-                          className="w-full min-h-[34px] pr-8 pl-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-xs focus:outline-none focus:border-[#c9a24b]"
-                        />
-                      </div>
-
-                      <select
-                        aria-label={`اختيار شمبر من المخزون للنظارة ${idx + 1}`}
-                        value={item.invVariantId || ''}
-                        onChange={(e) => handleAssignInventoryVariantToCard(idx, e.target.value)}
-                        className="w-full min-h-[36px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-xs font-semibold"
+                  <div className="lg-field-card rounded-xl border border-[#c9a24b]/50 bg-[#fbf6ea] dark:bg-[#1a2936] p-2.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-[#8f6c1e] dark:text-[#e8cf8b] inline-flex items-center gap-1">
+                        <Package className="w-3.5 h-3.5" />
+                        <span>ربط شمبر من المخزون</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setScannerTargetIdx(idx)}
+                        aria-label={`مسح باركود للنظارة ${idx + 1}`}
+                        className="min-h-[32px] px-2.5 rounded-xl lg-gold-glass bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white text-[11px] font-bold inline-flex items-center gap-1.5 shadow-sm cursor-pointer active:scale-[0.98] shrink-0"
                       >
-                        <option value="">— اختر شمبر/لون من المخزون —</option>
-                        {branchProjectedVariants
-                          .filter((v) => {
-                            const q = (variantSearchByIdx[idx] || '').trim().toLowerCase();
-                            if (!q) return true;
-                            if (item.invVariantId === v.id) return true;
-                            return (
-                              v.modelName.toLowerCase().includes(q) ||
-                              v.colorName.toLowerCase().includes(q) ||
-                              v.sku.toLowerCase().includes(q) ||
-                              v.barcode.toLowerCase().includes(q) ||
-                              v.id.toLowerCase().includes(q)
-                            );
-                          })
-                          .map((v) => {
-                            const maxAllowed = getMaxAllowedQtyForVariant(v.id);
-                            const otherUsed = getSelectedQtyAcrossDrafts(v.id, idx);
-                            const remaining = Math.max(0, maxAllowed - otherUsed);
-                            const isCurrent = item.invVariantId === v.id;
-                            return (
-                              <option key={v.id} value={v.id} disabled={remaining <= 0 && !isCurrent}>
-                                {v.modelName} · {v.colorName} ({v.sku} · {v.barcode} · متاح {remaining} · {v.price} ج.م)
-                              </option>
-                            );
-                          })}
-                      </select>
+                        <Camera className="w-3.5 h-3.5" />
+                        <span>مسح QR</span>
+                      </button>
+                    </div>
 
-                      {item.invVariantId && (() => {
-                        const linkedVar =
-                          branchProjectedVariants.find((v) => v.id === item.invVariantId) ||
-                          inventoryVariants.find((v) => v.id === item.invVariantId);
-                        if (!linkedVar) return null;
-                        const curQty = Math.max(1, Math.trunc(Number(item.invQty) || 1));
-                        const maxForCard = Math.max(
-                          0,
-                          getMaxAllowedQtyForVariant(linkedVar.id) -
-                            getSelectedQtyAcrossDrafts(linkedVar.id, idx)
-                        );
-                        return (
-                          <div className="lg-reveal flex items-center justify-between gap-2 text-[11px] bg-white dark:bg-[#0d1722] rounded-lg px-2.5 py-2 border border-slate-200 dark:border-slate-700">
-                            <div className="flex items-center gap-2 min-w-0">
-                              {linkedVar.barcode && (
-                                <BarcodePreviewCanvas
-                                  value={linkedVar.barcode}
-                                  height={40}
-                                  className="shrink-0 p-0.5"
-                                />
-                              )}
-                              <div className="min-w-0">
-                                <div className="font-bold truncate">
-                                  {linkedVar.modelName} · {linkedVar.colorName}
-                                </div>
-                                <div className="text-slate-400 font-normal flex flex-wrap items-center gap-x-1.5">
-                                  {linkedVar.barcode && (
-                                    <span dir="ltr" className="font-mono-num text-[#8f6c1e] dark:text-[#e8cf8b]">
-                                      QR: {linkedVar.barcode}
-                                    </span>
-                                  )}
-                                  <span>(الحد المتاح: {maxForCard})</span>
-                                </div>
+                    {idx === 0 && activeBranches.length > 1 && (
+                      <div className="flex items-center gap-2">
+                        <label
+                          htmlFor="cust-inv-branch"
+                          className="text-[11px] font-bold text-[#8f6c1e] dark:text-[#e8cf8b] whitespace-nowrap"
+                        >
+                          الفرع:
+                        </label>
+                        <select
+                          id="cust-inv-branch"
+                          aria-label="فرع الخصم من المخزون"
+                          value={selectedBranchId}
+                          onChange={(e) => setSelectedBranchId(e.target.value)}
+                          className="flex-1 min-h-[34px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-xs font-semibold"
+                        >
+                          {activeBranches.map((b) => (
+                            <option key={b.id} value={b.id}>
+                              [{b.code}] {getBranchDisplayName(b, 'ar')}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    {idx === 0 && existingSaleLink?.state === 'deducted' && (
+                      <p className="lg-reveal-inline text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                        تم خصم المخزون عند التسليم ({existingSaleLink.lines.map((l) => `${l.modelName} ${l.colorName} ×${l.qty}`).join(' · ')}) — يمكنك التعديل وسيتم تسوية الفرق تلقائياً عند الحفظ.
+                      </p>
+                    )}
+                    {idx === 0 && existingSaleLink?.state === 'shortfall' && (
+                      <p className="lg-reveal-inline text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                        يوجد عجز مخزون سابق ({existingSaleLink.shortfallNote || 'عدّل الشمبر أو الكمية للمتابعة'}).
+                      </p>
+                    )}
+                    {idx === 0 && existingSaleLink?.state === 'cancelled' && (
+                      <p className="lg-reveal-inline text-[11px] font-semibold text-slate-500">
+                        تم إلغاء ربط المخزون سابقاً — اختيار شمبر جديد سيعيد ربط الفاتورة.
+                      </p>
+                    )}
+
+                    {item.invVariantId && (() => {
+                      const linkedVar =
+                        branchProjectedVariants.find((v) => v.id === item.invVariantId) ||
+                        inventoryVariants.find((v) => v.id === item.invVariantId);
+                      if (!linkedVar) return null;
+                      const curQty = Math.max(1, Math.trunc(Number(item.invQty) || 1));
+                      const maxForCard = Math.max(
+                        0,
+                        getMaxAllowedQtyForVariant(linkedVar.id) -
+                          getSelectedQtyAcrossDrafts(linkedVar.id, idx)
+                      );
+                      return (
+                        <div className="lg-reveal flex items-center justify-between gap-2 text-[11px] bg-white dark:bg-[#0d1722] rounded-lg px-2.5 py-2 border border-slate-200 dark:border-slate-700">
+                          <div className="flex items-center gap-2 min-w-0">
+                            {linkedVar.barcode && (
+                              <BarcodePreviewCanvas
+                                value={linkedVar.barcode}
+                                height={40}
+                                className="shrink-0 p-0.5"
+                              />
+                            )}
+                            <div className="min-w-0">
+                              <div className="font-bold truncate">
+                                {linkedVar.modelName} · {linkedVar.colorName}
+                              </div>
+                              <div className="text-slate-400 font-normal flex flex-wrap items-center gap-x-1.5">
+                                {linkedVar.barcode && (
+                                  <span dir="ltr" className="font-mono-num text-[#8f6c1e] dark:text-[#e8cf8b]">
+                                    QR: {linkedVar.barcode}
+                                  </span>
+                                )}
+                                <span>(الحد المتاح: {maxForCard})</span>
                               </div>
                             </div>
-                            <div className="flex items-center gap-1 shrink-0">
-                              <button
-                                type="button"
-                                aria-label={`إنقاص كمية ${linkedVar.modelName} ${linkedVar.colorName}`}
-                                onClick={() => handleAdjustDraftInventoryQty(idx, curQty - 1)}
-                                className="w-6 h-6 rounded border border-slate-200 dark:border-slate-700 grid place-items-center cursor-pointer"
-                              >
-                                <Minus className="w-3 h-3" />
-                              </button>
-                              <span className="font-bold tabular-nums px-1.5">{curQty}</span>
-                              <button
-                                type="button"
-                                aria-label={`زيادة كمية ${linkedVar.modelName} ${linkedVar.colorName}`}
-                                disabled={curQty >= maxForCard}
-                                onClick={() => handleAdjustDraftInventoryQty(idx, curQty + 1)}
-                                className="w-6 h-6 rounded border border-slate-200 dark:border-slate-700 grid place-items-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                              >
-                                <Plus className="w-3 h-3" />
-                              </button>
-                              <button
-                                type="button"
-                                aria-label={`إزالة ${linkedVar.modelName} ${linkedVar.colorName}`}
-                                onClick={() => handleAdjustDraftInventoryQty(idx, 0)}
-                                className="w-6 h-6 rounded text-rose-600 grid place-items-center cursor-pointer"
-                              >
-                                <Trash2 className="w-3 h-3" />
-                              </button>
-                            </div>
                           </div>
-                        );
-                      })()}
-                    </div>
-                  )}
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              aria-label={`إنقاص كمية ${linkedVar.modelName} ${linkedVar.colorName}`}
+                              onClick={() => handleAdjustDraftInventoryQty(idx, curQty - 1)}
+                              className="w-6 h-6 rounded border border-slate-200 dark:border-slate-700 grid place-items-center cursor-pointer"
+                            >
+                              <Minus className="w-3 h-3" />
+                            </button>
+                            <span className="font-bold tabular-nums px-1.5">{curQty}</span>
+                            <button
+                              type="button"
+                              aria-label={`زيادة كمية ${linkedVar.modelName} ${linkedVar.colorName}`}
+                              disabled={curQty >= maxForCard}
+                              onClick={() => handleAdjustDraftInventoryQty(idx, curQty + 1)}
+                              className="w-6 h-6 rounded border border-slate-200 dark:border-slate-700 grid place-items-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                            >
+                              <Plus className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`إزالة ${linkedVar.modelName} ${linkedVar.colorName}`}
+                              onClick={() => handleAdjustDraftInventoryQty(idx, 0)}
+                              className="w-6 h-6 rounded text-rose-600 grid place-items-center cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })()}
+                  </div>
 
                   {/* 3-Option Usage Selector */}
                   <div className="lg-field-card rounded-xl bg-white dark:bg-[#15232f] border border-slate-200 dark:border-slate-700 p-3">
