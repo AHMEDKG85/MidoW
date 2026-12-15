@@ -121,6 +121,7 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
   const [routeState, setRouteState] = useState(() =>
     parseOperationsRoute(typeof window !== 'undefined' ? window.location.hash : '')
   );
+  const [ordersTopSlot, setOrdersTopSlot] = useState<HTMLDivElement | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [customerModalTrigger, setCustomerModalTrigger] = useState<HTMLElement | null>(null);
   const [editingCustomer, setEditingCustomer] = useState<CustomerRecord | null>(null);
@@ -988,6 +989,8 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
           inventoryLowStockCount={inventoryStore.lowStockAlerts.length}
         />
 
+        <div ref={setOrdersTopSlot} className="empty:hidden w-full max-w-7xl mx-auto px-4 sm:px-6 pt-3" />
+
         <SyncToolbar
           user={store.user}
           syncState={store.syncState}
@@ -1438,6 +1441,7 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
 
           {routeState.page === 'orders' && (
             <OrdersWhatsAppPage
+              topSlot={routeState.page === 'orders' ? ordersTopSlot : null}
               customers={store.customers}
               settings={store.settings}
               isCloudSignedIn={Boolean(store.user && store.user.emailVerified)}
