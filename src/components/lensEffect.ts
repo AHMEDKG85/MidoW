@@ -81,13 +81,18 @@ export function attachLens(thumb: HTMLElement): () => void {
   };
 }
 
-const GENIE_STEPS = 14;
+const GENIE_STEPS = 22;
 
 function clampNum(v: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, v));
 }
 
-function buildGeniePolygon(t: number, u: number, fromBottom: boolean): string {
+function buildGeniePolygon(
+  t: number,
+  u: number,
+  fromBottom: boolean,
+  minHalf = 2.4,
+): string {
   const clampedT = clampNum(t, 0, 1);
   if (clampedT <= 0.001) {
     // نفس عدد النقاط لتفادي أي قفزة عند انتهاء الفتح
@@ -108,7 +113,6 @@ function buildGeniePolygon(t: number, u: number, fromBottom: boolean): string {
   // المرحلة 1: ينضغط الطرف القريب من زر القائمة أولاً ليشكّل عنق القمع، ثم يلحقه الطرف البعيد
   const edgeProgress = clampNum(clampedT * 1.85, 0, 1);
   const farProgress = clampNum((clampedT - 0.26) / 0.74, 0, 1);
-  const minHalf = 2.4;
   const right: string[] = [];
   const left: string[] = [];
 
@@ -134,6 +138,12 @@ function buildGeniePolygon(t: number, u: number, fromBottom: boolean): string {
   return `polygon(${[...right, ...left].join(', ')})`;
 }
 
+export interface GenieMenuOptions {
+  durationMs?: number;
+  expressive?: boolean;
+  silky?: boolean;
+}
+
 /**
  * أنيميشن Genie Effect مثل macOS: تنكمش أو تنبثق القائمة بشكل قمعي منحني نحو زر القائمة بدقة.
  */
@@ -141,6 +151,7 @@ export function animateGenieMenu(
   menuEl: HTMLElement,
   triggerEl: HTMLElement | null,
   mode: 'open' | 'close',
+  options?: GenieMenuOptions,
 ): Animation | null {
   if (typeof window === 'undefined') return null;
   if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return null;
@@ -148,8 +159,20 @@ export function animateGenieMenu(
   const m = menuEl.getBoundingClientRect();
   if (!m.width || !m.height) return null;
 
-  const b = triggerEl?.getBoundingClientRect();
-  const hasBtn = Boolean(b && b.width > 0 && b.height > 0);
+  const b =
+    triggerEl &&
+    triggerEl !== document.body &&
+    triggerEl !== document.documentElement &&
+    triggerEl.isConnected
+      ? triggerEl.getBoundingClientRect()
+      : null;
+  const hasBtn = Boolean(
+    b &&
+      b.width > 0 &&
+      b.height > 0 &&
+      b.width < window.innerWidth * 0.85 &&
+      b.height < window.innerHeight * 0.85,
+  );
   const btnCx = hasBtn ? b!.left + b!.width / 2 : m.left + m.width * 0.14;
   const btnCy = hasBtn
     ? b!.top + b!.height / 2
@@ -165,33 +188,64 @@ export function animateGenieMenu(
 
   menuEl.style.transformOrigin = `${(u * 100).toFixed(2)}% ${fromBottom ? '100%' : '0%'}`;
 
-  const steps = 16;
+  const silky = Boolean(options?.silky);
+  const expressive = Boolean(options?.expressive) || silky;
+  const steps = silky ? 36 : expressive ? 28 : 16;
+  const minHalf = silky ? 1.4 : expressive ? 1.6 : 2.4;
   const keyframes: Keyframe[] = [];
   for (let i = 0; i <= steps; i++) {
     const f = i / steps;
     // نرسم منحنى التوقيت داخل الإطارات نفسها لتبدو مرحلتا القمع والانسياب بوضوح تام
-    const t =
-      mode === 'open'
-        ? Math.pow(1 - f, 1.95)
-        : f < 0.5
-        ? 2 * f * f
-        : 1 - Math.pow(-2 * f + 2, 2) / 2;
+    let t: number;
+    if (silky) {
+      if (mode === 'open') {
+        const s = f * f * (3 - 2 * f);
+        const p = 0.22 * f + 0.78 * s;
+        t = clampNum(1 - p, 0, 1);
+      } else {
+        t = f < 0.5 ? 4 * f * f * f : 1 - Math.pow(-2 * f + 2, 3) / 2;
+      }
+    } else {
+      t =
+        mode === 'open'
+          ? Math.pow(1 - f, expressive ? 1.45 : 1.95)
+          : f < 0.5
+          ? 2 * f * f
+          : 1 - Math.pow(-2 * f + 2, 2) / 2;
+    }
 
     const isLastOpen = mode === 'open' && i === steps;
-    const isOpenSettle = mode === 'open' && i === steps - 1;
-    const tx = remX * Math.pow(t, 1.1);
-    const ty = gapY * Math.pow(t, 1.08);
-    const sx = isOpenSettle
-      ? 1.012
-      : t > 0.68
-      ? 1 - 0.72 * Math.pow((t - 0.68) / 0.32, 1.2)
+    const isOpenSettle =
+      !silky && mode === 'open' && (expressive ? i >= steps - 2 && i < steps : i === steps - 1);
+    const settleFactor =
+      mode === 'open' && expressive && i === steps - 2
+        ? 1.02
+        : mode === 'open' && expressive && i === steps - 1
+        ? 1.008
+        : 1.012;
+    const tx = remX * Math.pow(t, silky ? 1.06 : 1.1);
+    const ty = gapY * Math.pow(t, silky ? 1.05 : 1.08);
+    const sxThreshold = silky ? 0.52 : expressive ? 0.58 : 0.68;
+    const baseSx = isOpenSettle
+      ? settleFactor
+      : t > sxThreshold
+      ? 1 - (expressive ? 0.8 : 0.72) * Math.pow((t - sxThreshold) / (1 - sxThreshold), 1.15)
       : 1;
-    const sy = isOpenSettle ? 1.016 : 1 - 0.92 * Math.pow(t, 1.45);
-    const opacity = t > 0.8 ? clampNum(1 - (t - 0.8) / 0.2, 0, 1) : 1;
+    const baseSy = isOpenSettle
+      ? settleFactor + 0.004
+      : 1 - (expressive ? 0.94 : 0.92) * Math.pow(t, expressive ? 1.32 : 1.45);
+    const settleEnv =
+      silky && mode === 'open' && f >= 0.82 && i < steps
+        ? Math.sin(((f - 0.82) / 0.18) * Math.PI)
+        : 0;
+    const sx = baseSx * (1 + 0.011 * settleEnv);
+    const sy = baseSy * (1 + 0.013 * settleEnv);
+    const opacityStart = silky ? 0.68 : expressive ? 0.62 : 0.8;
+    const opacity = t > opacityStart ? clampNum(1 - (t - opacityStart) / (1 - opacityStart), 0, 1) : 1;
 
     keyframes.push({
       offset: f,
-      clipPath: buildGeniePolygon(t, u, fromBottom),
+      clipPath: buildGeniePolygon(t, u, fromBottom, minHalf),
       transform: isLastOpen
         ? 'translate3d(0px, 0px, 0) scale(1, 1)'
         : `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`,
@@ -200,9 +254,18 @@ export function animateGenieMenu(
   }
 
   const isTallWindow = m.height > 420;
-  return menuEl.animate(keyframes, {
-    duration: mode === 'open' ? (isTallWindow ? 520 : 470) : isTallWindow ? 420 : 390,
+  const defaultDuration =
+    mode === 'open' ? (isTallWindow ? 520 : 470) : isTallWindow ? 420 : 390;
+  menuEl.classList.add('is-genie-animating');
+  const anim = menuEl.animate(keyframes, {
+    duration: options?.durationMs ?? defaultDuration,
     easing: 'linear',
     fill: mode === 'close' ? 'forwards' : 'none',
   });
+  const clearAnimating = () => {
+    menuEl.classList.remove('is-genie-animating');
+  };
+  anim.addEventListener('finish', clearAnimating, { once: true });
+  anim.addEventListener('cancel', clearAnimating, { once: true });
+  return anim;
 }

@@ -339,7 +339,7 @@ export const Header: React.FC<HeaderProps> = ({
   };
 
   const closeMenu = () => {
-    if (!menuOpen) return;
+    if (!menuOpen || menuClosing) return;
     if (
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -365,7 +365,10 @@ export const Header: React.FC<HeaderProps> = ({
     };
     const menuEl = menuRef.current;
     if (menuEl) {
-      const anim = animateGenieMenu(menuEl, getActiveTriggerBtn(), 'close');
+      const anim = animateGenieMenu(menuEl, getActiveTriggerBtn(), 'close', {
+        durationMs: 650,
+        expressive: true,
+      });
       if (anim) {
         menuAnimRef.current = anim;
         anim.onfinish = () => {
@@ -374,7 +377,7 @@ export const Header: React.FC<HeaderProps> = ({
         };
       }
     }
-    closeTimerRef.current = window.setTimeout(finishClose, 450);
+    closeTimerRef.current = window.setTimeout(finishClose, 710);
   };
 
   const toggleMenu = () => {
@@ -385,7 +388,10 @@ export const Header: React.FC<HeaderProps> = ({
   useLayoutEffect(() => {
     if (!menuOpen || !menuRef.current) return;
     menuAnimRef.current?.cancel();
-    const anim = animateGenieMenu(menuRef.current, getActiveTriggerBtn(), 'open');
+    const anim = animateGenieMenu(menuRef.current, getActiveTriggerBtn(), 'open', {
+      durationMs: 740,
+      expressive: true,
+    });
     menuAnimRef.current = anim;
     if (anim) {
       anim.onfinish = () => {

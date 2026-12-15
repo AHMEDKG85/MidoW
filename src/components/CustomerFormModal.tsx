@@ -542,14 +542,18 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
       setIsClosing(false);
       onClose();
     };
-    const anim = animateGenieMenu(dialogEl, triggerEl ?? null, 'close');
+    const anim = animateGenieMenu(dialogEl, triggerEl ?? null, 'close', {
+      durationMs: 860,
+      expressive: true,
+      silky: true,
+    });
     if (anim) {
       animRef.current = anim;
       anim.onfinish = () => {
         if (animRef.current === anim) animRef.current = null;
         finishClose();
       };
-      closeTimerRef.current = window.setTimeout(finishClose, 480);
+      closeTimerRef.current = window.setTimeout(finishClose, 930);
     } else {
       finishClose();
     }
@@ -563,7 +567,11 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
     }
     setIsClosing(false);
     animRef.current?.cancel();
-    const anim = animateGenieMenu(dialogRef.current, triggerEl ?? null, 'open');
+    const anim = animateGenieMenu(dialogRef.current, triggerEl ?? null, 'open', {
+      durationMs: 960,
+      expressive: true,
+      silky: true,
+    });
     animRef.current = anim;
     if (anim) {
       anim.onfinish = () => {
@@ -1069,12 +1077,12 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="customer-modal-title"
-      className={`lg-genie-backdrop ${isClosing ? 'is-closing' : ''} fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-2.5 sm:p-4`}
+      className={`lg-genie-backdrop lg-modal-backdrop lg-customer-modal-backdrop ${isClosing ? 'is-closing' : ''} fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-2.5 sm:p-4`}
       onClick={handleRequestClose}
     >
       <div
         ref={dialogRef}
-        className={`lg-genie-dialog ${isClosing ? 'pointer-events-none' : ''} w-full max-w-2xl max-h-[93vh] overflow-y-auto rounded-3xl bg-white dark:bg-[#15232f] border border-slate-200 dark:border-slate-800 shadow-2xl`}
+        className={`lg-genie-dialog lg-modal-dialog lg-customer-modal-dialog ${isClosing ? 'is-closing pointer-events-none' : ''} w-full max-w-2xl max-h-[93vh] overflow-y-auto rounded-3xl bg-white dark:bg-[#15232f] border border-slate-200 dark:border-slate-800 shadow-2xl`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Header */}

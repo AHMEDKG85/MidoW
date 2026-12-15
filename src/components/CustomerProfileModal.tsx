@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { animateGenieMenu } from './lensEffect';
 import {
   Check,
   Crown,
@@ -146,6 +147,110 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
 
   // Filter within family history
   const [familyHistoryFilterMemberId, setFamilyHistoryFilterMemberId] = useState<string>('all');
+  const [isClosing, setIsClosing] = useState(false);
+  const prevOpenRef = useRef(false);
+  const triggerRef = useRef<HTMLElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const animRef = useRef<Animation | null>(null);
+  const closeTimerRef = useRef<number | null>(null);
+
+  if (isOpen && !prevOpenRef.current && typeof document !== 'undefined') {
+    const activeEl = document.activeElement;
+    triggerRef.current =
+      activeEl instanceof HTMLElement &&
+      activeEl !== document.body &&
+      activeEl !== document.documentElement
+        ? activeEl
+        : null;
+  }
+  prevOpenRef.current = isOpen;
+
+  const handleRequestClose = useCallback(() => {
+    if (!isOpen || isClosing) return;
+    if (
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ) {
+      onClose();
+      return;
+    }
+    const dialogEl = dialogRef.current;
+    if (!dialogEl) {
+      onClose();
+      return;
+    }
+    setIsClosing(true);
+    animRef.current?.cancel();
+    animRef.current = null;
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    const finishClose = () => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+      setIsClosing(false);
+      onClose();
+    };
+    const anim = animateGenieMenu(dialogEl, triggerRef.current, 'close', {
+      durationMs: 840,
+      expressive: true,
+      silky: true,
+    });
+    if (anim) {
+      animRef.current = anim;
+      anim.onfinish = () => {
+        if (animRef.current === anim) animRef.current = null;
+        finishClose();
+      };
+      closeTimerRef.current = window.setTimeout(finishClose, 910);
+    } else {
+      finishClose();
+    }
+  }, [isOpen, isClosing, onClose]);
+
+  useLayoutEffect(() => {
+    if (!isOpen || !dialogRef.current) return;
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    setIsClosing(false);
+    animRef.current?.cancel();
+    const anim = animateGenieMenu(dialogRef.current, triggerRef.current, 'open', {
+      durationMs: 940,
+      expressive: true,
+      silky: true,
+    });
+    animRef.current = anim;
+    if (anim) {
+      anim.onfinish = () => {
+        if (animRef.current === anim) animRef.current = null;
+      };
+    }
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        handleRequestClose();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, handleRequestClose]);
+
+  useEffect(() => {
+    return () => {
+      animRef.current?.cancel();
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -215,7 +320,7 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
     return profiles.filter((p) => !currentIds.has(p.id));
   }, [activeFamily, profiles]);
 
-  if (!isOpen) return null;
+  if (!isOpen && !isClosing) return null;
 
   const switchToProfile = (profileId: string, nextTab?: ProfileTab) => {
     setActiveProfileId(profileId);
@@ -331,11 +436,12 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="profile-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-sm p-2.5 sm:p-4"
-      onClick={onClose}
+      className={`lg-genie-backdrop lg-modal-backdrop ${isClosing ? 'is-closing' : ''} fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-sm p-2.5 sm:p-4`}
+      onClick={handleRequestClose}
     >
       <div
-        className="w-full max-w-4xl max-h-[93vh] overflow-y-auto rounded-3xl bg-white dark:bg-[#15232f] border border-slate-200 dark:border-slate-800 shadow-2xl"
+        ref={dialogRef}
+        className={`lg-genie-dialog lg-modal-dialog ${isClosing ? 'is-closing pointer-events-none' : ''} w-full max-w-4xl max-h-[93vh] overflow-y-auto rounded-3xl bg-white dark:bg-[#15232f] border border-slate-200 dark:border-slate-800 shadow-2xl`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Header */}
@@ -393,7 +499,7 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
             )}
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleRequestClose}
               aria-label="إغلاق ملف العميل"
               className="min-h-[38px] min-w-[38px] rounded-xl bg-white/15 hover:bg-white/25 text-white grid place-items-center cursor-pointer"
             >

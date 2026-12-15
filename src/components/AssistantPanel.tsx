@@ -165,6 +165,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
   } = thread;
 
   const endRef = useRef<HTMLDivElement>(null);
+  const scrollBodyRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
@@ -172,6 +173,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
   const genieAnimRef = useRef<Animation | null>(null);
   const closeTimerRef = useRef<number | null>(null);
   const syncedUserIdRef = useRef<string | null>(effectiveUserId);
+  const wasOpenRef = useRef(false);
 
   const panelRendered = open || closing;
 
@@ -192,7 +194,18 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
   }, [customers, repairs]);
 
   useEffect(() => {
-    if (open) {
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (!wasOpenRef.current) {
+      wasOpenRef.current = true;
+      return;
+    }
+    const bodyEl = scrollBodyRef.current;
+    if (bodyEl) {
+      bodyEl.scrollTo({ top: bodyEl.scrollHeight, behavior: 'smooth' });
+    } else {
       endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
     }
   }, [messages, loading, open]);
@@ -235,7 +248,11 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
     };
     const el = panelRef.current;
     if (el) {
-      const anim = animateGenieMenu(el, fabRef.current, 'close');
+      const anim = animateGenieMenu(el, fabRef.current, 'close', {
+        durationMs: 740,
+        expressive: true,
+        silky: true,
+      });
       if (anim) {
         genieAnimRef.current = anim;
         anim.onfinish = () => {
@@ -244,13 +261,20 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
         };
       }
     }
-    closeTimerRef.current = window.setTimeout(finish, 460);
+    closeTimerRef.current = window.setTimeout(finish, 800);
   };
 
   useLayoutEffect(() => {
     if (!open || !panelRef.current) return;
+    if (scrollBodyRef.current) {
+      scrollBodyRef.current.scrollTop = scrollBodyRef.current.scrollHeight;
+    }
     genieAnimRef.current?.cancel();
-    const anim = animateGenieMenu(panelRef.current, fabRef.current, 'open');
+    const anim = animateGenieMenu(panelRef.current, fabRef.current, 'open', {
+      durationMs: 860,
+      expressive: true,
+      silky: true,
+    });
     genieAnimRef.current = anim;
     if (anim) {
       anim.onfinish = () => {
@@ -619,18 +643,24 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
 
   return (
     <>
-      {!panelRendered && (
-        <button
-          ref={fabRef}
-          type="button"
-          onClick={requestOpen}
-          aria-label="فتح المساعد الذكي"
-          className="lg-gold-glass fixed z-40 left-3.5 bottom-[calc(86px+env(safe-area-inset-bottom,0px))] md:left-6 md:bottom-6 min-h-[48px] px-4 py-2.5 rounded-full border border-white/70 bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white inline-flex items-center gap-2 shadow-xl active:scale-95 transition-transform cursor-pointer print:hidden"
-        >
-          <Sparkles className="w-5 h-5 shrink-0" />
-          <span className="text-xs sm:text-sm font-extrabold whitespace-nowrap">مساعد AI</span>
-        </button>
-      )}
+      <button
+        ref={fabRef}
+        type="button"
+        onClick={requestOpen}
+        aria-label="فتح المساعد الذكي"
+        aria-hidden={panelRendered}
+        tabIndex={panelRendered ? -1 : 0}
+        className={`lg-gold-glass fixed z-40 left-3.5 bottom-[calc(86px+env(safe-area-inset-bottom,0px))] md:left-6 md:bottom-6 min-h-[48px] px-4 py-2.5 rounded-full border border-white/70 bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white inline-flex items-center gap-2 shadow-xl active:scale-95 transition-[transform,opacity] cursor-pointer print:hidden ${
+          open
+            ? 'opacity-0 pointer-events-none duration-200'
+            : closing
+              ? 'opacity-100 pointer-events-none duration-300 delay-[380ms]'
+              : 'opacity-100 duration-300'
+        }`}
+      >
+        <Sparkles className="w-5 h-5 shrink-0" />
+        <span className="text-xs sm:text-sm font-extrabold whitespace-nowrap">مساعد AI</span>
+      </button>
 
       {panelRendered && (
         <div
@@ -640,13 +670,13 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
           aria-label="المساعد الذكي"
         >
           <div
-            className={`lg-genie-backdrop ${closing ? 'is-closing' : ''} absolute inset-0 bg-slate-950/55 backdrop-blur-[2px]`}
+            className={`lg-genie-backdrop lg-assistant-backdrop ${closing ? 'is-closing' : ''} absolute inset-0 bg-slate-950/55 backdrop-blur-[2px]`}
             onClick={requestClose}
             aria-hidden="true"
           />
           <article
             ref={panelRef}
-            className="lg-customer-card lg-assistant-dialog lg-genie-dialog absolute inset-x-2 bottom-2 top-14 md:inset-x-auto md:left-6 md:bottom-6 md:top-auto md:w-[440px] md:h-[670px] md:max-h-[86vh] flex flex-col rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#15232f] overflow-hidden shadow-2xl"
+            className={`lg-customer-card lg-assistant-dialog lg-genie-dialog ${closing ? 'is-closing pointer-events-none' : ''} absolute inset-x-2 bottom-2 top-14 md:inset-x-auto md:left-6 md:bottom-6 md:top-auto md:w-[440px] md:h-[670px] md:max-h-[86vh] flex flex-col rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#15232f] overflow-hidden shadow-2xl`}
           >
             <header className="flex items-center justify-between gap-2 px-4 py-3 border-b border-slate-200/70 dark:border-slate-700/60">
               <div className="flex items-center gap-2.5 min-w-0">
@@ -733,9 +763,9 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto px-3.5 py-3 space-y-3">
+            <div ref={scrollBodyRef} className="flex-1 overflow-y-auto px-3.5 py-3 space-y-3">
               {messages.length === 0 && (
-                <div className="space-y-3 lg-reveal">
+                <div className="space-y-3">
                   <div className="space-y-1.5 text-sm text-slate-700 dark:text-slate-200 leading-relaxed" dir="auto">
                     <p>
                       أهلاً! أقدر أنفّذ الشغل جوه البرنامج مباشرة وألخصلك الطلبات ورسائل واتساب:
@@ -795,7 +825,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
 
                   {/* بطاقات ملخصات واتساب الجاهزة للإرسال المباشر */}
                   {m.role === 'assistant' && m.whatsappDrafts && m.whatsappDrafts.length > 0 && (
-                    <div className="w-full max-w-[96%] space-y-2 lg-reveal">
+                    <div className="w-full max-w-[96%] space-y-2">
                       {m.whatsappDrafts.map((draft, dIdx) => {
                         const draftKey = `wa:${msgToken}:${dIdx}`;
                         const currentMessage = draftEdits[draftKey] ?? draft.message;
@@ -893,7 +923,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
 
                   {/* أزرار ونتائج تنفيذ خطوات العمل مباشرة */}
                   {m.role === 'assistant' && m.suggestedActions && m.suggestedActions.length > 0 && (
-                    <div className="w-full max-w-[96%] flex flex-wrap justify-end gap-1.5 lg-reveal">
+                    <div className="w-full max-w-[96%] flex flex-wrap justify-end gap-1.5">
                       {m.suggestedActions.map((act, aIdx) => {
                         const actionKey = `act:${msgToken}:${aIdx}`;
                         const done = Boolean(executedActions[actionKey]);

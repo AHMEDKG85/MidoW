@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { animateGenieMenu } from './lensEffect';
 import QRCode from 'qrcode';
 import {
   AlertTriangle,
@@ -60,7 +61,7 @@ interface OrderDetailModalProps {
 }
 
 export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
-  customer,
+  customer: customerProp,
   settings,
   lensInventory,
   lensMissingOrders = [],
@@ -79,27 +80,137 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
 }) => {
   const qrCanvasRef = useRef<HTMLCanvasElement>(null);
   const [confirmCancelSale, setConfirmCancelSale] = useState(false);
+  const [isClosing, setIsClosing] = useState(false);
+  const lastCustomerRef = useRef<CustomerRecord | null>(null);
+  const prevCustomerIdRef = useRef<string | null>(null);
+  const triggerRef = useRef<HTMLElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const animRef = useRef<Animation | null>(null);
+  const closeTimerRef = useRef<number | null>(null);
+
+  const nextPropId = customerProp?.id ?? null;
+  if (nextPropId && prevCustomerIdRef.current !== nextPropId && typeof document !== 'undefined') {
+    const activeEl = document.activeElement;
+    triggerRef.current =
+      activeEl instanceof HTMLElement &&
+      activeEl !== document.body &&
+      activeEl !== document.documentElement
+        ? activeEl
+        : null;
+  }
+  prevCustomerIdRef.current = nextPropId;
+  if (customerProp) {
+    lastCustomerRef.current = customerProp;
+  }
+  const activeCustomer = customerProp ?? (isClosing ? lastCustomerRef.current : null);
 
   useEffect(() => {
     setConfirmCancelSale(false);
-  }, [customer?.id]);
+  }, [activeCustomer?.id]);
+
+  const handleRequestClose = useCallback(() => {
+    if (!customerProp || isClosing) return;
+    if (
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ) {
+      onClose();
+      return;
+    }
+    const dialogEl = dialogRef.current;
+    if (!dialogEl) {
+      onClose();
+      return;
+    }
+    setIsClosing(true);
+    animRef.current?.cancel();
+    animRef.current = null;
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    const finishClose = () => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+      setIsClosing(false);
+      onClose();
+    };
+    const anim = animateGenieMenu(dialogEl, triggerRef.current, 'close', {
+      durationMs: 840,
+      expressive: true,
+      silky: true,
+    });
+    if (anim) {
+      animRef.current = anim;
+      anim.onfinish = () => {
+        if (animRef.current === anim) animRef.current = null;
+        finishClose();
+      };
+      closeTimerRef.current = window.setTimeout(finishClose, 910);
+    } else {
+      finishClose();
+    }
+  }, [customerProp, isClosing, onClose]);
+
+  useLayoutEffect(() => {
+    if (!customerProp || !dialogRef.current) return;
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    setIsClosing(false);
+    animRef.current?.cancel();
+    const anim = animateGenieMenu(dialogRef.current, triggerRef.current, 'open', {
+      durationMs: 940,
+      expressive: true,
+      silky: true,
+    });
+    animRef.current = anim;
+    if (anim) {
+      anim.onfinish = () => {
+        if (animRef.current === anim) animRef.current = null;
+      };
+    }
+  }, [customerProp?.id]);
+
+  useEffect(() => {
+    if (!customerProp) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        handleRequestClose();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [customerProp, handleRequestClose]);
+
+  useEffect(() => {
+    return () => {
+      animRef.current?.cancel();
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+      }
+    };
+  }, []);
 
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const pathname = typeof window !== 'undefined' ? window.location.pathname : '/';
-  const trackingUrl = customer
+  const trackingUrl = activeCustomer
     ? resolveCustomerTrackingUrl({
         origin,
         pathname,
-        customer,
+        customer: activeCustomer,
         publicBaseUrl: settings.publicBaseUrl,
         trackingPortalUrl: settings.trackingPortalUrl,
       })
     : '';
-  const trackingCode = customer ? deriveTrackingCode(customer) : '';
-  const trackingPin = customer ? sanitizeTrackingPin(customer.trackingPin) : '';
+  const trackingCode = activeCustomer ? deriveTrackingCode(activeCustomer) : '';
+  const trackingPin = activeCustomer ? sanitizeTrackingPin(activeCustomer.trackingPin) : '';
 
   useEffect(() => {
-    if (!customer || !qrCanvasRef.current) return;
+    if (!activeCustomer || !qrCanvasRef.current) return;
     void QRCode.toCanvas(qrCanvasRef.current, trackingUrl, {
       width: 170,
       margin: 2,
@@ -108,9 +219,10 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
         light: '#ffffff',
       },
     });
-  }, [customer, trackingUrl]);
+  }, [activeCustomer, trackingUrl]);
 
-  if (!customer) return null;
+  if (!activeCustomer) return null;
+  const customer = activeCustomer;
 
   const stage = Math.max(0, Math.min(4, customer.status || 0));
   const dispatch = buildStageWhatsAppDispatch({
@@ -138,11 +250,12 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="order-detail-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-3 sm:p-4"
-      onClick={onClose}
+      className={`lg-genie-backdrop lg-modal-backdrop ${isClosing ? 'is-closing' : ''} fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-3 sm:p-4`}
+      onClick={handleRequestClose}
     >
       <div
-        className="w-full max-w-lg max-h-[92vh] overflow-y-auto rounded-3xl bg-white dark:bg-[#15232f] border border-slate-200 dark:border-slate-800 shadow-2xl"
+        ref={dialogRef}
+        className={`lg-genie-dialog lg-modal-dialog ${isClosing ? 'is-closing pointer-events-none' : ''} w-full max-w-lg max-h-[92vh] overflow-y-auto rounded-3xl bg-white dark:bg-[#15232f] border border-slate-200 dark:border-slate-800 shadow-2xl`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="bg-gradient-to-br from-[#e8cf8b] via-[#c9a24b] to-[#a8832f] text-white px-5 py-4 flex items-center justify-between gap-3">
@@ -159,7 +272,7 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleRequestClose}
             aria-label="إغلاق تفاصيل الطلب"
             className="min-h-[38px] min-w-[38px] rounded-xl bg-white/20 hover:bg-white/30 text-white grid place-items-center cursor-pointer"
           >
