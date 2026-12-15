@@ -17,6 +17,7 @@ import {
 import type { TrackingSyncStatus } from '../hooks/useOpticsStore';
 import type { useLensInventory } from '../hooks/useLensInventory';
 import { LensInventoryPanel } from './LensInventoryPanel';
+import { SyncToolbar } from './SyncToolbar';
 import { ThemePicker } from './ThemePicker';
 import {
   CustomerRecord,
@@ -43,6 +44,7 @@ interface SettingsPageProps {
   settings: ShopSettings;
   lensBridge: ReturnType<typeof useLensInventory>;
   trackingSyncStatus?: TrackingSyncStatus;
+  accountSync?: Omit<React.ComponentProps<typeof SyncToolbar>, 'variant' | 'onToast'>;
   onUpdateSettings: (patch: Partial<ShopSettings>) => Promise<void>;
   onSyncTrackingOrders?: (
     portalUrlOverride?: string
@@ -172,6 +174,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   settings,
   lensBridge,
   trackingSyncStatus,
+  accountSync,
   onUpdateSettings,
   onSyncTrackingOrders,
   onToast,
@@ -355,6 +358,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </button>
         </div>
       </div>
+
+      {accountSync && <SyncToolbar variant="card" {...accountSync} onToast={onToast} />}
 
       <ThemePicker />
 

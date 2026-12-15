@@ -9,12 +9,15 @@ import {
   Plus,
   Send,
   Sparkles,
+  Tag,
   Trash2,
+  UserPlus,
   Wrench,
   X,
   Zap,
 } from 'lucide-react';
 import type {
+  AssistantActionPayload,
   AssistantActionType,
   AssistantSuggestedAction,
   AssistantWhatsappDraft,
@@ -29,7 +32,7 @@ import type {
   RepairRecord,
   ShopSettings,
 } from '../types/optics';
-import { ORDER_STAGES } from '../types/optics';
+import { ORDER_STAGES, REPAIR_STAGES } from '../types/optics';
 import { buildAssistantContext } from '../utils/assistantContext';
 import {
   buildRepairTrackingUrl,
@@ -38,6 +41,12 @@ import {
 } from '../utils/optics';
 import { deriveTrackingCode, sanitizeTrackingPin } from '../utils/trackingSync';
 import { animateGenieMenu } from './lensEffect';
+
+export interface AssistantActionExecutionResult {
+  id?: string;
+  label?: string;
+  kind?: 'customer' | 'repair' | 'price';
+}
 
 interface AssistantPanelProps {
   shopName: string;
@@ -51,9 +60,21 @@ interface AssistantPanelProps {
   onNavigate: (page: NavPage) => void;
   onAddCustomer: () => void;
   onAddRepair: () => void;
+  onCreateCustomer: (
+    payload: AssistantActionPayload,
+  ) => Promise<AssistantActionExecutionResult | null> | AssistantActionExecutionResult | null;
+  onCreateRepair: (
+    payload: AssistantActionPayload,
+  ) => Promise<AssistantActionExecutionResult | null> | AssistantActionExecutionResult | null;
+  onAddPriceItem: (
+    payload: AssistantActionPayload,
+  ) => Promise<AssistantActionExecutionResult | null> | AssistantActionExecutionResult | null;
   onOpenOrder: (customerId: string) => void;
   onOpenInvoice: (target: { customerId?: string; repairId?: string }) => void;
   onAdvanceStage: (customerId: string, nextStage: number) => void;
+  onDeliverCustomer: (customerId: string) => Promise<boolean> | boolean;
+  onAdvanceRepairStage: (repairId: string, nextStage: number) => void;
+  onDeliverRepair: (repairId: string) => void;
   onToast: (msg: string) => void;
 }
 
@@ -73,13 +94,21 @@ const SUGGESTIONS = [
 
 function buildActionIcon(type: AssistantActionType) {
   switch (type) {
-    case 'open_add_customer':
-      return <Plus className="w-3.5 h-3.5 shrink-0" />;
+    case 'create_customer':
+      return <UserPlus className="w-3.5 h-3.5 shrink-0" />;
+    case 'create_repair':
+    case 'advance_repair_stage':
+    case 'deliver_repair':
     case 'open_add_repair':
       return <Wrench className="w-3.5 h-3.5 shrink-0" />;
+    case 'add_price_item':
+      return <Tag className="w-3.5 h-3.5 shrink-0" />;
+    case 'open_add_customer':
+      return <Plus className="w-3.5 h-3.5 shrink-0" />;
     case 'open_invoice':
       return <FileText className="w-3.5 h-3.5 shrink-0" />;
     case 'advance_stage':
+    case 'deliver_customer':
       return <Zap className="w-3.5 h-3.5 shrink-0" />;
     case 'navigate':
     case 'open_order':
@@ -100,9 +129,15 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
   onNavigate,
   onAddCustomer,
   onAddRepair,
+  onCreateCustomer,
+  onCreateRepair,
+  onAddPriceItem,
   onOpenOrder,
   onOpenInvoice,
   onAdvanceStage,
+  onDeliverCustomer,
+  onAdvanceRepairStage,
+  onDeliverRepair,
   onToast,
 }) => {
   const [open, setOpen] = useState(false);
@@ -114,6 +149,9 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [draftEdits, setDraftEdits] = useState<Record<string, string>>({});
   const [executedActions, setExecutedActions] = useState<Record<string, boolean>>({});
+  const [executedResults, setExecutedResults] = useState<
+    Record<string, AssistantActionExecutionResult>
+  >({});
   const [selectedTargetKey, setSelectedTargetKey] = useState<string>('');
 
   const endRef = useRef<HTMLDivElement>(null);
@@ -218,10 +256,133 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
     };
   }, []);
 
+  const executeSuggestedAction = async (
+    actionKey: string,
+    action: AssistantSuggestedAction,
+    options: { isAuto?: boolean } = {},
+  ) => {
+    switch (action.type) {
+      case 'create_customer': {
+        if (!action.payload?.name) {
+          onToast('بيانات العميل غير مكتملة');
+          return;
+        }
+        const created = await onCreateCustomer(action.payload);
+        if (created) {
+          setExecutedActions((prev) => ({ ...prev, [actionKey]: true }));
+          setExecutedResults((prev) => ({ ...prev, [actionKey]: created }));
+        }
+        break;
+      }
+      case 'create_repair': {
+        if (!action.payload?.name) {
+          onToast('بيانات التصليح غير مكتملة');
+          return;
+        }
+        const created = await onCreateRepair(action.payload);
+        if (created) {
+          setExecutedActions((prev) => ({ ...prev, [actionKey]: true }));
+          setExecutedResults((prev) => ({ ...prev, [actionKey]: created }));
+        }
+        break;
+      }
+      case 'add_price_item': {
+        if (!action.payload?.name) {
+          onToast('بيانات الصنف غير مكتملة');
+          return;
+        }
+        const created = await onAddPriceItem(action.payload);
+        if (created) {
+          setExecutedActions((prev) => ({ ...prev, [actionKey]: true }));
+          setExecutedResults((prev) => ({ ...prev, [actionKey]: created }));
+        }
+        break;
+      }
+      case 'open_add_customer':
+        requestClose();
+        onAddCustomer();
+        setExecutedActions((prev) => ({ ...prev, [actionKey]: true }));
+        break;
+      case 'open_add_repair':
+        requestClose();
+        onAddRepair();
+        setExecutedActions((prev) => ({ ...prev, [actionKey]: true }));
+        break;
+      case 'open_order':
+        if (customers.some((c) => c.id === action.recordId)) {
+          requestClose();
+          onOpenOrder(action.recordId);
+          setExecutedActions((prev) => ({ ...prev, [actionKey]: true }));
+        } else if (!options.isAuto) {
+          onToast('لم يتم العثور على هذا الطلب');
+        }
+        break;
+      case 'open_invoice':
+        if (customers.some((c) => c.id === action.recordId)) {
+          requestClose();
+          onOpenInvoice({ customerId: action.recordId });
+          setExecutedActions((prev) => ({ ...prev, [actionKey]: true }));
+        } else if (repairs.some((r) => r.id === action.recordId)) {
+          requestClose();
+          onOpenInvoice({ repairId: action.recordId });
+          setExecutedActions((prev) => ({ ...prev, [actionKey]: true }));
+        } else if (!options.isAuto) {
+          onToast('لم يتم العثور على الفاتورة المطلوبة');
+        }
+        break;
+      case 'advance_stage':
+        if (customers.some((c) => c.id === action.recordId)) {
+          onAdvanceStage(action.recordId, action.nextStage);
+          setExecutedActions((prev) => ({ ...prev, [actionKey]: true }));
+          const stageLabel = ORDER_STAGES[action.nextStage] ?? '';
+          if (stageLabel) onToast(`تم تحديث المرحلة إلى: ${stageLabel}`);
+        } else if (!options.isAuto) {
+          onToast('لم يتم العثور على العميل لتحديث مرحلته');
+        }
+        break;
+      case 'deliver_customer':
+        if (customers.some((c) => c.id === action.recordId)) {
+          const ok = await onDeliverCustomer(action.recordId);
+          if (ok) {
+            setExecutedActions((prev) => ({ ...prev, [actionKey]: true }));
+          }
+        } else if (!options.isAuto) {
+          onToast('لم يتم العثور على العميل لإتمام التسليم');
+        }
+        break;
+      case 'advance_repair_stage':
+        if (repairs.some((r) => r.id === action.recordId)) {
+          onAdvanceRepairStage(action.recordId, action.nextStage);
+          setExecutedActions((prev) => ({ ...prev, [actionKey]: true }));
+          const stageLabel = REPAIR_STAGES[action.nextStage] ?? '';
+          if (stageLabel) onToast(`تم تحديث مرحلة التصليح إلى: ${stageLabel}`);
+        } else if (!options.isAuto) {
+          onToast('لم يتم العثور على التصليح');
+        }
+        break;
+      case 'deliver_repair':
+        if (repairs.some((r) => r.id === action.recordId)) {
+          onDeliverRepair(action.recordId);
+          setExecutedActions((prev) => ({ ...prev, [actionKey]: true }));
+        } else if (!options.isAuto) {
+          onToast('لم يتم العثور على التصليح');
+        }
+        break;
+      case 'navigate':
+        if (action.targetPage) {
+          requestClose();
+          onNavigate(action.targetPage as NavPage);
+          setExecutedActions((prev) => ({ ...prev, [actionKey]: true }));
+        }
+        break;
+    }
+  };
+
   const send = async (raw: string) => {
     const text = raw.trim();
     if (!text || loading) return;
     const next: ChatMessage[] = [...messages, { role: 'user', text }];
+    const assistantMsgIdx = next.length;
     setMessages(next);
     setInput('');
     setError('');
@@ -246,7 +407,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
         headers,
         signal: controller.signal,
         body: JSON.stringify({
-          messages: next.slice(-12).map((m) => ({ role: m.role, text: m.text })),
+          messages: next.slice(-10).map((m) => ({ role: m.role, text: m.text })),
           context,
         }),
       });
@@ -262,15 +423,25 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
         throw new Error(data?.error || 'تعذر الوصول للمساعد حالياً.');
       }
 
+      const actions = Array.isArray(data.suggestedActions) ? data.suggestedActions : [];
       setMessages((prev) => [
         ...prev,
         {
           role: 'assistant',
           text: data.reply as string,
           whatsappDrafts: Array.isArray(data.whatsappDrafts) ? data.whatsappDrafts : [],
-          suggestedActions: Array.isArray(data.suggestedActions) ? data.suggestedActions : [],
+          suggestedActions: actions,
         },
       ]);
+
+      // Execute direct user-requested actions automatically
+      const autoActions = actions
+        .map((act, aIdx) => ({ act, key: `act:${assistantMsgIdx}:${aIdx}` }))
+        .filter(({ act }) => act.autoExecute);
+
+      for (const { act, key } of autoActions) {
+        await executeSuggestedAction(key, act, { isAuto: true });
+      }
     } catch (err) {
       if ((err as Error).name === 'AbortError') return;
       setError(err instanceof Error ? err.message : 'حصل خطأ غير متوقع.');
@@ -353,70 +524,22 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
     return { phone: '', label: draft.customerName || '', trackingUrl: '', code: '', pin: '' };
   };
 
-  const appendTrackingToDraft = (draftKey: string, currentText: string, target: ReturnType<typeof resolveDraftTarget>) => {
+  const appendTrackingToDraft = (
+    draftKey: string,
+    currentText: string,
+    target: ReturnType<typeof resolveDraftTarget>,
+  ) => {
     if (!target.trackingUrl) return;
     if (currentText.includes(target.trackingUrl)) {
       onToast('رابط المتابعة مضاف بالفعل في الرسالة');
       return;
     }
-    const extraLines = [
-      target.code ? `رمز الطلب: ${target.code}` : '',
-      target.pin ? `رمز الدخول (PIN): ${target.pin}` : '',
-      `رابط المتابعة:\n${target.trackingUrl}`,
-    ].filter(Boolean);
+    const extraLines = [`رابط المتابعة:\n${target.trackingUrl}`];
     setDraftEdits((prev) => ({
       ...prev,
       [draftKey]: `${currentText.trim()}\n\n${extraLines.join('\n')}`,
     }));
     onToast('تمت إضافة رابط المتابعة للرسالة');
-  };
-
-  const executeSuggestedAction = (actionKey: string, action: AssistantSuggestedAction) => {
-    switch (action.type) {
-      case 'open_add_customer':
-        requestClose();
-        onAddCustomer();
-        break;
-      case 'open_add_repair':
-        requestClose();
-        onAddRepair();
-        break;
-      case 'open_order':
-        if (customers.some((c) => c.id === action.recordId)) {
-          requestClose();
-          onOpenOrder(action.recordId);
-        } else {
-          onToast('لم يتم العثور على هذا الطلب');
-        }
-        break;
-      case 'open_invoice':
-        if (customers.some((c) => c.id === action.recordId)) {
-          requestClose();
-          onOpenInvoice({ customerId: action.recordId });
-        } else if (repairs.some((r) => r.id === action.recordId)) {
-          requestClose();
-          onOpenInvoice({ repairId: action.recordId });
-        } else {
-          onToast('لم يتم العثور على الفاتورة المطلوبة');
-        }
-        break;
-      case 'advance_stage':
-        if (customers.some((c) => c.id === action.recordId)) {
-          onAdvanceStage(action.recordId, action.nextStage);
-          setExecutedActions((prev) => ({ ...prev, [actionKey]: true }));
-          const stageLabel = ORDER_STAGES[action.nextStage] ?? '';
-          if (stageLabel) onToast(`تم تحديث المرحلة إلى: ${stageLabel}`);
-        } else {
-          onToast('لم يتم العثور على العميل لتحديث مرحلته');
-        }
-        break;
-      case 'navigate':
-        if (action.targetPage) {
-          requestClose();
-          onNavigate(action.targetPage as NavPage);
-        }
-        break;
-    }
   };
 
   const copy = async (text: string, key: string) => {
@@ -434,6 +557,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
     setMessages([]);
     setDraftEdits({});
     setExecutedActions({});
+    setExecutedResults({});
     setError('');
     setLoading(false);
   };
@@ -454,7 +578,12 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
       )}
 
       {panelRendered && (
-        <div className="fixed inset-0 z-[60] print:hidden" role="dialog" aria-modal="true" aria-label="المساعد الذكي">
+        <div
+          className="fixed inset-0 z-[60] print:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label="المساعد الذكي"
+        >
           <div
             className={`lg-genie-backdrop ${closing ? 'is-closing' : ''} absolute inset-0 bg-slate-950/55 backdrop-blur-[2px]`}
             onClick={requestClose}
@@ -472,7 +601,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
                 <div className="min-w-0">
                   <h2 className="text-sm font-extrabold leading-tight truncate">مساعد ميدو الذكي</h2>
                   <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
-                    ملخصات الشغل + تلخيص وإرسال واتساب مباشرة
+                    تنفيذ أوامر فورية + ملخصات وإرسال واتساب
                   </p>
                 </div>
               </div>
@@ -549,9 +678,14 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
             <div className="flex-1 overflow-y-auto px-3.5 py-3 space-y-3">
               {messages.length === 0 && (
                 <div className="space-y-3 lg-reveal">
-                  <p className="text-sm text-slate-700 dark:text-slate-200 leading-relaxed" dir="auto">
-                    أهلاً! أنا معاك في إدارة المحل: أقدر ألخصلك طلبات اليوم، النواقص، الأرصدة، أنفذ معاك خطوات سريعة، وألخصلك أي رسالة وتبعتها على واتساب بضغطة واحدة.
-                  </p>
+                  <div className="space-y-1.5 text-sm text-slate-700 dark:text-slate-200 leading-relaxed" dir="auto">
+                    <p>
+                      أهلاً! أقدر أنفّذ الشغل جوه البرنامج مباشرة وألخصلك الطلبات ورسائل واتساب:
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-300">
+                      مثال: «ضيف عميل محمد علي 010... شمبر بـ 600 وعدسات بـ 400 دفع 500» أو «سجل تصليح لأحمد لحام مفصلة بـ 150» أو «خلّي طلب سارة جاهز للاستلام».
+                    </p>
+                  </div>
                   <div className="flex flex-wrap gap-2">
                     {SUGGESTIONS.map((s) => (
                       <button
@@ -569,7 +703,10 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
               )}
 
               {messages.map((m, i) => (
-                <div key={i} className={`flex flex-col ${m.role === 'user' ? 'items-start' : 'items-end'} gap-2`}>
+                <div
+                  key={i}
+                  className={`flex flex-col ${m.role === 'user' ? 'items-start' : 'items-end'} gap-2`}
+                >
                   <div
                     className={`max-w-[92%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed whitespace-pre-wrap break-words ${
                       m.role === 'user'
@@ -597,135 +734,191 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
                   </div>
 
                   {/* بطاقات ملخصات واتساب الجاهزة للإرسال المباشر */}
-                  {m.role === 'assistant' &&
-                    m.whatsappDrafts &&
-                    m.whatsappDrafts.length > 0 && (
-                      <div className="w-full max-w-[96%] space-y-2 lg-reveal">
-                        {m.whatsappDrafts.map((draft, dIdx) => {
-                          const draftKey = `wa:${i}:${dIdx}`;
-                          const currentMessage = draftEdits[draftKey] ?? draft.message;
-                          const target = resolveDraftTarget(draft);
-                          const waPhone = target.phone
-                            ? formatEgyptianWhatsAppPhone(target.phone)
-                            : '';
-                          const waUrl = waPhone
-                            ? `https://wa.me/${waPhone}?text=${encodeURIComponent(currentMessage)}`
-                            : `https://wa.me/?text=${encodeURIComponent(currentMessage)}`;
+                  {m.role === 'assistant' && m.whatsappDrafts && m.whatsappDrafts.length > 0 && (
+                    <div className="w-full max-w-[96%] space-y-2 lg-reveal">
+                      {m.whatsappDrafts.map((draft, dIdx) => {
+                        const draftKey = `wa:${i}:${dIdx}`;
+                        const currentMessage = draftEdits[draftKey] ?? draft.message;
+                        const target = resolveDraftTarget(draft);
+                        const waPhone = target.phone
+                          ? formatEgyptianWhatsAppPhone(target.phone)
+                          : '';
+                        const waUrl = waPhone
+                          ? `https://wa.me/${waPhone}?text=${encodeURIComponent(currentMessage)}`
+                          : `https://wa.me/?text=${encodeURIComponent(currentMessage)}`;
 
-                          return (
-                            <div
-                              key={draftKey}
-                              className="rounded-2xl border border-emerald-300/80 dark:border-emerald-700/70 bg-emerald-50/75 dark:bg-emerald-950/35 p-3 space-y-2"
-                            >
-                              <div className="flex items-center justify-between gap-2 text-xs font-extrabold text-emerald-900 dark:text-emerald-200">
-                                <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
-                                  <MessageCircle className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                                  <span className="truncate">
-                                    {draft.title}
-                                    {target.label ? ` · ${target.label}` : ''}
-                                  </span>
+                        return (
+                          <div
+                            key={draftKey}
+                            className="rounded-2xl border border-emerald-300/80 dark:border-emerald-700/70 bg-emerald-50/75 dark:bg-emerald-950/35 p-3 space-y-2"
+                          >
+                            <div className="flex items-center justify-between gap-2 text-xs font-extrabold text-emerald-900 dark:text-emerald-200">
+                              <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                                <MessageCircle className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                                <span className="truncate">
+                                  {draft.title}
+                                  {target.label ? ` · ${target.label}` : ''}
                                 </span>
-                                {target.phone && (
-                                  <span dir="ltr" className="font-mono-num text-[11px] opacity-80 shrink-0">
-                                    {target.phone}
-                                  </span>
-                                )}
-                              </div>
-
-                              <textarea
-                                value={currentMessage}
-                                onChange={(e) =>
-                                  setDraftEdits((prev) => ({ ...prev, [draftKey]: e.target.value }))
-                                }
-                                rows={3}
-                                dir="auto"
-                                aria-label={`نص رسالة واتساب لـ ${target.label || draft.title}`}
-                                className="w-full px-3 py-2 rounded-xl border border-emerald-200 dark:border-emerald-800/80 bg-white dark:bg-[#0d1722] text-xs leading-relaxed text-slate-900 dark:text-slate-100 resize-y"
-                              />
-
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <a
-                                  href={waUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="min-h-[38px] px-3.5 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+                              </span>
+                              {target.phone && (
+                                <span
+                                  dir="ltr"
+                                  className="font-mono-num text-[11px] opacity-80 shrink-0"
                                 >
-                                  <MessageCircle className="w-3.5 h-3.5" />
-                                  <span>{waPhone ? 'إرسال واتساب' : 'اختيار جهة وإرسال'}</span>
-                                </a>
+                                  {target.phone}
+                                </span>
+                              )}
+                            </div>
 
+                            <textarea
+                              value={currentMessage}
+                              onChange={(e) =>
+                                setDraftEdits((prev) => ({
+                                  ...prev,
+                                  [draftKey]: e.target.value,
+                                }))
+                              }
+                              rows={3}
+                              dir="auto"
+                              aria-label={`نص رسالة واتساب لـ ${target.label || draft.title}`}
+                              className="w-full px-3 py-2 rounded-xl border border-emerald-200 dark:border-emerald-800/80 bg-white dark:bg-[#0d1722] text-xs leading-relaxed text-slate-900 dark:text-slate-100 resize-y"
+                            />
+
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <a
+                                href={waUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="min-h-[38px] px-3.5 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+                              >
+                                <MessageCircle className="w-3.5 h-3.5" />
+                                <span>{waPhone ? 'إرسال واتساب' : 'اختيار جهة وإرسال'}</span>
+                              </a>
+
+                              <button
+                                type="button"
+                                onClick={() => void copy(currentMessage, draftKey)}
+                                className="min-h-[38px] px-3 py-1.5 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                {copiedKey === draftKey ? (
+                                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                ) : (
+                                  <Copy className="w-3.5 h-3.5" />
+                                )}
+                                <span>{copiedKey === draftKey ? 'تم النسخ' : 'نسخ'}</span>
+                              </button>
+
+                              {target.trackingUrl && !currentMessage.includes(target.trackingUrl) && (
                                 <button
                                   type="button"
-                                  onClick={() => void copy(currentMessage, draftKey)}
-                                  className="min-h-[38px] px-3 py-1.5 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                  onClick={() =>
+                                    appendTrackingToDraft(draftKey, currentMessage, target)
+                                  }
+                                  className="min-h-[38px] px-3 py-1.5 rounded-full border border-[#c9a24b]/50 bg-[#f9f3e3] dark:bg-[#232018] text-[#8f6c1e] dark:text-[#e8cf8b] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
                                 >
-                                  {copiedKey === draftKey ? (
-                                    <Check className="w-3.5 h-3.5 text-emerald-600" />
-                                  ) : (
-                                    <Copy className="w-3.5 h-3.5" />
-                                  )}
-                                  <span>{copiedKey === draftKey ? 'تم النسخ' : 'نسخ'}</span>
+                                  <Link2 className="w-3.5 h-3.5" />
+                                  <span>+ رابط المتابعة</span>
                                 </button>
-
-                                {target.trackingUrl && !currentMessage.includes(target.trackingUrl) && (
-                                  <button
-                                    type="button"
-                                    onClick={() => appendTrackingToDraft(draftKey, currentMessage, target)}
-                                    className="min-h-[38px] px-3 py-1.5 rounded-full border border-[#c9a24b]/50 bg-[#f9f3e3] dark:bg-[#232018] text-[#8f6c1e] dark:text-[#e8cf8b] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
-                                  >
-                                    <Link2 className="w-3.5 h-3.5" />
-                                    <span>+ رابط المتابعة</span>
-                                  </button>
-                                )}
-                              </div>
+                              )}
                             </div>
-                          );
-                        })}
-                      </div>
-                    )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
 
-                  {/* أزرار تنفيذ خطوات العمل مباشرة */}
-                  {m.role === 'assistant' &&
-                    m.suggestedActions &&
-                    m.suggestedActions.length > 0 && (
-                      <div className="w-full max-w-[96%] flex flex-wrap justify-end gap-1.5 lg-reveal">
-                        {m.suggestedActions.map((act, aIdx) => {
-                          const actionKey = `act:${i}:${aIdx}`;
-                          const done = Boolean(executedActions[actionKey]);
-                          return (
+                  {/* أزرار ونتائج تنفيذ خطوات العمل مباشرة */}
+                  {m.role === 'assistant' && m.suggestedActions && m.suggestedActions.length > 0 && (
+                    <div className="w-full max-w-[96%] flex flex-wrap justify-end gap-1.5 lg-reveal">
+                      {m.suggestedActions.map((act, aIdx) => {
+                        const actionKey = `act:${i}:${aIdx}`;
+                        const done = Boolean(executedActions[actionKey]);
+                        const execResult = executedResults[actionKey];
+                        return (
+                          <div key={actionKey} className="inline-flex flex-wrap items-center gap-1.5">
                             <button
-                              key={actionKey}
                               type="button"
                               disabled={done}
-                              onClick={() => executeSuggestedAction(actionKey, act)}
-                              className="min-h-[38px] px-3 py-1.5 rounded-full border border-[#c9a24b]/60 bg-[#f9f3e3] dark:bg-[#262116] text-[#8f6c1e] dark:text-[#e8cf8b] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-65"
+                              onClick={() => void executeSuggestedAction(actionKey, act)}
+                              className={`min-h-[38px] px-3 py-1.5 rounded-full border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-90 ${
+                                done
+                                  ? 'border-emerald-400/70 bg-emerald-50 dark:bg-emerald-950/45 text-emerald-800 dark:text-emerald-200'
+                                  : 'border-[#c9a24b]/60 bg-[#f9f3e3] dark:bg-[#262116] text-[#8f6c1e] dark:text-[#e8cf8b]'
+                              }`}
                             >
-                              {done ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : buildActionIcon(act.type)}
-                              <span>{done ? `تم: ${act.label}` : act.label}</span>
+                              {done ? (
+                                <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                              ) : (
+                                buildActionIcon(act.type)
+                              )}
+                              <span>
+                                {done
+                                  ? `تم التنفيذ: ${execResult?.label || act.label}`
+                                  : act.label}
+                              </span>
                             </button>
-                          );
-                        })}
-                      </div>
-                    )}
+
+                            {done && execResult?.id && execResult.kind === 'customer' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  requestClose();
+                                  onOpenInvoice({ customerId: execResult.id });
+                                }}
+                                className="min-h-[36px] px-3 py-1 rounded-full border border-[#c9a24b]/60 bg-white dark:bg-[#101c28] text-[#8f6c1e] dark:text-[#e8cf8b] text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <FileText className="w-3.5 h-3.5" />
+                                <span>فتح الفاتورة</span>
+                              </button>
+                            )}
+
+                            {done && execResult?.id && execResult.kind === 'repair' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  requestClose();
+                                  onOpenInvoice({ repairId: execResult.id });
+                                }}
+                                className="min-h-[36px] px-3 py-1 rounded-full border border-[#c9a24b]/60 bg-white dark:bg-[#101c28] text-[#8f6c1e] dark:text-[#e8cf8b] text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <FileText className="w-3.5 h-3.5" />
+                                <span>فتح الوصل</span>
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               ))}
 
               {loading && (
                 <div className="flex justify-end">
-                  <div className="lg-tile rounded-2xl border border-slate-200 dark:border-slate-700 px-4 py-3 flex gap-1.5" aria-label="جاري الكتابة">
-                    {[0, 1, 2].map((d) => (
-                      <span
-                        key={d}
-                        className="w-1.5 h-1.5 rounded-full bg-[#c9a24b] animate-bounce"
-                        style={{ animationDelay: `${d * 120}ms` }}
-                      />
-                    ))}
+                  <div
+                    className="lg-tile rounded-2xl border border-slate-200 dark:border-slate-700 px-3.5 py-2.5 flex items-center gap-2 text-xs font-semibold text-[#8f6c1e] dark:text-[#e8cf8b]"
+                    aria-label="جاري التنفيذ"
+                  >
+                    <span className="flex gap-1">
+                      {[0, 1, 2].map((d) => (
+                        <span
+                          key={d}
+                          className="w-1.5 h-1.5 rounded-full bg-[#c9a24b] animate-bounce"
+                          style={{ animationDelay: `${d * 120}ms` }}
+                        />
+                      ))}
+                    </span>
+                    <span>جاري التنفيذ...</span>
                   </div>
                 </div>
               )}
 
               {error && (
-                <p role="alert" className="rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50/80 dark:bg-rose-950/30 px-3 py-2 text-xs font-semibold text-rose-700 dark:text-rose-300" dir="auto">
+                <p
+                  role="alert"
+                  className="rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50/80 dark:bg-rose-950/30 px-3 py-2 text-xs font-semibold text-rose-700 dark:text-rose-300"
+                  dir="auto"
+                >
                   {error}
                 </p>
               )}
@@ -744,7 +937,11 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey && window.matchMedia('(min-width: 768px)').matches) {
+                  if (
+                    e.key === 'Enter' &&
+                    !e.shiftKey &&
+                    window.matchMedia('(min-width: 768px)').matches
+                  ) {
                     e.preventDefault();
                     void send(input);
                   }
@@ -752,7 +949,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
                 rows={1}
                 dir="auto"
                 maxLength={2000}
-                placeholder="اسأل المساعد أو لخّص لواتساب..."
+                placeholder="اكتب أمرك (ضيف عميل، تصليح، ملخص)..."
                 aria-label="رسالتك للمساعد"
                 className="flex-1 min-h-[44px] max-h-32 resize-none px-4 py-2.5 leading-snug rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] text-sm focus:outline-none focus:border-[#c9a24b]"
               />

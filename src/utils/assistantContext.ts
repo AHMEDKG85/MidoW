@@ -13,12 +13,12 @@ import type {
 import type { InvVariant } from '../inventory/types';
 import { calculateRemaining, getPickupUrgency } from './optics';
 
-const MAX_ACTIVE_ORDERS = 70;
-const MAX_DELIVERED_ORDERS = 15;
-const MAX_REPAIRS = 45;
-const MAX_LOW_STOCK = 25;
-const MAX_VARIANTS = 35;
-const MAX_PRICES = 40;
+const MAX_ACTIVE_ORDERS = 45;
+const MAX_DELIVERED_ORDERS = 8;
+const MAX_REPAIRS = 25;
+const MAX_LOW_STOCK = 15;
+const MAX_VARIANTS = 20;
+const MAX_PRICES = 25;
 
 const stage = (list: readonly string[], i: number) =>
   list[Math.min(Math.max(i, 0), list.length - 1)] ?? '';

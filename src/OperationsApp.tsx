@@ -18,8 +18,9 @@ import {
   Sun,
 } from 'lucide-react';
 import { Header } from './components/Header';
-import { SyncToolbar } from './components/SyncToolbar';
 import { AssistantPanel } from './components/AssistantPanel';
+import type { AssistantActionPayload } from '../server/assistantService';
+import { playOkSound } from './utils/soundEffects';
 import { CustomersPage } from './components/CustomersPage';
 import {
   OrdersWhatsAppPage,
@@ -991,23 +992,6 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
 
         <div ref={setOrdersTopSlot} className="empty:hidden w-full max-w-7xl mx-auto px-4 sm:px-6 pt-3" />
 
-        <SyncToolbar
-          user={store.user}
-          syncState={store.syncState}
-          syncError={store.syncError}
-          authError={authError}
-          pendingCount={store.pendingCount}
-          errorLogsCount={store.syncErrorLogs.length}
-          theme={theme}
-          onToggleTheme={onToggleTheme}
-          onSignIn={handleSignIn}
-          onSignOut={handleSignOut}
-          onManualSync={store.manualSync}
-          onOpenSyncStatus={() => navigate('sync-status')}
-          onDismissAuthError={() => setAuthError(null)}
-          onToast={showToast}
-        />
-
         <main
           className={`flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 pb-5 sm:pb-6 ${
             routeState.page === 'orders' ? 'pt-2 sm:pt-3' : 'pt-5 sm:pt-6'
@@ -1572,6 +1556,21 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
               settings={store.settings}
               lensBridge={lensBridge}
               trackingSyncStatus={store.trackingSyncStatus}
+              accountSync={{
+                user: store.user,
+                syncState: store.syncState,
+                syncError: store.syncError,
+                authError,
+                pendingCount: store.pendingCount,
+                errorLogsCount: store.syncErrorLogs.length,
+                theme,
+                onToggleTheme,
+                onSignIn: handleSignIn,
+                onSignOut: handleSignOut,
+                onManualSync: store.manualSync,
+                onOpenSyncStatus: () => navigate('sync-status'),
+                onDismissAuthError: () => setAuthError(null),
+              }}
               onUpdateSettings={store.updateSettings}
               onSyncTrackingOrders={store.syncAllTrackingOrders}
               onToast={showToast}
@@ -1613,12 +1612,96 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
           onNavigate={navigate}
           onAddCustomer={() => handleOpenAdd()}
           onAddRepair={handleOpenAddRepair}
+          onCreateCustomer={(payload: AssistantActionPayload) => {
+            const name = (payload.name || '').trim();
+            if (!name) return null;
+            const framePrice = payload.framePrice ?? 0;
+            const lensPrice = payload.lensPrice ?? 0;
+            const total =
+              payload.total !== undefined && payload.total > 0
+                ? payload.total
+                : framePrice + lensPrice;
+            const rawPaid = payload.paid ?? 0;
+            const paid = total > 0 ? Math.min(rawPaid, total) : rawPaid;
+            const { record } = store.saveCustomer({
+              id: generateCustomerId(),
+              name,
+              phone: payload.phone || '',
+              frame: payload.frame || '',
+              lens: payload.lens || '',
+              framePrice,
+              lensPrice,
+              total,
+              paid,
+              photo: '',
+              r: payload.r || ['', '', ''],
+              l: payload.l || ['', '', ''],
+              add: payload.add || '',
+              ipd: payload.ipd || '',
+              usageType: payload.usageType || '',
+              pickupDate: payload.pickupDate || '',
+            });
+            playOkSound();
+            showToast(`تمت إضافة العميل "${record.name}" بنجاح`);
+            return { id: record.id, label: `عميل: ${record.name}`, kind: 'customer' };
+          }}
+          onCreateRepair={(payload: AssistantActionPayload) => {
+            const name = (payload.name || '').trim();
+            if (!name) return null;
+            const cost = payload.total ?? 0;
+            const rawPaid = payload.paid ?? 0;
+            const paid = cost > 0 ? Math.min(rawPaid, cost) : rawPaid;
+            const { record } = store.saveRepair({
+              name,
+              phone: payload.phone || '',
+              glassesType: payload.glassesType || payload.frame || '',
+              weldingType: payload.weldingType || '',
+              representativeName: payload.representativeName || '',
+              cost,
+              paid,
+              notes: payload.notes || '',
+              pickupDate: payload.pickupDate || '',
+            });
+            playOkSound();
+            showToast(`تم تسجيل تصليح "${record.name}" بنجاح`);
+            return { id: record.id, label: `تصليح: ${record.name}`, kind: 'repair' };
+          }}
+          onAddPriceItem={(payload: AssistantActionPayload) => {
+            const name = (payload.name || '').trim();
+            if (!name) return null;
+            const price = payload.total ?? payload.framePrice ?? payload.lensPrice ?? 0;
+            const { item } = store.savePriceItem({
+              name,
+              category: payload.category || 'frame',
+              price,
+              notes: payload.notes || '',
+            });
+            playOkSound();
+            showToast(`تمت إضافة "${item.name}" إلى قائمة الأسعار`);
+            return { id: item.id, label: `سعر: ${item.name}`, kind: 'price' };
+          }}
           onOpenOrder={(customerId) => setOrderModalCustomerId(customerId)}
           onOpenInvoice={({ customerId, repairId }) => {
             setInvoiceCustomerId(customerId ?? null);
             setInvoiceRepairId(repairId ?? null);
           }}
-          onAdvanceStage={handleAdvanceStage}
+          onAdvanceStage={(customerId, nextStage) => {
+            handleAdvanceStage(customerId, nextStage);
+            playOkSound();
+          }}
+          onDeliverCustomer={async (customerId) => {
+            const ok = await handleMarkDelivered(customerId);
+            if (ok) playOkSound();
+            return ok;
+          }}
+          onAdvanceRepairStage={(repairId, nextStage) => {
+            handleAdvanceRepairStage(repairId, nextStage);
+            playOkSound();
+          }}
+          onDeliverRepair={(repairId) => {
+            handleMarkRepairDelivered(repairId);
+            playOkSound();
+          }}
           onToast={showToast}
         />
 
@@ -1796,6 +1879,7 @@ export function OperationsApp() {
   const [authReady, setAuthReady] = useState<boolean>(false);
   const [authUser, setAuthUser] = useState<User | null>(() => auth.currentUser);
   const [gateBusy, setGateBusy] = useState(false);
+  const [confirmGateSignOut, setConfirmGateSignOut] = useState(false);
   const [gateAuthError, setGateAuthError] = useState<AuthErrorSummary | null>(null);
 
   useEffect(() => {
@@ -1847,6 +1931,7 @@ export function OperationsApp() {
     setGateAuthError(null);
     try {
       await signOutUser();
+      setConfirmGateSignOut(false);
     } finally {
       setGateBusy(false);
     }
@@ -1996,15 +2081,42 @@ export function OperationsApp() {
                 <LogIn className="w-4 h-4" />
                 <span>{gateBusy ? 'جاري التحويل...' : 'تبديل الحساب والدخول بحساب الإدارة'}</span>
               </button>
-              <button
-                type="button"
-                disabled={gateBusy}
-                onClick={() => void handleGateSignOut()}
-                className="w-full min-h-[42px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#f3f9fd] dark:bg-[#1b3042] text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
-              >
-                <LogOut className="w-4 h-4" />
-                <span>تسجيل الخروج</span>
-              </button>
+              {!confirmGateSignOut ? (
+                <button
+                  type="button"
+                  disabled={gateBusy}
+                  onClick={() => setConfirmGateSignOut(true)}
+                  className="w-full min-h-[42px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#f3f9fd] dark:bg-[#1b3042] text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                >
+                  <LogOut className="w-4 h-4" />
+                  <span>تسجيل الخروج</span>
+                </button>
+              ) : (
+                <div className="rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50/80 dark:bg-rose-950/40 p-3 space-y-2">
+                  <p className="text-xs font-bold text-rose-900 dark:text-rose-200">
+                    هل تريد تأكيد تسجيل الخروج من هذا الحساب؟
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={gateBusy}
+                      onClick={() => void handleGateSignOut()}
+                      className="flex-1 min-h-[40px] px-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      <span>{gateBusy ? 'جاري تسجيل الخروج...' : 'تأكيد تسجيل الخروج'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={gateBusy}
+                      onClick={() => setConfirmGateSignOut(false)}
+                      className="min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#192b3b] text-slate-700 dark:text-slate-200 text-xs font-semibold cursor-pointer disabled:opacity-60"
+                    >
+                      إلغاء
+                    </button>
+                  </div>
+                </div>
+              )}
             </>
           ) : (
             <button

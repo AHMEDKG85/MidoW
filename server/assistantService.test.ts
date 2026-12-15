@@ -6,8 +6,8 @@ import {
   runAssistant,
 } from './assistantService.ts';
 
-test('assistant: النموذج الافتراضي هو gemini-4-hydrogen', () => {
-  assert.equal(DEFAULT_GEMINI_MODEL, 'gemini-4-hydrogen');
+test('assistant: النموذج الافتراضي هو gemini-3.5-flash-lite', () => {
+  assert.equal(DEFAULT_GEMINI_MODEL, 'gemini-3.5-flash-lite');
 });
 
 test('assistant: تحليل المخرجات المنظمة لرسائل واتساب والإجراءات', () => {
@@ -32,13 +32,45 @@ test('assistant: تحليل المخرجات المنظمة لرسائل وات�
     suggestedActions: [
       {
         type: 'advance_stage',
+        autoExecute: true,
         label: 'تحديث لجاهز للاستلام',
         recordId: 'cust_123',
         targetPage: '',
         nextStage: 9,
       },
       {
+        type: 'create_customer',
+        autoExecute: true,
+        label: 'إضافة العميل كريم سامي',
+        recordId: '',
+        targetPage: '',
+        nextStage: 0,
+        payload: {
+          name: 'كريم سامي',
+          phone: '01012345678',
+          frame: 'تيتانيوم',
+          framePrice: 800,
+          lens: 'بلوكت',
+          lensPrice: 400,
+          paid: 500,
+          rSph: '-1.50',
+          rCyl: '-0.50',
+          rAxis: '90',
+          pickupDate: '2026-12-20',
+        },
+      },
+      {
+        type: 'create_repair',
+        autoExecute: true,
+        label: 'ناقص الاسم',
+        recordId: '',
+        targetPage: '',
+        nextStage: 0,
+        payload: { glassesType: 'معدن' },
+      },
+      {
         type: 'navigate',
+        autoExecute: false,
         label: 'مسار غير مسموح',
         recordId: '',
         targetPage: 'bad_page',
@@ -46,6 +78,7 @@ test('assistant: تحليل المخرجات المنظمة لرسائل وات�
       },
       {
         type: 'open_order',
+        autoExecute: false,
         label: 'ناقص المعرف',
         recordId: '',
         targetPage: '',
@@ -58,8 +91,14 @@ test('assistant: تحليل المخرجات المنظمة لرسائل وات�
   assert.equal(parsed.reply, 'تم تجهيز ملخص طلب أحمد.');
   assert.equal(parsed.whatsappDrafts.length, 1);
   assert.equal(parsed.whatsappDrafts[0].recordId, 'cust_123');
-  assert.equal(parsed.suggestedActions.length, 1);
+  assert.equal(parsed.suggestedActions.length, 2);
   assert.equal(parsed.suggestedActions[0].nextStage, 4);
+  assert.equal(parsed.suggestedActions[0].autoExecute, true);
+  assert.equal(parsed.suggestedActions[1].type, 'create_customer');
+  assert.equal(parsed.suggestedActions[1].payload?.name, 'كريم سامي');
+  assert.equal(parsed.suggestedActions[1].payload?.total, 1200);
+  assert.deepEqual(parsed.suggestedActions[1].payload?.r, ['-1.50', '-0.50', '90']);
+  assert.equal(parsed.suggestedActions[1].payload?.pickupDate, '2026-12-20');
 
   const plain = parseStructuredAssistantOutput('رد نصي مباشر بدون JSON');
   assert.equal(plain.reply, 'رد نصي مباشر بدون JSON');

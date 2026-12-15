@@ -1368,7 +1368,7 @@ test('resolveCustomerTrackingUrl restores #track-<tok> format on https://mido-rh
   });
   assert.equal(defaultHashUrl, 'https://mido-rho.vercel.app/#track-ab12cd34ef');
 
-  // Default templates include frame, lens, remaining balance, order code, initial PIN, and direct #track-<tok> link
+  // Default templates include frame, lens, remaining balance, and direct #track-<tok> link without code/PIN lines
   const defaultMsg = renderWhatsAppMessage({
     customer,
     trackingUrl: defaultHashUrl,
@@ -1378,8 +1378,8 @@ test('resolveCustomerTrackingUrl restores #track-<tok> format on https://mido-rh
   assert.match(defaultMsg, /Blue Cut 1\.61/);
   assert.match(defaultMsg, /1000/);
   assert.ok(defaultMsg.includes('https://mido-rho.vercel.app/#track-ab12cd34ef'));
-  assert.ok(defaultMsg.includes('MDO-AB12'));
-  assert.ok(defaultMsg.includes('4829'));
+  assert.equal(defaultMsg.includes('رمز الطلب'), false);
+  assert.equal(defaultMsg.includes('رمز الدخول'), false);
 
   const readyMsg = renderReadyPickupMessage({
     customer,
@@ -1387,18 +1387,18 @@ test('resolveCustomerTrackingUrl restores #track-<tok> format on https://mido-rh
     shopName: 'Mido Optics',
   });
   assert.ok(readyMsg.includes('https://mido-rho.vercel.app/#track-ab12cd34ef'));
-  assert.ok(readyMsg.includes('MDO-AB12'));
-  assert.ok(readyMsg.includes('4829'));
+  assert.equal(readyMsg.includes('رمز الطلب'), false);
+  assert.equal(readyMsg.includes('رمز الدخول'), false);
 
-  // Receipt share summary carries order code, initial PIN, and direct #track-<tok> link
+  // Receipt share summary carries direct #track-<tok> link without code/PIN lines
   const summary = buildReceiptShareSummary({
     customer,
     shopName: 'Mido Optics',
     trackingUrl: defaultHashUrl,
   });
   assert.ok(summary.includes('https://mido-rho.vercel.app/#track-ab12cd34ef'));
-  assert.ok(summary.includes('MDO-AB12'));
-  assert.ok(summary.includes('4829'));
+  assert.equal(summary.includes('رمز الطلب'), false);
+  assert.equal(summary.includes('رمز الدخول'), false);
 });
 
 test('3-mode glasses usage types store separate distance & reading Rx and summarize multi-glasses invoices', () => {

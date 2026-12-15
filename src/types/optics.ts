@@ -488,11 +488,17 @@ export const PREVIOUS_DIRECT_WA_TEMPLATE =
 export const PREVIOUS_DIRECT_READY_WA_TEMPLATE =
   'أهلاً {name}، يسعدنا إبلاغك بأن نظارتك في {shop} أصبحت جاهزة للاستلام الآن!{details}\nمن فضلك توجّه إلى الفرع لاستلام نظارتك.{payment}\nرابط المتابعة:\n{link}';
 
-export const DEFAULT_WA_TEMPLATE =
+export const PREVIOUS_CODE_PIN_WA_TEMPLATE =
   'أهلاً {name}، طلب نظارتك في {shop} وصل الآن لمرحلة: «{status}».\nالشمبر: {frame} | العدسات: {lens}\nالمتبقي: {rest} جنيه\nرمز الطلب: {code}\nرمز الدخول (PIN): {pin}\nتابع حالة نظارتك خطوة بخطوة من هنا:\n{link}';
 
-export const DEFAULT_READY_WA_TEMPLATE =
+export const PREVIOUS_CODE_PIN_READY_WA_TEMPLATE =
   'أهلاً {name}، يسعدنا إبلاغك بأن نظارتك في {shop} أصبحت جاهزة للاستلام الآن!{details}\nمن فضلك توجّه إلى الفرع لاستلام نظارتك.{payment}\nرمز الطلب: {code}\nرمز الدخول (PIN): {pin}\nرابط المتابعة:\n{link}';
+
+export const DEFAULT_WA_TEMPLATE =
+  'أهلاً {name}، طلب نظارتك في {shop} وصل الآن لمرحلة: «{status}».\nالشمبر: {frame} | العدسات: {lens}\nالمتبقي: {rest} جنيه\nتابع حالة نظارتك خطوة بخطوة من هنا:\n{link}';
+
+export const DEFAULT_READY_WA_TEMPLATE =
+  'أهلاً {name}، يسعدنا إبلاغك بأن نظارتك في {shop} أصبحت جاهزة للاستلام الآن!{details}\nمن فضلك توجّه إلى الفرع لاستلام نظارتك.{payment}\nرابط المتابعة:\n{link}';
 
 export const DEFAULT_FEEDBACK_WA_TEMPLATE =
   'أهلاً {name}، سعدنا بتسليم نظارتك من {shop} ونتمنى لك رؤية مريحة دائماً!\nيهمنا رأيك جداً: يمكنك تقييم النظارة والخدمة أو إبلاغنا إذا كان هناك أي شيء يحتاج ضبط أو تعديل من هنا:\n{link}';

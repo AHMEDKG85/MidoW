@@ -50,6 +50,8 @@ import {
   InvoiceGlassesItem,
   LEGACY_DEFAULT_READY_WA_TEMPLATE,
   LEGACY_DEFAULT_WA_TEMPLATE,
+  PREVIOUS_CODE_PIN_READY_WA_TEMPLATE,
+  PREVIOUS_CODE_PIN_WA_TEMPLATE,
   PREVIOUS_DIRECT_READY_WA_TEMPLATE,
   PREVIOUS_DIRECT_WA_TEMPLATE,
   PREVIOUS_PORTAL_READY_WA_TEMPLATE,
@@ -233,12 +235,13 @@ function writeLastSyncAt(ts: number | null): void {
 }
 
 function resolveUpgradedWaTemplate(raw: unknown): string {
-  const val = String(raw || '').trim();
+  const val = String(raw || '').replace(/\r\n/g, '\n').trim();
   if (
     !val ||
     val === LEGACY_DEFAULT_WA_TEMPLATE ||
     val === PREVIOUS_PORTAL_WA_TEMPLATE ||
-    val === PREVIOUS_DIRECT_WA_TEMPLATE
+    val === PREVIOUS_DIRECT_WA_TEMPLATE ||
+    val === PREVIOUS_CODE_PIN_WA_TEMPLATE
   ) {
     return DEFAULT_WA_TEMPLATE;
   }
@@ -246,12 +249,13 @@ function resolveUpgradedWaTemplate(raw: unknown): string {
 }
 
 function resolveUpgradedReadyWaTemplate(raw: unknown): string {
-  const val = String(raw || '').trim();
+  const val = String(raw || '').replace(/\r\n/g, '\n').trim();
   if (
     !val ||
     val === LEGACY_DEFAULT_READY_WA_TEMPLATE ||
     val === PREVIOUS_PORTAL_READY_WA_TEMPLATE ||
-    val === PREVIOUS_DIRECT_READY_WA_TEMPLATE
+    val === PREVIOUS_DIRECT_READY_WA_TEMPLATE ||
+    val === PREVIOUS_CODE_PIN_READY_WA_TEMPLATE
   ) {
     return DEFAULT_READY_WA_TEMPLATE;
   }
