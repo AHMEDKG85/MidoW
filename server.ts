@@ -14,6 +14,7 @@ import {
   verifyStoreFirebaseIdToken,
   verifyTrackingOrder,
 } from './server/trackingService';
+import { runAssistant } from './server/assistantService';
 import {
   extractCategoriesFromTypesTs,
   parseGitHubInventoryText,
@@ -921,6 +922,12 @@ async function startServer() {
         error: err instanceof Error ? err.message : 'Network error reaching storefront API',
       });
     }
+  });
+
+  // مساعد AI ذكي (عربي/إنجليزي): المفتاح على السيرفر فقط، والمسار لإدارة المحل المعتمدة
+  app.post('/api/assistant/chat', requireOperationsAdmin, async (req: Request, res: Response) => {
+    const result = await runAssistant(req.body, String(req.ip || 'admin'));
+    res.status(result.status).setHeader('Cache-Control', 'no-store').json(result.json);
   });
 
   // Safe GitHub repository inspector & eyewear inventory importer (allows only github.com public repos)
