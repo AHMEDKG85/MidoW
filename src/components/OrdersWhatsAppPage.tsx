@@ -20,7 +20,8 @@ import {
   CustomerRecord,
   DEFAULT_BIRTHDAY_WA_TEMPLATE,
   LensInventorySnapshot,
-  ORDER_STAGES,
+  ORDER_READY_STAGE,
+  ORDER_STAGE_ITEMS,
   ShopSettings,
   USAGE_TYPE_LABELS,
 } from '../types/optics';
@@ -32,7 +33,9 @@ import {
   formatArabicBirthday,
   formatArabicDateTime,
   formatArabicPickupDate,
+  getOrderStageLabel,
   getPickupUrgency,
+  normalizeCustomerStageValue,
   resolveCustomerTrackingUrl,
 } from '../utils/optics';
 import { EyeLensStatusBadge } from './EyeLensStatusBadge';
@@ -92,10 +95,10 @@ export const OrdersWhatsAppPage: React.FC<OrdersWhatsAppPageProps> = ({
   const dispatchCardRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (pendingDispatch?.isReadyNotification && dispatchCardRef.current) {
+    if (pendingDispatch && dispatchCardRef.current) {
       dispatchCardRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
-  }, [pendingDispatch?.triggeredAt, pendingDispatch?.isReadyNotification]);
+  }, [pendingDispatch?.triggeredAt]);
 
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const pathname = typeof window !== 'undefined' ? window.location.pathname : '/';
@@ -365,6 +368,46 @@ export const OrdersWhatsAppPage: React.FC<OrdersWhatsAppPageProps> = ({
               تنبيه: لم يتم ربط حساب Google حالياً، لذلك يرجى ربط الحساب من الشريط العلوي حتى تُرفع حالة الطلب تلقائياً ويتمكن العميل من متابعة طلبه عبر الرابط المباشر.
             </p>
           )}
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <a
+              href={pendingDispatch.waUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="min-h-[42px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 shadow-sm transition-colors"
+            >
+              <MessageCircle className="w-4 h-4 shrink-0" />
+              <span>
+                {pendingDispatch.isReadyNotification
+                  ? 'إرسال إشعار واتساب للعميل'
+                  : 'فتح واتساب العميل'}
+              </span>
+            </a>
+            {pendingDispatch.smsUrl && (
+              <a
+                href={pendingDispatch.smsUrl}
+                className="min-h-[42px] px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+              >
+                <MessageSquare className="w-4 h-4 shrink-0" />
+                <span>SMS</span>
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={() => void handleCopy(pendingDispatch.message, 'تم نسخ رسالة المتابعة والرابط')}
+              className="min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#192b3b] text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:border-[#c9a24b]"
+            >
+              <Copy className="w-4 h-4 shrink-0" />
+              <span>نسخ الرسالة</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenInvoice(pendingDispatch.customer)}
+              className="min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#192b3b] text-[#8f6c1e] dark:text-[#e8cf8b] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:border-[#c9a24b]"
+            >
+              <Printer className="w-4 h-4 shrink-0" />
+              <span>طباعة كاشير</span>
+            </button>
+          </div>
         </div>
       )}
 
@@ -411,7 +454,8 @@ export const OrdersWhatsAppPage: React.FC<OrdersWhatsAppPageProps> = ({
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {filtered.map((c) => {
-            const stage = Math.max(0, Math.min(4, c.status || 0));
+            const stage = normalizeCustomerStageValue(c.status);
+            const stageStepIdx = stage === ORDER_READY_STAGE ? 1 : 0;
             const trackingUrl = resolveCustomerTrackingUrl({
               origin,
               pathname,
@@ -426,7 +470,7 @@ export const OrdersWhatsAppPage: React.FC<OrdersWhatsAppPageProps> = ({
               readyTemplate: settings.readyWaTemplate,
               shopName: settings.shopName,
             });
-            const isReady = stage === 4;
+            const isReady = stage === ORDER_READY_STAGE;
             const lastTimestamp = c.hist?.[stage];
             const urgency = getPickupUrgency(c.pickupDate, c.delivered);
             const isUrgentRed = urgency.level === 'overdue' || urgency.level === 'today';
@@ -473,20 +517,20 @@ export const OrdersWhatsAppPage: React.FC<OrdersWhatsAppPageProps> = ({
                           : 'text-[#a8832f] dark:text-[#e8cf8b]'
                       }`}
                     >
-                      {ORDER_STAGES[stage]}
+                      {getOrderStageLabel(stage)}
                     </span>
                   </div>
 
-                  {/* 5-step progress bars */}
-                  <div className="grid grid-cols-5 gap-1.5" aria-label={`المرحلة ${stage + 1} من 5`}>
-                    {ORDER_STAGES.map((label, idx) => (
+                  {/* 2-step progress bars */}
+                  <div className="grid grid-cols-2 gap-1.5" aria-label={`المرحلة ${stageStepIdx + 1} من 2`}>
+                    {ORDER_STAGE_ITEMS.map((item, idx) => (
                       <button
-                        key={label}
+                        key={item.value}
                         type="button"
-                        title={label}
-                        onClick={() => onAdvanceStage(c.id, idx)}
+                        title={item.label}
+                        onClick={() => onAdvanceStage(c.id, item.value)}
                         className={`h-2 rounded-full transition-colors cursor-pointer ${
-                          idx <= stage
+                          idx <= stageStepIdx
                             ? isReady
                               ? 'bg-emerald-500'
                               : 'bg-[#c9a24b]'
@@ -498,7 +542,7 @@ export const OrdersWhatsAppPage: React.FC<OrdersWhatsAppPageProps> = ({
 
                   <div className="text-xs text-slate-500 dark:text-slate-400">
                     <span>
-                      الخطوة {stage + 1} من 5
+                      الخطوة {stageStepIdx + 1} من 2
                       {lastTimestamp ? ` · ${formatArabicDateTime(lastTimestamp)}` : ''}
                     </span>
                   </div>
@@ -549,10 +593,10 @@ export const OrdersWhatsAppPage: React.FC<OrdersWhatsAppPageProps> = ({
 
                 {/* Quick Actions: Prev Stage + Next Stage + Mark Delivered + WhatsApp + Copy + QR */}
                 <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
-                  {stage > 0 && (
+                  {isReady && (
                     <button
                       type="button"
-                      onClick={() => onAdvanceStage(c.id, stage - 1)}
+                      onClick={() => onAdvanceStage(c.id, 0)}
                       className="min-h-[40px] px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#192b3b] text-slate-700 dark:text-slate-200 hover:border-[#c9a24b] text-xs font-bold inline-flex items-center justify-center gap-1 shadow-xs transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0"
                     >
                       <ArrowRight className="w-3.5 h-3.5" />
@@ -560,10 +604,10 @@ export const OrdersWhatsAppPage: React.FC<OrdersWhatsAppPageProps> = ({
                     </button>
                   )}
 
-                  {stage < 4 ? (
+                  {!isReady ? (
                     <button
                       type="button"
-                      onClick={() => onAdvanceStage(c.id, stage + 1)}
+                      onClick={() => onAdvanceStage(c.id, ORDER_READY_STAGE)}
                       className="min-h-[40px] px-2.5 py-1.5 rounded-xl bg-gradient-to-br from-[#d9b65c] to-[#a8832f] hover:from-[#e3c26e] hover:to-[#977427] text-white text-xs font-bold inline-flex items-center justify-center gap-1 shadow-xs transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0"
                     >
                       <ArrowLeft className="w-3.5 h-3.5" />

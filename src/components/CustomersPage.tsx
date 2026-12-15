@@ -18,7 +18,8 @@ import {
   CustomerRecord,
   FamilyGroup,
   FamilyRelationship,
-  ORDER_STAGES,
+  ORDER_READY_STAGE,
+  ORDER_STAGE_ITEMS,
   USAGE_TYPE_LABELS,
 } from '../types/optics';
 import { InvBackupPayload, InvSaleLink } from '../inventory/types';
@@ -29,6 +30,7 @@ import {
   formatArabicDateTime,
   formatArabicPickupDate,
   isBirthdayToday,
+  normalizeCustomerStageValue,
 } from '../utils/optics';
 import {
   extractCustomerBackupRecords,
@@ -493,17 +495,17 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
                           ) : (
                             <select
                               aria-label={`تغيير حالة ${c.name}`}
-                              value={Math.max(0, Math.min(4, c.status || 0))}
+                              value={normalizeCustomerStageValue(c.status)}
                               onChange={(e) => onChangeStage(c.id, Number(e.target.value))}
                               className={`min-h-[32px] max-w-[126px] px-2 py-1 rounded-lg border text-xs font-semibold bg-white dark:bg-[#0d1722] cursor-pointer focus:outline-none focus:border-[#c9a24b] ${
-                                c.status === 4
+                                normalizeCustomerStageValue(c.status) === ORDER_READY_STAGE
                                   ? 'border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-400'
                                   : 'border-slate-200 dark:border-slate-700 text-[#8f6c1e] dark:text-[#e8cf8b]'
                               }`}
                             >
-                              {ORDER_STAGES.map((stageLabel, idx) => (
-                                <option key={stageLabel} value={idx}>
-                                  {stageLabel}
+                              {ORDER_STAGE_ITEMS.map((item) => (
+                                <option key={item.value} value={item.value}>
+                                  {item.label}
                                 </option>
                               ))}
                             </select>
@@ -697,17 +699,17 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
                       <div className="w-full pt-1">
                         <select
                           aria-label={`تغيير حالة ${c.name}`}
-                          value={Math.max(0, Math.min(4, c.status || 0))}
+                          value={normalizeCustomerStageValue(c.status)}
                           onChange={(e) => onChangeStage(c.id, Number(e.target.value))}
                           className={`w-full min-h-[38px] px-2.5 py-1.5 rounded-xl border text-xs font-bold bg-[#f3f9fd] dark:bg-[#0d1722] cursor-pointer focus:outline-none focus:border-[#c9a24b] ${
-                            c.status === 4
+                            normalizeCustomerStageValue(c.status) === ORDER_READY_STAGE
                               ? 'border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-400'
                               : 'border-slate-200 dark:border-slate-700 text-[#8f6c1e] dark:text-[#e8cf8b]'
                           }`}
                         >
-                          {ORDER_STAGES.map((stageLabel, idx) => (
-                            <option key={stageLabel} value={idx}>
-                              الحالة: {stageLabel}
+                          {ORDER_STAGE_ITEMS.map((item) => (
+                            <option key={item.value} value={item.value}>
+                              الحالة: {item.label}
                             </option>
                           ))}
                         </select>

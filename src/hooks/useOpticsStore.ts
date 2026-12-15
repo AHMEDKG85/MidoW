@@ -98,6 +98,7 @@ import {
   mapWebProductToStorefrontProduct,
   normalizeCustomerFamilyRole,
   normalizeCustomerRecord,
+  normalizeCustomerStageValue,
   normalizeGlassesItems,
   normalizeOrderFeedbackRecord,
   normalizePriceCategory,
@@ -1107,7 +1108,7 @@ export function useOpticsStore() {
         const safeIpd = sanitizeIpd(rec.ipd);
         const safeBirthday = sanitizeBirthday(rec.birthday);
         const safeUsageType = normalizeUsageType(rec.usageType);
-        const safeStatus = Math.max(0, Math.min(4, Math.trunc(rec.status || 0)));
+        const safeStatus = normalizeCustomerStageValue(rec.status);
         const rawHist = Array.isArray(rec.hist)
           ? rec.hist.slice(0, 5)
           : [Date.now()];
@@ -4181,7 +4182,7 @@ export function useOpticsStore() {
     (customerId: string, nextStage: number): CustomerRecord | null => {
       const target = customersRef.current.find((c) => c.id === customerId);
       if (!target) return null;
-      const clampedStage = Math.max(0, Math.min(4, Math.trunc(nextStage)));
+      const clampedStage = normalizeCustomerStageValue(nextStage);
       const updated: CustomerRecord = {
         ...target,
         ownerId: user?.uid || target.ownerId,

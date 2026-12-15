@@ -77,10 +77,10 @@ export const RepairOrdersWhatsAppPage: React.FC<RepairOrdersWhatsAppPageProps> =
   const dispatchCardRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (pendingDispatch?.isReadyNotification && dispatchCardRef.current) {
+    if (pendingDispatch && dispatchCardRef.current) {
       dispatchCardRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
-  }, [pendingDispatch?.triggeredAt, pendingDispatch?.isReadyNotification]);
+  }, [pendingDispatch?.triggeredAt]);
 
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const pathname = typeof window !== 'undefined' ? window.location.pathname : '/';

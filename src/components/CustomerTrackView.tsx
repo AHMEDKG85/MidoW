@@ -14,7 +14,8 @@ import {
   CustomerRecord,
   EyeTuple,
   InvoiceGlassesItem,
-  ORDER_STAGES,
+  ORDER_READY_STAGE,
+  ORDER_STAGE_ITEMS,
   OrderFeedbackInput,
   OrderFeedbackRecord,
   REPAIR_STAGES,
@@ -26,6 +27,7 @@ import {
   calculateRemaining,
   formatArabicDateTime,
   formatArabicPickupDate,
+  normalizeCustomerStageValue,
   normalizeGlassesItems,
   normalizeOrderFeedbackRecord,
   normalizeUsageType,
@@ -378,8 +380,16 @@ export const CustomerTrackView: React.FC<CustomerTrackViewProps> = ({
     };
   }, [token, mode]);
 
-  const stage = data ? Math.max(0, Math.min(4, data.status)) : 0;
-  const stagesList = data?.mode === 'repair' || mode === 'repair' ? REPAIR_STAGES : ORDER_STAGES;
+  const isRepairViewMode = data?.mode === 'repair' || mode === 'repair';
+  const stage = data
+    ? isRepairViewMode
+      ? Math.max(0, Math.min(4, data.status))
+      : normalizeCustomerStageValue(data.status)
+    : 0;
+  const activeStageIdx = isRepairViewMode ? stage : stage === ORDER_READY_STAGE ? 1 : 0;
+  const stagesList = isRepairViewMode
+    ? REPAIR_STAGES.map((label, value) => ({ value, label }))
+    : ORDER_STAGE_ITEMS;
   const hasFinancials =
     data !== null && typeof data.total === 'number' && typeof data.paid === 'number';
   const remaining = hasFinancials
@@ -811,13 +821,13 @@ export const CustomerTrackView: React.FC<CustomerTrackViewProps> = ({
             )}
 
             <div className="space-y-2 text-right">
-              {stagesList.map((label, idx) => {
-                const isDone = idx < stage;
-                const isCurrent = idx === stage;
-                const ts = data.hist?.[idx];
+              {stagesList.map((item, idx) => {
+                const isDone = idx < activeStageIdx;
+                const isCurrent = idx === activeStageIdx;
+                const ts = data.hist?.[item.value];
                 return (
                   <div
-                    key={label}
+                    key={item.value}
                     className={`px-3.5 py-2.5 rounded-xl border flex items-center gap-3 ${
                       isCurrent
                         ? 'border-[#c9a24b] bg-[#f3f9fd] dark:bg-[#1b3042]'
@@ -833,9 +843,9 @@ export const CustomerTrackView: React.FC<CustomerTrackViewProps> = ({
                           : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
                       }`}
                     >
-                      {idx <= stage ? '✓' : idx + 1}
+                      {idx <= activeStageIdx ? '✓' : idx + 1}
                     </span>
-                    <span className="flex-1 text-sm font-semibold">{label}</span>
+                    <span className="flex-1 text-sm font-semibold">{item.label}</span>
                     <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
                       {ts ? formatArabicDateTime(ts) : ''}
                     </span>
@@ -854,7 +864,7 @@ export const CustomerTrackView: React.FC<CustomerTrackViewProps> = ({
                       : 'تم تسليم النظارة للعميل بنجاح'}
                   </span>
                 </>
-              ) : stage === 4 ? (
+              ) : stage === ORDER_READY_STAGE ? (
                 <>
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                   <span className="text-emerald-700 dark:text-emerald-400">

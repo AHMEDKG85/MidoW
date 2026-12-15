@@ -239,7 +239,7 @@ export const StatsDashboardPage: React.FC<StatsDashboardPageProps> = ({
             </div>
 
             {/* Stage Distribution Breakdown */}
-            <div className="grid grid-cols-5 gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-800 text-center">
+            <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-center">
               {readiness.stageBreakdown.map((item, idx) => (
                 <div
                   key={item.stage}

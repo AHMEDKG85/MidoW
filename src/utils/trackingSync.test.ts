@@ -99,8 +99,9 @@ test('buildTrackingSyncPayload omits customer PII (phone, name, pricing, Rx)', (
   });
   const json = JSON.stringify(payload);
   assert.equal(payload.trackingCode, 'MDO-K8M9');
-  assert.equal(payload.status, 'lenses_arrived');
-  assert.equal(payload.statusIndex, 2);
+  assert.equal(payload.status, 'received');
+  assert.equal(payload.statusIndex, 0);
+  assert.equal(payload.timeline.length, 2);
   assert.equal(payload.expectedPickupDate, '2026-12-09');
   assert.equal(payload.product.category, 'reading');
   assert.equal(json.includes(SAMPLE_CUSTOMER.phone), false);

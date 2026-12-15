@@ -11,6 +11,8 @@ import {
   InvoiceGlassesItem,
   LensInventorySnapshot,
   LensSheet,
+  ORDER_READY_STAGE,
+  ORDER_STAGE_ITEMS,
   ORDER_STAGES,
   OrderFeedbackRecord,
   PickupReminderSummary,
@@ -97,12 +99,24 @@ export function sanitizeHist(hist: unknown): Array<number | null> {
   });
 }
 
+export function normalizeCustomerStageValue(status: unknown): 0 | 4 {
+  const num = Number(status);
+  return Number.isFinite(num) && Math.trunc(num) >= ORDER_READY_STAGE ? ORDER_READY_STAGE : 0;
+}
+
+export function getOrderStageLabel(status: unknown): (typeof ORDER_STAGES)[number] {
+  return normalizeCustomerStageValue(status) === ORDER_READY_STAGE
+    ? ORDER_STAGES[1]
+    : ORDER_STAGES[0];
+}
+
 export function advanceHist(
   currentHist: Array<number | null> | undefined,
   targetStage: number,
   nowMs = Date.now()
 ): Array<number | null> {
-  const stage = Math.max(0, Math.min(ORDER_STAGES.length - 1, Math.trunc(targetStage)));
+  const maxStage = Math.max(ORDER_READY_STAGE, REPAIR_STAGES.length - 1);
+  const stage = Math.max(0, Math.min(maxStage, Math.trunc(targetStage)));
   const prev = Array.isArray(currentHist) ? currentHist : [];
   const next: Array<number | null> = [];
   for (let i = 0; i < stage; i++) {
@@ -181,8 +195,7 @@ export function renderWhatsAppMessage(params: {
     trackingUrl,
     shopName = 'Mido Optics',
   } = params;
-  const stageIndex = Math.max(0, Math.min(ORDER_STAGES.length - 1, customer.status || 0));
-  const stageLabel = ORDER_STAGES[stageIndex];
+  const stageLabel = getOrderStageLabel(customer.status);
   const remaining = calculateRemaining(customer.total, customer.paid);
   const trackingCode =
     customer.id || customer.tok
@@ -744,7 +757,7 @@ export function normalizeCustomerRecord(raw: unknown): CustomerRecord | null {
     ? new Date(rawDate).toISOString().slice(0, 40)
     : new Date().toISOString();
 
-  const statusNum = Math.trunc(clampNumber(obj.status, 0, ORDER_STAGES.length - 1));
+  const statusNum = normalizeCustomerStageValue(obj.status);
   const safePhoto = sanitizeFramePhoto(obj.photo);
 
   const hist = sanitizeHist(obj.hist);
@@ -847,13 +860,8 @@ export const SAMPLE_CUSTOMERS: CustomerRecord[] = [
     photo: '',
     r: ['-1.25', '-0.50', '90'],
     l: ['-1.50', '-0.25', '85'],
-    status: 3,
-    hist: [
-      Date.now() - 86_400_000 * 2,
-      Date.now() - 86_400_000 * 1.5,
-      Date.now() - 86_400_000,
-      Date.now() - 3_600_000 * 5,
-    ],
+    status: 0,
+    hist: [Date.now() - 86_400_000 * 2],
     tok: 'demo7x9k2m',
     pickupDate: new Date(Date.now() + 86_400_000).toISOString().slice(0, 10),
     delivered: false,
@@ -902,15 +910,16 @@ export function calculateOrderReadinessStats(
   let inProgressCount = 0;
   let totalRevenue = 0;
   let totalCollected = 0;
-  const stageCounts = new Array<number>(ORDER_STAGES.length).fill(0);
+  const stageCounts = new Array<number>(ORDER_STAGE_ITEMS.length).fill(0);
 
   for (const c of customers) {
-    const s = Math.max(0, Math.min(ORDER_STAGES.length - 1, Math.trunc(c.status || 0)));
-    stageCounts[s] += 1;
-    if (s >= 4) {
+    const s = normalizeCustomerStageValue(c.status);
+    if (s >= ORDER_READY_STAGE) {
       readyCount += 1;
+      stageCounts[1] += 1;
     } else {
       inProgressCount += 1;
+      stageCounts[0] += 1;
     }
     totalRevenue += clampNumber(c.total);
     totalCollected += clampNumber(c.paid);
@@ -927,8 +936,8 @@ export function calculateOrderReadinessStats(
       { name: 'جاهزة للاستلام', value: readyCount, fill: '#15935a' },
       { name: 'تحت التنفيذ', value: inProgressCount, fill: '#c9a24b' },
     ],
-    stageBreakdown: ORDER_STAGES.map((stage, idx) => ({
-      stage,
+    stageBreakdown: ORDER_STAGE_ITEMS.map((item, idx) => ({
+      stage: item.label,
       count: stageCounts[idx],
     })),
   };

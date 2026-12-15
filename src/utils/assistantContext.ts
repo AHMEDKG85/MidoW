@@ -1,5 +1,4 @@
 import {
-  ORDER_STAGES,
   PRICE_CATEGORY_LABELS,
   REPAIR_STAGES,
   USAGE_TYPE_LABELS,
@@ -11,7 +10,7 @@ import type {
   RepairRecord,
 } from '../types/optics';
 import type { InvVariant } from '../inventory/types';
-import { calculateRemaining, getPickupUrgency } from './optics';
+import { calculateRemaining, getOrderStageLabel, getPickupUrgency } from './optics';
 
 const MAX_ACTIVE_ORDERS = 45;
 const MAX_DELIVERED_ORDERS = 8;
@@ -64,13 +63,84 @@ export function buildAssistantContext(
     extras.lowStockAlerts ??
     variants.filter((v) => v.status === 'active' && v.qty <= (v.lowStockThreshold ?? 3));
   const priceItems = extras.priceItems ?? [];
-  const pendingAdjustments = (extras.orderFeedbacks ?? []).filter(
+  const feedbacks = extras.orderFeedbacks ?? [];
+  const pendingAdjustments = feedbacks.filter(
     (f) => f.needsAdjustment && f.adjustmentStatus === 'pending',
   );
+
+  // تحليلات السوق وأداء المبيعات والتسعير وسلوك العملاء
+  const allCustomersCount = customers.length;
+  const totalSales = customers.reduce((sum, c) => sum + Math.max(0, Number(c.total) || 0), 0);
+  const totalCollected = customers.reduce((sum, c) => sum + Math.max(0, Number(c.paid) || 0), 0);
+  const avgTicket = allCustomersCount > 0 ? Math.round(totalSales / allCustomersCount) : 0;
+  const collectionPct = totalSales > 0 ? Math.round((totalCollected / totalSales) * 100) : 0;
+
+  const thisMonthKey = todayIso.slice(0, 7);
+  const prevMonthDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  const prevMonthKey = `${prevMonthDate.getFullYear()}-${String(prevMonthDate.getMonth() + 1).padStart(2, '0')}`;
+  let thisMonthOrders = 0;
+  let thisMonthRevenue = 0;
+  let prevMonthOrders = 0;
+  let prevMonthRevenue = 0;
+
+  const frameCounts = new Map<string, number>();
+  const lensCounts = new Map<string, number>();
+  const usageCounts: Record<string, number> = { distance: 0, reading: 0, distance_reading: 0 };
+  const customerVisitCounts = new Map<string, number>();
+
+  for (const c of customers) {
+    const mKey = (c.date || '').slice(0, 7);
+    const amt = Math.max(0, Number(c.total) || 0);
+    if (mKey === thisMonthKey) {
+      thisMonthOrders += 1;
+      thisMonthRevenue += amt;
+    } else if (mKey === prevMonthKey) {
+      prevMonthOrders += 1;
+      prevMonthRevenue += amt;
+    }
+    const f = (c.frame || '').trim();
+    if (f) frameCounts.set(f, (frameCounts.get(f) ?? 0) + 1);
+    const l = (c.lens || '').trim();
+    if (l) lensCounts.set(l, (lensCounts.get(l) ?? 0) + 1);
+    if (c.usageType && c.usageType in usageCounts) usageCounts[c.usageType] += 1;
+    const identityKey = (c.customerProfileId || c.phone || '').trim();
+    if (identityKey) customerVisitCounts.set(identityKey, (customerVisitCounts.get(identityKey) ?? 0) + 1);
+  }
+
+  const uniqueCustomers = customerVisitCounts.size;
+  const repeatCustomers = Array.from(customerVisitCounts.values()).filter((n) => n > 1).length;
+  const topFrames = [...frameCounts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 5)
+    .map(([k, n]) => `${k}(${n})`);
+  const topLenses = [...lensCounts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 5)
+    .map(([k, n]) => `${k}(${n})`);
+
+  const totalRepairSales = repairs.reduce((sum, r) => sum + Math.max(0, Number(r.cost) || 0), 0);
+  const outOfStockVariants = variants.filter((v) => v.status === 'active' && v.qty <= 0).length;
+  const highStockVariants = variants
+    .filter((v) => v.status === 'active' && v.qty >= 5)
+    .sort((a, b) => b.qty - a.qty)
+    .slice(0, 5)
+    .map((v) => `${v.modelName}(${v.qty}ق/${v.price}ج)`);
+
+  const avgServiceRating =
+    feedbacks.length > 0
+      ? (feedbacks.reduce((s, f) => s + (Number(f.serviceRating) || 0), 0) / feedbacks.length).toFixed(1)
+      : '';
+  const avgGlassesRating =
+    feedbacks.length > 0
+      ? (feedbacks.reduce((s, f) => s + (Number(f.glassesRating) || 0), 0) / feedbacks.length).toFixed(1)
+      : '';
 
   const lines: string[] = [
     `المحل: ${shopName || 'Mido Optics'} | تاريخ اليوم: ${todayIso}`,
     `الملخص: طلبات نشطة=${activeOrders.length} (جاهز للاستلام=${readyOrders.length}، متأخر=${overdueOrders.length}، باقي مستحق=${totalActiveRemaining} ج.م) | طلبات مسلّمة=${deliveredOrders.length} | تصليحات نشطة=${activeRepairs.length} (باقي=${totalRepairRemaining} ج.م) | نواقص مخزون=${lowStock.length} | طلبات ضبط معلقة=${pendingAdjustments.length}`,
+    `تحليلات الأداء والسوق: إجمالي الفواتير=${allCustomersCount} (مبيعات=${totalSales} ج.م، تحصيل=${collectionPct}%، متوسط الفاتورة=${avgTicket} ج.م) | هذا الشهر(${thisMonthKey})=${thisMonthOrders} طلب/${thisMonthRevenue} ج.م مقابل الشهر السابق(${prevMonthKey})=${prevMonthOrders} طلب/${prevMonthRevenue} ج.م | عملاء متكررون=${repeatCustomers}/${uniqueCustomers} | تصليحات إجمالية=${repairs.length} (${totalRepairSales} ج.م)`,
+    `الطلب حسب النوع: مسافات=${usageCounts.distance}، قراءة=${usageCounts.reading}، مسافات+قراءة=${usageCounts.distance_reading}${topFrames.length ? ` | أكثر الشمبرات طلباً: ${topFrames.join('، ')}` : ''}${topLenses.length ? ` | أكثر العدسات طلباً: ${topLenses.join('، ')}` : ''}`,
+    `المخزون والتقييمات: أصناف منتهية=${outOfStockVariants} | أصناف بكميات كبيرة للترويج=${highStockVariants.join('، ') || 'لا يوجد'}${feedbacks.length ? ` | تقييمات(${feedbacks.length}): خدمة=${avgServiceRating}/5، نظارة=${avgGlassesRating}/5` : ' | لا توجد تقييمات مسجلة بعد'}`,
     '',
     'الطلبات النشطة ([id] الاسم | المرحلة(رقم/5) | موعد التسليم | الكلي/المدفوع/الباقي ج.م | الإطار / العدسة | الاستخدام):',
   ];
@@ -87,7 +157,7 @@ export function buildAssistantContext(
         ? `R(${c.r.join('/')}) L(${c.l.join('/')})`
         : '';
     lines.push(
-      `- [id:${c.id}] ${c.name} | ${stage(ORDER_STAGES, c.status)}(${c.status}/4) | ${c.pickupDate || 'بدون موعد'}${u.label ? ` (${u.label})` : ''} | ${c.total}/${c.paid}/${remaining} | ${[c.frame, c.lens].filter(Boolean).join(' / ') || '-'}${usage ? ` | ${usage}` : ''}${rx ? ` | ${rx}` : ''}`,
+      `- [id:${c.id}] ${c.name} | ${getOrderStageLabel(c.status)}(${c.status >= 4 ? '4' : '0'}/4) | ${c.pickupDate || 'بدون موعد'}${u.label ? ` (${u.label})` : ''} | ${c.total}/${c.paid}/${remaining} | ${[c.frame, c.lens].filter(Boolean).join(' / ') || '-'}${usage ? ` | ${usage}` : ''}${rx ? ` | ${rx}` : ''}`,
     );
   }
   if (activeOrders.length > MAX_ACTIVE_ORDERS) {

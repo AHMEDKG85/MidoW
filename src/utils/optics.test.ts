@@ -180,13 +180,13 @@ test('renderReadyPickupMessage, buildStageWhatsAppDispatch, and buildSmsUrl hand
   assert.ok(stage4Dispatch.waUrl.startsWith('https://wa.me/201012345678?text='));
   assert.ok(decodeURIComponent(stage4Dispatch.waUrl).includes('توجّه إلى الفرع'));
 
-  const stage2Dispatch = buildStageWhatsAppDispatch({
-    customer: { ...readyCustomer, status: 2 },
+  const initialStageDispatch = buildStageWhatsAppDispatch({
+    customer: { ...readyCustomer, status: 0 },
     trackingUrl: 'https://mido.app/#track-abc12345',
     shopName: 'Mido Optics',
   });
-  assert.equal(stage2Dispatch.isReadyNotification, false);
-  assert.ok(decodeURIComponent(stage2Dispatch.waUrl).includes('العدسات وصلت'));
+  assert.equal(initialStageDispatch.isReadyNotification, false);
+  assert.ok(decodeURIComponent(initialStageDispatch.waUrl).includes('تم استلام الطلب'));
 
   const directStage4WaUrl = buildWhatsAppUrl({
     customer: readyCustomer,

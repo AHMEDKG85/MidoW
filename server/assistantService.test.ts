@@ -116,6 +116,53 @@ test('assistant: تحليل المخرجات المنظمة لرسائل وات�
   assert.deepEqual(parsed.suggestedActions[1].payload?.r, ['-1.50', '-0.50', '90']);
   assert.equal(parsed.suggestedActions[1].payload?.pickupDate, '2026-12-20');
 
+  const navAndWaRaw = JSON.stringify({
+    reply: 'تم فتح الصفحة وواتساب العميل.',
+    whatsappDrafts: [],
+    suggestedActions: [
+      {
+        type: 'navigate',
+        autoExecute: false,
+        label: 'مسار غير مفعل',
+        recordId: '',
+        targetPage: 'web-orders',
+        nextStage: 0,
+      },
+      {
+        type: 'navigate',
+        autoExecute: true,
+        label: 'فتح صفحة واتساب الزباين',
+        recordId: '',
+        targetPage: 'orders',
+        nextStage: 0,
+      },
+      {
+        type: 'open_whatsapp',
+        autoExecute: true,
+        label: 'فتح واتساب أحمد علي',
+        recordId: 'cust_123',
+        targetPage: '',
+        nextStage: 0,
+      },
+      {
+        type: 'open_whatsapp',
+        autoExecute: true,
+        label: 'بدون معرف أو اسم',
+        recordId: '',
+        targetPage: '',
+        nextStage: 0,
+      },
+    ],
+  });
+  const parsedNavAndWa = parseStructuredAssistantOutput(navAndWaRaw);
+  assert.equal(parsedNavAndWa.suggestedActions.length, 2);
+  assert.equal(parsedNavAndWa.suggestedActions[0].type, 'navigate');
+  assert.equal(parsedNavAndWa.suggestedActions[0].targetPage, 'orders');
+  assert.equal(parsedNavAndWa.suggestedActions[0].autoExecute, true);
+  assert.equal(parsedNavAndWa.suggestedActions[1].type, 'open_whatsapp');
+  assert.equal(parsedNavAndWa.suggestedActions[1].recordId, 'cust_123');
+  assert.equal(parsedNavAndWa.suggestedActions[1].autoExecute, true);
+
   const plain = parseStructuredAssistantOutput('رد نصي مباشر بدون JSON');
   assert.equal(plain.reply, 'رد نصي مباشر بدون JSON');
   assert.deepEqual(plain.whatsappDrafts, []);

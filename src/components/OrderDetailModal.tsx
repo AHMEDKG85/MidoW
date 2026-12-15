@@ -24,7 +24,8 @@ import {
   CustomerRecord,
   FamilyGroup,
   LensInventorySnapshot,
-  ORDER_STAGES,
+  ORDER_READY_STAGE,
+  ORDER_STAGE_ITEMS,
   ShopSettings,
   USAGE_TYPE_LABELS,
 } from '../types/optics';
@@ -34,6 +35,7 @@ import {
   formatArabicDateTime,
   formatArabicPickupDate,
   getPickupUrgency,
+  normalizeCustomerStageValue,
   resolveCustomerTrackingUrl,
 } from '../utils/optics';
 import { formatFamilyRelationshipLabel, hasRxTupleValues } from '../utils/family';
@@ -224,7 +226,8 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
   if (!activeCustomer) return null;
   const customer = activeCustomer;
 
-  const stage = Math.max(0, Math.min(4, customer.status || 0));
+  const stage = normalizeCustomerStageValue(customer.status);
+  const stageStepIdx = stage === ORDER_READY_STAGE ? 1 : 0;
   const dispatch = buildStageWhatsAppDispatch({
     customer,
     trackingUrl,
@@ -684,17 +687,17 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
             </div>
           )}
 
-          {/* 5 Stages */}
+          {/* 2 Stages */}
           <div className="space-y-2">
-            {ORDER_STAGES.map((label, idx) => {
-              const isDone = idx < stage;
-              const isCurrent = idx === stage;
-              const ts = customer.hist?.[idx];
+            {ORDER_STAGE_ITEMS.map((item, idx) => {
+              const isDone = idx < stageStepIdx;
+              const isCurrent = idx === stageStepIdx;
+              const ts = customer.hist?.[item.value];
               return (
                 <button
-                  key={label}
+                  key={item.value}
                   type="button"
-                  onClick={() => onSetStage(customer.id, idx)}
+                  onClick={() => onSetStage(customer.id, item.value)}
                   className={`w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border text-right flex items-center gap-3 transition-colors cursor-pointer ${
                     isCurrent
                       ? 'border-[#c9a24b] bg-[#f3f9fd] dark:bg-[#1b3042]'
@@ -710,9 +713,9 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
                         : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
                     }`}
                   >
-                    {idx <= stage ? '✓' : idx + 1}
+                    {idx <= stageStepIdx ? '✓' : idx + 1}
                   </span>
-                  <span className="flex-1 text-sm font-semibold">{label}</span>
+                  <span className="flex-1 text-sm font-semibold">{item.label}</span>
                   <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
                     {ts ? formatArabicDateTime(ts) : ''}
                   </span>
@@ -721,7 +724,7 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
             })}
           </div>
 
-          {stage === 4 && !customer.delivered && (
+          {stage === ORDER_READY_STAGE && !customer.delivered && (
             <div className="rounded-2xl border border-emerald-300 dark:border-emerald-700 bg-emerald-50/90 dark:bg-emerald-950/40 p-3.5 space-y-2.5">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="text-xs font-extrabold text-emerald-800 dark:text-emerald-300">
@@ -761,17 +764,17 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
             {stage > 0 && (
               <button
                 type="button"
-                onClick={() => onSetStage(customer.id, stage - 1)}
+                onClick={() => onSetStage(customer.id, 0)}
                 className="min-h-[44px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#192b3b] text-slate-700 dark:text-slate-200 hover:border-[#c9a24b] text-sm font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <ArrowRight className="w-4 h-4" />
                 <span>المرحلة السابقة</span>
               </button>
             )}
-            {stage < 4 && (
+            {stage < ORDER_READY_STAGE && (
               <button
                 type="button"
-                onClick={() => onSetStage(customer.id, stage + 1)}
+                onClick={() => onSetStage(customer.id, ORDER_READY_STAGE)}
                 className="min-h-[44px] px-4 rounded-xl bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white text-sm font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <ArrowLeft className="w-4 h-4" />

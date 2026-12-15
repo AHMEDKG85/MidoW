@@ -32,8 +32,9 @@ import type {
   RepairRecord,
   ShopSettings,
 } from '../types/optics';
-import { ORDER_STAGES, REPAIR_STAGES } from '../types/optics';
+import { REPAIR_STAGES } from '../types/optics';
 import { buildAssistantContext } from '../utils/assistantContext';
+import { getOrderStageLabel } from '../utils/optics';
 import {
   AssistantActionExecutionResult,
   AssistantThreadState,
@@ -48,7 +49,9 @@ import {
   saveAssistantThreadState,
 } from '../utils/assistantStorage';
 import {
+  buildRepairStageWhatsAppDispatch,
   buildRepairTrackingUrl,
+  buildStageWhatsAppDispatch,
   formatEgyptianWhatsAppPhone,
   resolveCustomerTrackingUrl,
 } from '../utils/optics';
@@ -81,6 +84,10 @@ interface AssistantPanelProps {
   ) => Promise<AssistantActionExecutionResult | null> | AssistantActionExecutionResult | null;
   onOpenOrder: (customerId: string) => void;
   onOpenInvoice: (target: { customerId?: string; repairId?: string }) => void;
+  onOpenCustomerWhatsApp?: (target: {
+    customer?: CustomerRecord;
+    repair?: RepairRecord;
+  }) => void;
   onAdvanceStage: (customerId: string, nextStage: number) => void;
   onDeliverCustomer: (customerId: string) => Promise<boolean> | boolean;
   onAdvanceRepairStage: (repairId: string, nextStage: number) => void;
@@ -89,11 +96,27 @@ interface AssistantPanelProps {
 }
 
 const SUGGESTIONS = [
+  'حلل السوق وأداء المحل واديني نصايح لكسب زباين أكتر',
+  'اقترحلي عروض وباقات تزود المبيعات من المخزون الحالي',
+  'افتح صفحة طلبات وواتساب الزباين',
+  'افتح صفحة الإحصائيات وقارن مبيعات الشهر',
   'لخّصلي الشغل النهارده والطلبات المتأخرة',
-  'جهّزلي رسائل واتساب للنظارات الجاهزة للاستلام',
-  'مين عليه باقي وجهّز رسائل تذكير واتساب',
-  'حالة نواقص المخزون والأسعار',
 ];
+
+const PAGE_ARABIC_LABELS: Partial<Record<NavPage, string>> = {
+  customers: 'العملاء والطلبات',
+  orders: 'متابعة وواتساب الزباين',
+  inventory: 'المخزون',
+  'glasses-catalog': 'كتالوج النظارات',
+  reviews: 'التقييمات',
+  repairs: 'التصليحات',
+  'repair-orders': 'واتساب التصليحات',
+  archive: 'أرشيف الطلبات',
+  prices: 'قائمة الأسعار',
+  stats: 'الإحصائيات',
+  settings: 'الإعدادات',
+  'sync-status': 'حالة المزامنة',
+};
 
 function buildActionIcon(type: AssistantActionType) {
   switch (type) {
@@ -110,6 +133,8 @@ function buildActionIcon(type: AssistantActionType) {
       return <Plus className="w-3.5 h-3.5 shrink-0" />;
     case 'open_invoice':
       return <FileText className="w-3.5 h-3.5 shrink-0" />;
+    case 'open_whatsapp':
+      return <MessageCircle className="w-3.5 h-3.5 shrink-0" />;
     case 'advance_stage':
     case 'deliver_customer':
       return <Zap className="w-3.5 h-3.5 shrink-0" />;
@@ -138,6 +163,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
   onAddPriceItem,
   onOpenOrder,
   onOpenInvoice,
+  onOpenCustomerWhatsApp,
   onAdvanceStage,
   onDeliverCustomer,
   onAdvanceRepairStage,
@@ -390,7 +416,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
         if (customers.some((c) => c.id === action.recordId)) {
           onAdvanceStage(action.recordId, action.nextStage);
           markActionExecuted(actionKey);
-          const stageLabel = ORDER_STAGES[action.nextStage] ?? '';
+          const stageLabel = getOrderStageLabel(action.nextStage);
           if (stageLabel) onToast(`تم تحديث المرحلة إلى: ${stageLabel}`);
         } else if (!options.isAuto) {
           onToast('لم يتم العثور على العميل لتحديث مرحلته');
@@ -424,14 +450,105 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
           onToast('لم يتم العثور على التصليح');
         }
         break;
-      case 'navigate':
-        if (action.targetPage) {
+      case 'open_whatsapp': {
+        const resolved = resolveWhatsAppTarget(action);
+        if (resolved.customer || resolved.repair) {
           requestClose();
-          onNavigate(action.targetPage as NavPage);
+          onOpenCustomerWhatsApp?.(resolved);
+          const target = resolved.customer ?? resolved.repair!;
+          markActionExecuted(actionKey, {
+            id: target.id,
+            label: `واتساب: ${target.name}`,
+            kind: resolved.customer ? 'customer' : 'repair',
+          });
+        } else if (!options.isAuto) {
+          onToast('لم يتم العثور على العميل لفتح صفحة الواتساب');
+        }
+        break;
+      }
+      case 'navigate':
+        if (action.targetPage && PAGE_ARABIC_LABELS[action.targetPage as NavPage]) {
+          const target = action.targetPage as NavPage;
+          requestClose();
+          onNavigate(target);
           markActionExecuted(actionKey);
+          onToast(`تم فتح صفحة: ${PAGE_ARABIC_LABELS[target]}`);
+        } else if (!options.isAuto) {
+          onToast('الصفحة المطلوبة غير متوفرة');
         }
         break;
     }
+  };
+
+  const resolveWhatsAppTarget = (
+    action: AssistantSuggestedAction,
+  ): { customer?: CustomerRecord; repair?: RepairRecord } => {
+    const id = action.recordId.trim();
+    if (id) {
+      const custById = customers.find((c) => c.id === id);
+      if (custById) return { customer: custById };
+      const repById = repairs.find((r) => r.id === id);
+      if (repById) return { repair: repById };
+    }
+    const cleanName = (action.payload?.name || '').trim().toLowerCase();
+    if (cleanName) {
+      const exactCust = customers.find((c) => c.name.trim().toLowerCase() === cleanName);
+      if (exactCust) return { customer: exactCust };
+      const exactRep = repairs.find((r) => r.name.trim().toLowerCase() === cleanName);
+      if (exactRep) return { repair: exactRep };
+      const partialCust = customers.find((c) => c.name.trim().toLowerCase().includes(cleanName));
+      if (partialCust) return { customer: partialCust };
+      const partialRep = repairs.find((r) => r.name.trim().toLowerCase().includes(cleanName));
+      if (partialRep) return { repair: partialRep };
+    }
+    return {};
+  };
+
+  const buildActionWhatsAppUrl = (action: AssistantSuggestedAction): string => {
+    const resolved = resolveWhatsAppTarget(action);
+    const customText = (action.payload?.notes || '').trim();
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    const pathname = typeof window !== 'undefined' ? window.location.pathname : '/';
+    if (resolved.customer) {
+      if (customText) {
+        const phone = formatEgyptianWhatsAppPhone(resolved.customer.phone);
+        const encoded = encodeURIComponent(customText);
+        return phone ? `https://wa.me/${phone}?text=${encoded}` : `https://wa.me/?text=${encoded}`;
+      }
+      const trackingUrl = resolveCustomerTrackingUrl({
+        origin,
+        pathname,
+        customer: resolved.customer,
+        publicBaseUrl: settings.publicBaseUrl,
+        trackingPortalUrl: settings.trackingPortalUrl,
+      });
+      return buildStageWhatsAppDispatch({
+        customer: resolved.customer,
+        trackingUrl,
+        template: settings.waTemplate,
+        readyTemplate: settings.readyWaTemplate,
+        shopName: settings.shopName,
+      }).waUrl;
+    }
+    if (resolved.repair) {
+      if (customText) {
+        const phone = formatEgyptianWhatsAppPhone(resolved.repair.phone);
+        const encoded = encodeURIComponent(customText);
+        return phone ? `https://wa.me/${phone}?text=${encoded}` : `https://wa.me/?text=${encoded}`;
+      }
+      const trackingUrl = buildRepairTrackingUrl(
+        origin,
+        pathname,
+        resolved.repair.tok,
+        settings.publicBaseUrl,
+      );
+      return buildRepairStageWhatsAppDispatch({
+        repair: resolved.repair,
+        trackingUrl,
+        shopName: settings.shopName,
+      }).waUrl;
+    }
+    return '';
   };
 
   const send = async (raw: string) => {
@@ -647,7 +764,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
         ref={fabRef}
         type="button"
         onClick={requestOpen}
-        aria-label="فتح المساعد الذكي"
+        aria-label="فتح Ai"
         aria-hidden={panelRendered}
         tabIndex={panelRendered ? -1 : 0}
         className={`lg-gold-glass fixed z-40 left-3.5 bottom-[calc(86px+env(safe-area-inset-bottom,0px))] md:left-6 md:bottom-6 min-h-[48px] px-4 py-2.5 rounded-full border border-white/70 bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white inline-flex items-center gap-2 shadow-xl active:scale-95 transition-[transform,opacity] cursor-pointer print:hidden ${
@@ -659,7 +776,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
         }`}
       >
         <Sparkles className="w-5 h-5 shrink-0" />
-        <span className="text-xs sm:text-sm font-extrabold whitespace-nowrap">مساعد AI</span>
+        <span className="text-xs sm:text-sm font-extrabold whitespace-nowrap">Ai</span>
       </button>
 
       {panelRendered && (
@@ -667,7 +784,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
           className="fixed inset-0 z-[60] print:hidden"
           role="dialog"
           aria-modal="true"
-          aria-label="المساعد الذكي"
+          aria-label="Ai"
         >
           <div
             className={`lg-genie-backdrop lg-assistant-backdrop ${closing ? 'is-closing' : ''} absolute inset-0 bg-slate-950/55 backdrop-blur-[2px]`}
@@ -684,9 +801,9 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
                   <Sparkles className="w-5 h-5" />
                 </span>
                 <div className="min-w-0">
-                  <h2 className="text-sm font-extrabold leading-tight truncate">مساعد ميدو الذكي</h2>
+                  <h2 className="text-sm font-extrabold leading-tight truncate">Ai</h2>
                   <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
-                    تنفيذ أوامر فورية + ملخصات وإرسال واتساب
+                    تحليل السوق واقتراحات كسب الزباين + تنفيذ أوامر وواتساب
                   </p>
                 </div>
               </div>
@@ -728,7 +845,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
                   <optgroup label="الطلبات النشطة">
                     {targetOptions.activeCust.map((c) => (
                       <option key={c.id} value={`c:${c.id}`}>
-                        {c.name} — {ORDER_STAGES[c.status] ?? ''}
+                        {c.name} — {getOrderStageLabel(c.status)}
                       </option>
                     ))}
                   </optgroup>
@@ -768,10 +885,10 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
                 <div className="space-y-3">
                   <div className="space-y-1.5 text-sm text-slate-700 dark:text-slate-200 leading-relaxed" dir="auto">
                     <p>
-                      أهلاً! أقدر أنفّذ الشغل جوه البرنامج مباشرة وألخصلك الطلبات ورسائل واتساب:
+                      أهلاً! أنا Ai — أقدر أحلّل السوق وأداء المحل وأدّيك نصائح وعروض تكسب بيها زباين أكتر، وكمان أفتح أي صفحة في البرنامج وأفتح صفحات واتساب الزباين وأنفّذ أوامر الفواتير والتصليحات:
                     </p>
                     <p className="text-xs text-slate-500 dark:text-slate-300">
-                      مثال: «ضيف عميل محمد علي 010... شمبر بـ 600 وعدسات بـ 400 دفع 500» أو «سجل تصليح لأحمد لحام مفصلة بـ 150» أو «خلّي طلب سارة جاهز للاستلام».
+                      جرّب: «افتح صفحة المخزون» أو «افتح صفحة طلبات وواتساب الزباين» أو «افتح واتساب أحمد» أو «حلل السوق واقترحلي عروض تبيع أكتر».
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2">
@@ -928,11 +1045,13 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
                         const actionKey = `act:${msgToken}:${aIdx}`;
                         const done = Boolean(executedActions[actionKey]);
                         const execResult = executedResults[actionKey];
+                        const directWaUrl =
+                          act.type === 'open_whatsapp' ? buildActionWhatsAppUrl(act) : '';
                         return (
                           <div key={actionKey} className="inline-flex flex-wrap items-center gap-1.5">
                             <button
                               type="button"
-                              disabled={done}
+                              disabled={done && act.type !== 'navigate' && act.type !== 'open_whatsapp'}
                               onClick={() => void executeSuggestedAction(actionKey, act)}
                               className={`min-h-[38px] px-3 py-1.5 rounded-full border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-90 ${
                                 done
@@ -952,7 +1071,19 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
                               </span>
                             </button>
 
-                            {done && execResult?.id && execResult.kind === 'customer' && (
+                            {directWaUrl && (
+                              <a
+                                href={directWaUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="min-h-[36px] px-3 py-1 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1 transition-colors"
+                              >
+                                <MessageCircle className="w-3.5 h-3.5" />
+                                <span>شات واتساب</span>
+                              </a>
+                            )}
+
+                            {done && execResult?.id && execResult.kind === 'customer' && act.type === 'create_customer' && (
                               <button
                                 type="button"
                                 onClick={() => {
@@ -966,7 +1097,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
                               </button>
                             )}
 
-                            {done && execResult?.id && execResult.kind === 'repair' && (
+                            {done && execResult?.id && execResult.kind === 'repair' && act.type === 'create_repair' && (
                               <button
                                 type="button"
                                 onClick={() => {
@@ -1044,8 +1175,8 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
                 rows={1}
                 dir="auto"
                 maxLength={2000}
-                placeholder="اكتب أمرك (ضيف عميل، تصليح، ملخص)..."
-                aria-label="رسالتك للمساعد"
+                placeholder="اسأل Ai (تحليل سوق، افتح صفحة، افتح واتساب عميل، أو ضيف فاتورة)..."
+                aria-label="رسالتك إلى Ai"
                 className="flex-1 min-h-[44px] max-h-32 resize-none px-4 py-2.5 leading-snug rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] text-sm focus:outline-none focus:border-[#c9a24b]"
               />
               <button

@@ -454,11 +454,15 @@ export interface SyncErrorLogEntry {
   rawJson?: string;
 }
 
+export const ORDER_READY_STAGE = 4;
+
+export const ORDER_STAGE_ITEMS = [
+  { value: 0, label: 'تم استلام الطلب' },
+  { value: ORDER_READY_STAGE, label: 'النظارة جاهزة للاستلام' },
+] as const;
+
 export const ORDER_STAGES = [
   'تم استلام الطلب',
-  'تم طلب العدسات',
-  'العدسات وصلت',
-  'جاري تركيب النظارة',
   'النظارة جاهزة للاستلام',
 ] as const;
 

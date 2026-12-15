@@ -1685,6 +1685,17 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
             setInvoiceCustomerId(customerId ?? null);
             setInvoiceRepairId(repairId ?? null);
           }}
+          onOpenCustomerWhatsApp={({ customer, repair }) => {
+            if (customer) {
+              prepareWhatsAppDispatch(customer);
+              navigate('orders');
+              showToast(`تم فتح صفحة واتساب للعميل "${customer.name}"`);
+            } else if (repair) {
+              prepareRepairWhatsAppDispatch(repair);
+              navigate('repair-orders');
+              showToast(`تم فتح صفحة واتساب التصليح للعميل "${repair.name}"`);
+            }
+          }}
           onAdvanceStage={(customerId, nextStage) => {
             handleAdvanceStage(customerId, nextStage);
             playOkSound();

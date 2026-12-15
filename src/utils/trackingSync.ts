@@ -12,9 +12,6 @@ export const DEFAULT_SUGGESTED_TRACKING_PORTAL_URL =
 
 const ORDERED_STEP_KEYS: Array<Exclude<OrderStepKey, 'delivered'>> = [
   'received',
-  'lenses_ordered',
-  'lenses_arrived',
-  'fitting',
   'ready',
 ];
 
@@ -215,14 +212,14 @@ export function buildTrackingSyncPayload(params: {
 }): TrackingSyncPayload {
   const { customer, shopName = 'MIDO OPTICS', pinHash } = params;
   const trackingCode = deriveTrackingCode(customer);
-  const statusIndex = Math.max(
-    0,
-    Math.min(4, Math.trunc(Number(customer.status) || 0))
-  );
+  const isReady = Math.trunc(Number(customer.status) || 0) >= 4;
+  const statusIndex = isReady ? 4 : 0;
   const delivered = Boolean(customer.delivered);
   const status: OrderStepKey = delivered
     ? 'delivered'
-    : ORDERED_STEP_KEYS[statusIndex];
+    : isReady
+      ? 'ready'
+      : 'received';
 
   const orderDateRaw = String(customer.date || '').trim();
   const orderDate = /^\d{4}-\d{2}-\d{2}/.test(orderDateRaw)
@@ -246,10 +243,11 @@ export function buildTrackingSyncPayload(params: {
     ? customer.glassesItems.length
     : 1;
 
-  const timeline = ORDERED_STEP_KEYS.map((step, idx) => {
-    const rawTs = Array.isArray(customer.hist) ? customer.hist[idx] : null;
+  const timeline = ORDERED_STEP_KEYS.map((step) => {
+    const histIdx = step === 'ready' ? 4 : 0;
+    const rawTs = Array.isArray(customer.hist) ? customer.hist[histIdx] : null;
     const completedAt =
-      idx <= statusIndex && typeof rawTs === 'number' && Number.isFinite(rawTs)
+      histIdx <= statusIndex && typeof rawTs === 'number' && Number.isFinite(rawTs)
         ? Math.trunc(rawTs)
         : null;
     return { step, completedAt };
