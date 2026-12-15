@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
+import { isFirestoreQuotaError, isFirestoreUnavailableError } from '../lib/firebase';
 import {
   commitLensCellDeltasTx,
   LENS_INVENTORY_FIREBASE_CONFIG,
@@ -157,6 +158,10 @@ export function useLensInventory(shopUser: User | null = null) {
         setSyncError(null);
       },
       (err) => {
+        if (isFirestoreQuotaError(err)) {
+          setSyncError('تم تجاوز الحصة اليومية المجانية لقراءات Firestore مؤقتاً؛ يتم استخدام مخزن العدسات المحلي.');
+          return;
+        }
         setSyncError(err.message || 'تعذر قراءة بيانات مخزن العدسات');
       }
     );
@@ -212,6 +217,10 @@ export function useLensInventory(shopUser: User | null = null) {
         }
       },
       onError: (err) => {
+        if (isFirestoreQuotaError(err)) {
+          setSyncError('تم تجاوز الحصة اليومية المجانية لقراءات Firestore مؤقتاً؛ يتم حفظ حركات العدسات محلياً.');
+          return;
+        }
         setSyncError(err.message || 'تعذر مزامنة سجل خصم العدسات');
       },
     });
@@ -365,15 +374,23 @@ export function useLensInventory(shopUser: User | null = null) {
           nextLedgerEntry &&
           (plan.netDeltas.length > 0 || !previousLedger)
         ) {
-          await commitLensLedgerAndMovementsTx({
-            ownerId: activeShopUser.uid,
-            ledgerEntry: nextLedgerEntry,
-            movementRecords: plan.movementRecords,
-            updatedSnapshot:
-              updatedInv && updatedInv.source === 'json' && plan.netDeltas.length > 0
-                ? updatedInv
-                : undefined,
-          });
+          try {
+            await commitLensLedgerAndMovementsTx({
+              ownerId: activeShopUser.uid,
+              ledgerEntry: nextLedgerEntry,
+              movementRecords: plan.movementRecords,
+              updatedSnapshot:
+                updatedInv && updatedInv.source === 'json' && plan.netDeltas.length > 0
+                  ? updatedInv
+                  : undefined,
+            });
+          } catch (err) {
+            if (isFirestoreQuotaError(err) || isFirestoreUnavailableError(err)) {
+              setSyncError('تم حفظ خصم العدسات محلياً لأن الحصة اليومية أو الاتصال متوقف مؤقتاً.');
+            } else {
+              throw err;
+            }
+          }
         }
 
         const nextLedger = { ...currentOrders.ledgerByCustomerId };
@@ -452,22 +469,30 @@ export function useLensInventory(shopUser: User | null = null) {
         }
 
         if (activeShopUser && activeShopUser.emailVerified && prevLedger) {
-          await commitLensLedgerAndMovementsTx({
-            ownerId: activeShopUser.uid,
-            ledgerEntry: {
-              customerId,
+          try {
+            await commitLensLedgerAndMovementsTx({
               ownerId: activeShopUser.uid,
-              state: 'restored',
-              allocations: [],
-              restoredAtMs: nowMs,
-              updatedAtMs: nowMs,
-            },
-            movementRecords: restoreMovements,
-            updatedSnapshot:
-              updatedInv && updatedInv.source === 'json' && deltas.length > 0
-                ? updatedInv
-                : undefined,
-          });
+              ledgerEntry: {
+                customerId,
+                ownerId: activeShopUser.uid,
+                state: 'restored',
+                allocations: [],
+                restoredAtMs: nowMs,
+                updatedAtMs: nowMs,
+              },
+              movementRecords: restoreMovements,
+              updatedSnapshot:
+                updatedInv && updatedInv.source === 'json' && deltas.length > 0
+                  ? updatedInv
+                  : undefined,
+            });
+          } catch (err) {
+            if (isFirestoreQuotaError(err) || isFirestoreUnavailableError(err)) {
+              setSyncError('تم استعادة رصيد العدسات محلياً لأن الحصة اليومية أو الاتصال متوقف مؤقتاً.');
+            } else {
+              throw err;
+            }
+          }
         }
 
         const nextLedger = { ...currentOrders.ledgerByCustomerId };

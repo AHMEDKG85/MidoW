@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import {
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
@@ -266,6 +267,9 @@ export function useInventoryStore(source: InvSource) {
   const seededDefaultCategoriesForUidRef = useRef<string | null>(null);
   const seededDefaultBranchForUidRef = useRef<string | null>(null);
   const dailyBackupCheckedRef = useRef<string | null>(null);
+  const quotaPausedRef = useRef<boolean>(false);
+  const invSettingsExistOnServerRef = useRef<boolean | null>(null);
+  const activeCloudUnsubsRef = useRef<Array<() => void>>([]);
 
   const isCloudActive = Boolean(user && user.emailVerified);
   const ownerId = user?.uid || 'local';
@@ -274,6 +278,8 @@ export function useInventoryStore(source: InvSource) {
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (u) => {
       setUser(u);
+      quotaPausedRef.current = false;
+      invSettingsExistOnServerRef.current = null;
       if (!u || !u.emailVerified) {
         setCloudLoaded(false);
         seededDefaultCategoriesForUidRef.current = null;
@@ -346,22 +352,45 @@ export function useInventoryStore(source: InvSource) {
     []
   );
 
-  // Cloud Firestore real-time listeners
+  // Cloud Firestore listeners (core live collections) + one-time fetches for low-churn/heavy collections
   const userUid = user?.uid || null;
   useEffect(() => {
     if (!isCloudActive || !userUid) return;
     const uid = userUid;
+    let cancelled = false;
     const unsubs: Array<() => void> = [];
+    activeCloudUnsubsRef.current = unsubs;
+
+    const cleanupListeners = () => {
+      while (unsubs.length > 0) {
+        const u = unsubs.pop();
+        try {
+          u?.();
+        } catch {
+          // ignore unsubscribe errors
+        }
+      }
+    };
+
+    const pauseCloudForQuota = () => {
+      if (quotaPausedRef.current) return;
+      quotaPausedRef.current = true;
+      cleanupListeners();
+      setSyncError('تم تجاوز الحصة اليومية المجانية لقراءات Firestore مؤقتاً؛ يعمل المخزن محلياً.');
+    };
 
     const markSynced = () => {
+      if (cancelled) return;
+      quotaPausedRef.current = false;
       setLastSyncedAtMs(Date.now());
       setSyncError(null);
       setCloudLoaded(true);
     };
 
-    const handleErr = (label: string) => (err: Error) => {
+    const handleErr = (label: string) => (err: unknown) => {
+      if (cancelled) return;
       if (isFirestoreQuotaError(err)) {
-        setSyncError('تم تجاوز الحصة اليومية المجانية لقراءات Firestore مؤقتاً؛ يعمل المخزن محلياً.');
+        pauseCloudForQuota();
         return;
       }
       if (isFirestoreUnavailableError(err)) {
@@ -377,180 +406,236 @@ export function useInventoryStore(source: InvSource) {
         setSyncError('صلاحيات Firestore مرفوضة للمخزن؛ تأكد من نشر firestore.rules على قاعدة البيانات.');
         return;
       }
-      setSyncError(`${label}: ${err.message}`);
+      const msg = err instanceof Error ? err.message : String(err);
+      setSyncError(`${label}: ${msg}`);
     };
 
-    unsubs.push(
-      onSnapshot(
-        query(invCol('branches'), where('ownerId', '==', uid), limit(50)),
-        (snap) => {
-          const list = snap.docs
-            .map((d) => d.data() as InvBranch)
-            .sort((a, b) => a.sortOrder - b.sortOrder);
-          setCloudBranches(list);
-          markSynced();
-          if (!snap.metadata.fromCache && seededDefaultBranchForUidRef.current !== uid) {
-            seededDefaultBranchForUidRef.current = uid;
-            void ensureDefaultBranchInFirestore(uid, list).catch((err) => {
-              if (isFirestorePermissionDeniedError(err)) {
-                setSyncError('صلاحيات الكتابة في Firestore مرفوضة للفروع؛ تأكد من نشر firestore.rules.');
-                return;
-              }
-              setSyncError(`inv_branches seed: ${err instanceof Error ? err.message : String(err)}`);
-            });
-          }
-        },
-        handleErr('inv_branches')
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
-        query(invCol('branchStock'), where('ownerId', '==', uid), limit(500)),
-        (snap) => {
-          setCloudBranchStock(snap.docs.map((d) => d.data() as InvBranchStock));
-          markSynced();
-        },
-        handleErr('inv_branchStock')
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
-        query(invCol('categories'), where('ownerId', '==', uid), limit(100)),
-        (snap) => {
-          const list = snap.docs
-            .map((d) => d.data() as InvCategory)
-            .sort((a, b) => a.sortOrder - b.sortOrder);
-          setCloudCategories(list);
-          markSynced();
-          if (!snap.metadata.fromCache && seededDefaultCategoriesForUidRef.current !== uid) {
-            seededDefaultCategoriesForUidRef.current = uid;
-            void ensureDefaultCategoriesInFirestore(uid, list).catch((err) => {
-              if (isFirestorePermissionDeniedError(err)) {
-                setSyncError('صلاحيات الكتابة في Firestore مرفوضة للتصنيفات؛ تأكد من نشر firestore.rules.');
-                return;
-              }
-              setSyncError(`inv_categories seed: ${err instanceof Error ? err.message : String(err)}`);
-            });
-          }
-        },
-        handleErr('inv_categories')
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
-        query(invCol('models'), where('ownerId', '==', uid), limit(300)),
-        (snap) => {
-          setCloudModels(snap.docs.map((d) => d.data() as InvModel));
-          markSynced();
-        },
-        handleErr('inv_models')
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
-        query(invCol('variants'), where('ownerId', '==', uid), limit(400)),
-        (snap) => {
-          setCloudVariants(snap.docs.map((d) => d.data() as InvVariant));
-          markSynced();
-        },
-        handleErr('inv_variants')
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
-        query(invCol('images'), where('ownerId', '==', uid), limit(150)),
-        (snap) => {
-          setCloudImages(snap.docs.map((d) => d.data() as InvImage));
-        },
-        handleErr('inv_images')
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
-        query(invCol('saleLinks'), where('ownerId', '==', uid), limit(250)),
-        (snap) => {
-          setCloudSaleLinks(snap.docs.map((d) => d.data() as InvSaleLink));
-          markSynced();
-        },
-        handleErr('inv_saleLinks')
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
-        invDoc('settings', uid),
-        (snap) => {
-          if (snap.exists()) {
-            setCloudSettings({
-              ...DEFAULT_INV_SETTINGS,
-              ...(snap.data() as Partial<InvSettings>),
-              ownerId: uid,
-            });
-          } else {
-            setCloudSettings({ ownerId: uid, ...DEFAULT_INV_SETTINGS });
-          }
-        },
-        handleErr('inv_settings')
-      )
-    );
-
-    // Paginated queries with safe client-sort fallback if composite index is still building
-    const subscribePaginated = <T extends { createdAtMs?: number; startedAtMs?: number }>(
+    const loadOneTimeCollection = async <T extends { createdAtMs?: number; startedAtMs?: number }>(
       colName: 'movements' | 'purchases' | 'counts' | 'backups',
       orderField: 'createdAtMs' | 'startedAtMs',
       maxRows: number,
       setter: (rows: T[]) => void
     ) => {
-      let fallbackUnsub: (() => void) | null = null;
-      const primaryUnsub = onSnapshot(
-        query(invCol(colName), where('ownerId', '==', uid), orderBy(orderField, 'desc'), limit(maxRows)),
-        (snap) => {
-          setter(snap.docs.map((d) => d.data() as T));
-        },
-        (err) => {
-          const code = typeof (err as { code?: unknown })?.code === 'string'
-            ? String((err as { code?: string }).code).toLowerCase()
-            : '';
-          if (code === 'failed-precondition' || /requires an index/i.test(err.message)) {
-            fallbackUnsub = onSnapshot(
-              query(invCol(colName), where('ownerId', '==', uid), limit(maxRows)),
-              (snap) => {
-                const items = snap.docs.map((d) => d.data() as T);
-                items.sort((a, b) => ((b[orderField] as number) || 0) - ((a[orderField] as number) || 0));
-                setter(items);
-              },
-              handleErr(colName)
-            );
-            return;
+      if (cancelled || quotaPausedRef.current) return;
+      try {
+        const snap = await getDocs(
+          query(invCol(colName), where('ownerId', '==', uid), orderBy(orderField, 'desc'), limit(maxRows))
+        );
+        if (!cancelled) setter(snap.docs.map((d) => d.data() as T));
+      } catch (err) {
+        const code = typeof (err as { code?: unknown })?.code === 'string'
+          ? String((err as { code?: string }).code).toLowerCase()
+          : '';
+        const msg = err instanceof Error ? err.message : '';
+        if (code === 'failed-precondition' || /requires an index/i.test(msg)) {
+          if (cancelled || quotaPausedRef.current) return;
+          try {
+            const fallbackSnap = await getDocs(query(invCol(colName), where('ownerId', '==', uid), limit(maxRows)));
+            if (cancelled) return;
+            const items = fallbackSnap.docs.map((d) => d.data() as T);
+            items.sort((a, b) => ((b[orderField] as number) || 0) - ((a[orderField] as number) || 0));
+            setter(items);
+          } catch (fallbackErr) {
+            handleErr(colName)(fallbackErr);
           }
-          handleErr(colName)(err);
+          return;
         }
-      );
-      unsubs.push(() => {
-        primaryUnsub();
-        if (fallbackUnsub) fallbackUnsub();
-      });
+        handleErr(colName)(err);
+      }
     };
 
-    subscribePaginated<InvMovement>('movements', 'createdAtMs', 50, setCloudMovements);
-    subscribePaginated<InvPurchase>('purchases', 'createdAtMs', 25, setCloudPurchases);
-    subscribePaginated<InvCountSession>('counts', 'startedAtMs', 25, setCloudCounts);
-    subscribePaginated<InvBackupRecord>('backups', 'createdAtMs', 5, setCloudBackups);
+    const bootstrapCloud = async () => {
+      if (quotaPausedRef.current) return;
+
+      // 1. Probe lightweight settings doc first; abort remaining reads if daily quota is exhausted
+      try {
+        const settingsSnap = await getDoc(invDoc('settings', uid));
+        if (cancelled) return;
+        invSettingsExistOnServerRef.current = settingsSnap.exists();
+        if (settingsSnap.exists()) {
+          const mergedSettings: InvSettings = {
+            ...DEFAULT_INV_SETTINGS,
+            ...(settingsSnap.data() as Partial<InvSettings>),
+            ownerId: uid,
+          };
+          setCloudSettings(mergedSettings);
+          commitLocalState((prev) => ({
+            ...prev,
+            settings: { ...mergedSettings, ownerId: 'local' },
+          }));
+        } else {
+          setCloudSettings({ ...localStateRef.current.settings, ownerId: uid });
+        }
+        if (!settingsSnap.metadata.fromCache) {
+          markSynced();
+        }
+      } catch (err) {
+        handleErr('inv_settings')(err);
+        if (cancelled || quotaPausedRef.current) return;
+      }
+
+      if (cancelled || quotaPausedRef.current) return;
+
+      // 2. Real-time listeners ONLY for core live inventory collections
+      unsubs.push(
+        onSnapshot(
+          query(invCol('models'), where('ownerId', '==', uid), limit(300)),
+          (snap) => {
+            setCloudModels(snap.docs.map((d) => d.data() as InvModel));
+            markSynced();
+          },
+          handleErr('inv_models')
+        )
+      );
+
+      unsubs.push(
+        onSnapshot(
+          query(invCol('variants'), where('ownerId', '==', uid), limit(400)),
+          (snap) => {
+            setCloudVariants(snap.docs.map((d) => d.data() as InvVariant));
+            markSynced();
+          },
+          handleErr('inv_variants')
+        )
+      );
+
+      unsubs.push(
+        onSnapshot(
+          query(invCol('branchStock'), where('ownerId', '==', uid), limit(500)),
+          (snap) => {
+            setCloudBranchStock(snap.docs.map((d) => d.data() as InvBranchStock));
+            markSynced();
+          },
+          handleErr('inv_branchStock')
+        )
+      );
+
+      unsubs.push(
+        onSnapshot(
+          query(invCol('saleLinks'), where('ownerId', '==', uid), limit(250)),
+          (snap) => {
+            setCloudSaleLinks(snap.docs.map((d) => d.data() as InvSaleLink));
+            markSynced();
+          },
+          handleErr('inv_saleLinks')
+        )
+      );
+
+      // 3. One-time reads for low-churn & heavy collections (avoid continuous snapshot overhead)
+      const loadBranchesOnce = async () => {
+        if (cancelled || quotaPausedRef.current) return;
+        try {
+          const snap = await getDocs(query(invCol('branches'), where('ownerId', '==', uid), limit(50)));
+          if (cancelled) return;
+          const list = snap.docs
+            .map((d) => d.data() as InvBranch)
+            .sort((a, b) => a.sortOrder - b.sortOrder);
+          setCloudBranches(list);
+          markSynced();
+          if (
+            !snap.metadata.fromCache &&
+            !quotaPausedRef.current &&
+            seededDefaultBranchForUidRef.current !== uid
+          ) {
+            seededDefaultBranchForUidRef.current = uid;
+            try {
+              const seeded = await ensureDefaultBranchInFirestore(uid, list);
+              if (seeded && !cancelled) {
+                setCloudBranches((prev) =>
+                  prev.some((b) => b.id === seeded.id) ? prev : [...prev, seeded]
+                );
+              }
+            } catch (err) {
+              if (isFirestoreQuotaError(err)) {
+                pauseCloudForQuota();
+              } else if (isFirestorePermissionDeniedError(err)) {
+                setSyncError('صلاحيات الكتابة في Firestore مرفوضة للفروع؛ تأكد من نشر firestore.rules.');
+              } else if (!isFirestoreUnavailableError(err)) {
+                setSyncError(`inv_branches seed: ${err instanceof Error ? err.message : String(err)}`);
+              }
+            }
+          }
+        } catch (err) {
+          handleErr('inv_branches')(err);
+        }
+      };
+
+      const loadCategoriesOnce = async () => {
+        if (cancelled || quotaPausedRef.current) return;
+        try {
+          const snap = await getDocs(query(invCol('categories'), where('ownerId', '==', uid), limit(100)));
+          if (cancelled) return;
+          const list = snap.docs
+            .map((d) => d.data() as InvCategory)
+            .sort((a, b) => a.sortOrder - b.sortOrder);
+          setCloudCategories(list);
+          markSynced();
+          if (
+            !snap.metadata.fromCache &&
+            !quotaPausedRef.current &&
+            seededDefaultCategoriesForUidRef.current !== uid
+          ) {
+            seededDefaultCategoriesForUidRef.current = uid;
+            try {
+              const added = await ensureDefaultCategoriesInFirestore(uid, list);
+              if (added.length > 0 && !cancelled) {
+                setCloudCategories((prev) => {
+                  const seen = new Set(prev.map((c) => c.id));
+                  const merged = [...prev, ...added.filter((c) => !seen.has(c.id))];
+                  return merged.sort((a, b) => a.sortOrder - b.sortOrder);
+                });
+              }
+            } catch (err) {
+              if (isFirestoreQuotaError(err)) {
+                pauseCloudForQuota();
+              } else if (isFirestorePermissionDeniedError(err)) {
+                setSyncError('صلاحيات الكتابة في Firestore مرفوضة للتصنيفات؛ تأكد من نشر firestore.rules.');
+              } else if (!isFirestoreUnavailableError(err)) {
+                setSyncError(`inv_categories seed: ${err instanceof Error ? err.message : String(err)}`);
+              }
+            }
+          }
+        } catch (err) {
+          handleErr('inv_categories')(err);
+        }
+      };
+
+      const loadImagesOnce = async () => {
+        if (cancelled || quotaPausedRef.current) return;
+        try {
+          const snap = await getDocs(query(invCol('images'), where('ownerId', '==', uid), limit(150)));
+          if (!cancelled) setCloudImages(snap.docs.map((d) => d.data() as InvImage));
+        } catch (err) {
+          handleErr('inv_images')(err);
+        }
+      };
+
+      await Promise.allSettled([
+        loadBranchesOnce(),
+        loadCategoriesOnce(),
+        loadOneTimeCollection<InvMovement>('movements', 'createdAtMs', 50, setCloudMovements),
+        loadOneTimeCollection<InvPurchase>('purchases', 'createdAtMs', 25, setCloudPurchases),
+        loadOneTimeCollection<InvCountSession>('counts', 'startedAtMs', 25, setCloudCounts),
+        loadOneTimeCollection<InvBackupRecord>('backups', 'createdAtMs', 5, setCloudBackups),
+      ]);
+
+      if (!cancelled && !quotaPausedRef.current) {
+        await loadImagesOnce();
+      }
+    };
+
+    void bootstrapCloud();
 
     return () => {
-      unsubs.forEach((u) => u());
+      cancelled = true;
+      cleanupListeners();
+      activeCloudUnsubsRef.current = [];
     };
-  }, [isCloudActive, userUid]);
+  }, [commitLocalState, isCloudActive, userUid]);
 
   // Active counting session items listener when cloud-active
   useEffect(() => {
-    if (!isCloudActive || !userUid || !activeCountSessionId) return;
+    if (!isCloudActive || !userUid || !activeCountSessionId || quotaPausedRef.current) return;
     const unsub = onSnapshot(
       query(invCountItemsCol(activeCountSessionId), where('ownerId', '==', userUid), limit(500)),
       (snap) => {
@@ -559,7 +644,9 @@ export function useInventoryStore(source: InvSource) {
       },
       (err) => {
         if (isFirestoreQuotaError(err)) {
+          quotaPausedRef.current = true;
           setSyncError('تم تجاوز الحصة اليومية المجانية لقراءات Firestore مؤقتاً؛ يعمل المخزن محلياً.');
+          unsub();
           return;
         }
         if (isFirestoreUnavailableError(err)) {
@@ -603,7 +690,7 @@ export function useInventoryStore(source: InvSource) {
   const counts = isCloudActive ? cloudCounts : localState.counts;
   const countItemsBySession = isCloudActive ? cloudCountItems : localState.countItems;
   const settings: InvSettings = isCloudActive
-    ? cloudSettings || { ownerId, ...DEFAULT_INV_SETTINGS }
+    ? cloudSettings || { ...localState.settings, ownerId }
     : localState.settings;
   const backups = isCloudActive ? cloudBackups : localState.backups;
 
@@ -742,6 +829,7 @@ export function useInventoryStore(source: InvSource) {
 
       if (isCloudActive) {
         await saveBranchInFirestore(newBranch);
+        setCloudBranches((prev) => [...prev, newBranch]);
       } else {
         commitLocalState((prev) => ({
           ...prev,
@@ -780,6 +868,7 @@ export function useInventoryStore(source: InvSource) {
       };
       if (isCloudActive) {
         await saveBranchInFirestore(updated);
+        setCloudBranches((prev) => prev.map((b) => (b.id === branchId ? updated : b)));
       } else {
         commitLocalState((prev) => ({
           ...prev,
@@ -808,6 +897,7 @@ export function useInventoryStore(source: InvSource) {
       const updated: InvBranch = { ...target, status: 'trashed', deletedAtMs: Date.now() };
       if (isCloudActive) {
         await saveBranchInFirestore(updated);
+        setCloudBranches((prev) => prev.map((b) => (b.id === branchId ? updated : b)));
       } else {
         commitLocalState((prev) => ({
           ...prev,
@@ -829,6 +919,7 @@ export function useInventoryStore(source: InvSource) {
       const updated: InvBranch = { ...target, status: 'active', deletedAtMs: undefined };
       if (isCloudActive) {
         await saveBranchInFirestore(updated);
+        setCloudBranches((prev) => prev.map((b) => (b.id === branchId ? updated : b)));
       } else {
         commitLocalState((prev) => ({
           ...prev,
@@ -856,6 +947,7 @@ export function useInventoryStore(source: InvSource) {
           branchId,
           stockRows.map((s) => s.id)
         );
+        setCloudBranches((prev) => prev.filter((b) => b.id !== branchId));
       } else {
         commitLocalState((prev) => ({
           ...prev,
@@ -897,6 +989,7 @@ export function useInventoryStore(source: InvSource) {
 
       if (isCloudActive) {
         await saveCategoryInFirestore(newCat);
+        setCloudCategories((prev) => [...prev, newCat]);
       } else {
         commitLocalState((prev) => ({
           ...prev,
@@ -925,6 +1018,7 @@ export function useInventoryStore(source: InvSource) {
       };
       if (isCloudActive) {
         await saveCategoryInFirestore(updated);
+        setCloudCategories((prev) => prev.map((c) => (c.id === categoryId ? updated : c)));
       } else {
         commitLocalState((prev) => ({
           ...prev,
@@ -999,6 +1093,7 @@ export function useInventoryStore(source: InvSource) {
       const updated: InvCategory = { ...target, status: 'trashed', deletedAtMs: Date.now() };
       if (isCloudActive) {
         await saveCategoryInFirestore(updated);
+        setCloudCategories((prev) => prev.map((c) => (c.id === categoryId ? updated : c)));
       } else {
         commitLocalState((prev) => ({
           ...prev,
@@ -1017,6 +1112,7 @@ export function useInventoryStore(source: InvSource) {
       const updated: InvCategory = { ...target, status: 'active', deletedAtMs: undefined };
       if (isCloudActive) {
         await saveCategoryInFirestore(updated);
+        setCloudCategories((prev) => prev.map((c) => (c.id === categoryId ? updated : c)));
       } else {
         commitLocalState((prev) => ({
           ...prev,
@@ -1036,6 +1132,7 @@ export function useInventoryStore(source: InvSource) {
       }
       if (isCloudActive) {
         await permanentlyDeleteCategoryInFirestore(categoryId);
+        setCloudCategories((prev) => prev.filter((c) => c.id !== categoryId));
       } else {
         commitLocalState((prev) => ({
           ...prev,
@@ -1057,7 +1154,7 @@ export function useInventoryStore(source: InvSource) {
         input.branchName || getBranchDisplayName(targetBranchObj, settings.language);
 
       if (isCloudActive) {
-        return createModelWithVariantsTx({
+        const res = await createModelWithVariantsTx({
           ownerId,
           input: {
             ...input,
@@ -1068,6 +1165,13 @@ export function useInventoryStore(source: InvSource) {
           source,
           existingBarcodes: existingBarcodesSet,
         });
+        if (res.images.length > 0) {
+          setCloudImages((prev) => [...res.images, ...prev]);
+        }
+        if (res.movements.length > 0) {
+          setCloudMovements((prev) => [...res.movements, ...prev].slice(0, 50));
+        }
+        return res;
       }
 
       const curLocal = localStateRef.current;
@@ -1249,13 +1353,16 @@ export function useInventoryStore(source: InvSource) {
       const modelVariants = variants.filter((v) => v.modelId === existingModel.id);
 
       if (isCloudActive) {
-        await updateModelInFirestore({
+        const addedImg = await updateModelInFirestore({
           ownerId,
           existingModel,
           input,
           category,
           modelVariants,
         });
+        if (addedImg) {
+          setCloudImages((prev) => [addedImg, ...prev]);
+        }
         return;
       }
 
@@ -1347,7 +1454,7 @@ export function useInventoryStore(source: InvSource) {
         params.branchName || getBranchDisplayName(targetBranchObj, settings.language);
 
       if (isCloudActive) {
-        return addVariantToModelTx({
+        const res = await addVariantToModelTx({
           ownerId,
           model,
           colorName: params.colorName,
@@ -1361,6 +1468,13 @@ export function useInventoryStore(source: InvSource) {
           source,
           existingBarcodes: existingBarcodesSet,
         });
+        if (res.image) {
+          setCloudImages((prev) => [res.image!, ...prev]);
+        }
+        if (res.movement) {
+          setCloudMovements((prev) => [res.movement!, ...prev].slice(0, 50));
+        }
+        return res;
       }
 
       const cleanReq = params.barcode ? sanitizeBarcodeValue(params.barcode) : '';
@@ -1497,7 +1611,7 @@ export function useInventoryStore(source: InvSource) {
       const cleanThreshold = Math.max(0, Math.trunc(Number(params.lowStockThreshold) || 0));
 
       if (isCloudActive) {
-        await updateVariantInFirestore({
+        const addedImg = await updateVariantInFirestore({
           ownerId,
           existingVariant,
           colorName: params.colorName,
@@ -1508,6 +1622,9 @@ export function useInventoryStore(source: InvSource) {
             .filter((s) => s.variantId === existingVariant.id)
             .map((s) => s.id),
         });
+        if (addedImg) {
+          setCloudImages((prev) => [addedImg, ...prev]);
+        }
         return;
       }
 
@@ -1698,7 +1815,9 @@ export function useInventoryStore(source: InvSource) {
         source,
       };
       if (isCloudActive) {
-        return adjustVariantStockTx({ ownerId, input: fullInput });
+        const mov = await adjustVariantStockTx({ ownerId, input: fullInput });
+        setCloudMovements((prev) => [mov, ...prev].slice(0, 50));
+        return mov;
       }
 
       const curLocal = localStateRef.current;
@@ -1816,7 +1935,9 @@ export function useInventoryStore(source: InvSource) {
         source,
       };
       if (isCloudActive) {
-        return transferStockTx({ ownerId, input: fullInput });
+        const movs = await transferStockTx({ ownerId, input: fullInput });
+        setCloudMovements((prev) => [movs[1], movs[0], ...prev].slice(0, 50));
+        return movs;
       }
 
       const curLocal = localStateRef.current;
@@ -1985,13 +2106,18 @@ export function useInventoryStore(source: InvSource) {
         params.branchName || getBranchDisplayName(targetBranchObj, settings.language);
 
       if (isCloudActive) {
-        return recordPurchaseTx({
+        const res = await recordPurchaseTx({
           ownerId,
           ...params,
           branchId: targetBranchId,
           branchName: targetBranchName,
           source,
         });
+        setCloudPurchases((prev) => [res.purchase, ...prev].slice(0, 25));
+        if (res.movements.length > 0) {
+          setCloudMovements((prev) => [...res.movements, ...prev].slice(0, 50));
+        }
+        return res;
       }
 
       const curLocal = localStateRef.current;
@@ -2137,6 +2263,8 @@ export function useInventoryStore(source: InvSource) {
 
       if (isCloudActive) {
         await createCountSessionInFirestore(session);
+        setCloudCounts((prev) => [session, ...prev].slice(0, 25));
+        setCloudCountItems((prev) => ({ ...prev, [session.id]: [] }));
       } else {
         commitLocalState((prev) => ({
           ...prev,
@@ -2223,7 +2351,14 @@ export function useInventoryStore(source: InvSource) {
       if (items.length === 0) throw new Error('لا توجد أصناف مجرودة في هذه الجلسة');
 
       if (isCloudActive) {
-        return approveCountSessionTx({ ownerId, session, items, source });
+        const movs = await approveCountSessionTx({ ownerId, session, items, source });
+        setCloudCounts((prev) =>
+          prev.map((c) => (c.id === sessionId ? { ...c, status: 'approved', approvedAtMs: Date.now() } : c))
+        );
+        if (movs.length > 0) {
+          setCloudMovements((prev) => [...movs, ...prev].slice(0, 50));
+        }
+        return movs;
       }
 
       if (session.status !== 'draft') throw new Error('تم اعتماد أو إلغاء الجرد مسبقاً');
@@ -2337,6 +2472,9 @@ export function useInventoryStore(source: InvSource) {
       assertOnlineForCloudMutation();
       if (isCloudActive) {
         await cancelCountSessionInFirestore(sessionId);
+        setCloudCounts((prev) =>
+          prev.map((c) => (c.id === sessionId ? { ...c, status: 'cancelled' } : c))
+        );
       } else {
         commitLocalState((prev) => ({
           ...prev,
@@ -2430,18 +2568,38 @@ export function useInventoryStore(source: InvSource) {
         payloadJson: JSON.stringify(payload),
       };
 
-      if (isCloudActive && isOnline) {
+      if (isCloudActive && isOnline && !quotaPausedRef.current) {
         const { payloadJson, ...baseRecord } = record;
         const cloudMeta: InvBackupRecord =
           payloadJson && payloadJson.length < 350000
             ? { ...baseRecord, payloadJson }
             : baseRecord;
-        await saveBackupMetadataInFirestore(cloudMeta);
-      } else if (!isCloudActive) {
+        try {
+          await saveBackupMetadataInFirestore(cloudMeta);
+          setCloudBackups((prev) => [cloudMeta, ...prev].slice(0, 5));
+        } catch (err) {
+          if (isFirestoreQuotaError(err) || isFirestoreUnavailableError(err)) {
+            if (isFirestoreQuotaError(err)) {
+              quotaPausedRef.current = true;
+              setSyncError('تم تجاوز الحصة اليومية المجانية لقراءات Firestore مؤقتاً؛ تم حفظ النسخة محلياً.');
+            }
+            commitLocalState((prev) => ({
+              ...prev,
+              backups: [record, ...prev.backups].slice(0, 30),
+            }));
+            setCloudBackups((prev) => [cloudMeta, ...prev].slice(0, 5));
+          } else {
+            throw err;
+          }
+        }
+      } else {
         commitLocalState((prev) => ({
           ...prev,
           backups: [record, ...prev.backups].slice(0, 30),
         }));
+        if (isCloudActive) {
+          setCloudBackups((prev) => [record, ...prev].slice(0, 5));
+        }
       }
 
       return { record, payload };
@@ -2454,7 +2612,7 @@ export function useInventoryStore(source: InvSource) {
     const today = new Date().toISOString().slice(0, 10);
     if (dailyBackupCheckedRef.current === today) return;
     if (models.length === 0 && variants.length === 0) return;
-    if (isCloudActive && !cloudLoaded) return;
+    if (isCloudActive && (!cloudLoaded || quotaPausedRef.current)) return;
 
     dailyBackupCheckedRef.current = today;
     const hasTodayAuto = backups.some(
@@ -2750,14 +2908,49 @@ export function useInventoryStore(source: InvSource) {
         ...patch,
         ownerId,
       };
+      // Always persist locally and update UI state immediately so settings work offline or under quota limits
+      commitLocalState((prev) => ({
+        ...prev,
+        settings: { ...next, ownerId: 'local' },
+      }));
       if (isCloudActive) {
-        assertOnlineForCloudMutation();
-        await saveInvSettingsInFirestore(next);
-      } else {
-        commitLocalState((prev) => ({ ...prev, settings: next }));
+        setCloudSettings(next);
+        if (!isOnline || quotaPausedRef.current) {
+          setSyncError(
+            quotaPausedRef.current
+              ? 'تم تجاوز الحصة اليومية المجانية لقراءات Firestore مؤقتاً؛ تم حفظ الإعدادات محلياً.'
+              : 'العميل غير متصل؛ تم حفظ الإعدادات محلياً.'
+          );
+          return;
+        }
+        try {
+          await saveInvSettingsInFirestore(next, invSettingsExistOnServerRef.current);
+          invSettingsExistOnServerRef.current = true;
+          setLastSyncedAtMs(Date.now());
+          setSyncError(null);
+        } catch (err) {
+          if (isFirestoreQuotaError(err)) {
+            quotaPausedRef.current = true;
+            while (activeCloudUnsubsRef.current.length > 0) {
+              const u = activeCloudUnsubsRef.current.pop();
+              try {
+                u?.();
+              } catch {
+                // ignore
+              }
+            }
+            setSyncError('تم تجاوز الحصة اليومية المجانية لقراءات Firestore مؤقتاً؛ تم حفظ الإعدادات محلياً.');
+            return;
+          }
+          if (isFirestoreUnavailableError(err)) {
+            setSyncError('تعذر الاتصال بخادم Firestore؛ تم حفظ الإعدادات محلياً.');
+            return;
+          }
+          throw err;
+        }
       }
     },
-    [assertOnlineForCloudMutation, commitLocalState, isCloudActive, ownerId, settings]
+    [commitLocalState, isCloudActive, isOnline, ownerId, settings]
   );
 
   // --- Sales Invoice Integration ---

@@ -81,6 +81,8 @@ export const InventoryShell: React.FC<InventoryShellProps> = ({
   const navThumbRef = useRef<HTMLSpanElement | null>(null);
   const navBtnRefs = useRef<Partial<Record<InvSectionTab, HTMLButtonElement | null>>>({});
   const prevNavTabRef = useRef<InvSectionTab>(activeTab);
+  const activeTabRef = useRef<InvSectionTab>(activeTab);
+  activeTabRef.current = activeTab;
   const pressTimerRef = useRef<number | null>(null);
   const [thumbRect, setThumbRect] = useState<{
     left: number;
@@ -170,10 +172,257 @@ export const InventoryShell: React.FC<InventoryShellProps> = ({
   }, [activeTab]);
 
   useEffect(() => {
-    return () => {
+    const nav = navRef.current;
+    const thumb = navThumbRef.current;
+    if (!nav || !thumb) return;
+
+    let startX: number | null = null;
+    let lastX = 0;
+    let grabOffset = 0;
+    let dragged = false;
+    let canDrag = false;
+    let suppressUntil = 0;
+    let autoScrollRaf = 0;
+    let settleAnim: Animation | null = null;
+    let currentTargetTab: InvSectionTab | null = null;
+
+    const clearPressTimer = () => {
       if (pressTimerRef.current !== null) {
         window.clearTimeout(pressTimerRef.current);
+        pressTimerRef.current = null;
       }
+    };
+
+    const stopAutoScroll = () => {
+      if (autoScrollRaf) {
+        cancelAnimationFrame(autoScrollRaf);
+        autoScrollRaf = 0;
+      }
+    };
+
+    const getOrderedButtons = (): Array<{ id: InvSectionTab; el: HTMLButtonElement }> => {
+      const out: Array<{ id: InvSectionTab; el: HTMLButtonElement }> = [];
+      for (const [id, el] of Object.entries(navBtnRefs.current)) {
+        if (el && el.offsetParent === nav) {
+          out.push({ id: id as InvSectionTab, el });
+        }
+      }
+      out.sort((a, b) => a.el.offsetLeft - b.el.offsetLeft);
+      return out;
+    };
+
+    const clientXToNavLeft = (clientX: number, refBtn: HTMLButtonElement): number =>
+      clientX - refBtn.getBoundingClientRect().left + refBtn.offsetLeft;
+
+    const findClosestButton = (
+      centerX: number,
+      buttons: Array<{ id: InvSectionTab; el: HTMLButtonElement }>,
+    ) => {
+      let best = buttons[0];
+      let bestDist = Infinity;
+      for (const item of buttons) {
+        const cx = item.el.offsetLeft + item.el.offsetWidth / 2;
+        const d = Math.abs(centerX - cx);
+        if (d < bestDist) {
+          bestDist = d;
+          best = item;
+        }
+      }
+      return best;
+    };
+
+    const updateThumbAtClientX = (clientX: number, velocityDx: number) => {
+      const buttons = getOrderedButtons();
+      if (!buttons.length) return;
+      const first = buttons[0].el;
+      const last = buttons[buttons.length - 1].el;
+      const pointerX = clientXToNavLeft(clientX, first);
+      const currentWidth = thumb.offsetWidth || first.offsetWidth;
+      const minLeft = first.offsetLeft;
+      const maxLeft = Math.max(minLeft, last.offsetLeft + last.offsetWidth - currentWidth);
+      const clampedLeft = Math.min(maxLeft, Math.max(minLeft, pointerX - grabOffset));
+      const closest = findClosestButton(clampedLeft + currentWidth / 2, buttons);
+      currentTargetTab = closest.id;
+
+      const stretch = Math.min(0.14, Math.abs(velocityDx) * 0.008);
+      thumb.style.left = `${clampedLeft}px`;
+      thumb.style.width = `${closest.el.offsetWidth}px`;
+      thumb.style.transform = `scale(${(1.26 + stretch).toFixed(3)}, ${(1.42 - stretch * 0.35).toFixed(3)})`;
+    };
+
+    const startAutoScrollIfNeeded = () => {
+      if (autoScrollRaf) return;
+      const step = () => {
+        if (!dragged || startX === null) {
+          autoScrollRaf = 0;
+          return;
+        }
+        const rect = nav.getBoundingClientRect();
+        const edge = 38;
+        let delta = 0;
+        if (lastX < rect.left + edge) {
+          delta = -Math.max(2, ((rect.left + edge - lastX) / edge) * 9);
+        } else if (lastX > rect.right - edge) {
+          delta = Math.max(2, ((lastX - (rect.right - edge)) / edge) * 9);
+        }
+        if (delta !== 0 && nav.scrollWidth > nav.clientWidth + 2) {
+          nav.scrollLeft += delta;
+          updateThumbAtClientX(lastX, 0);
+        }
+        autoScrollRaf = requestAnimationFrame(step);
+      };
+      autoScrollRaf = requestAnimationFrame(step);
+    };
+
+    const playSettle = () => {
+      settleAnim?.cancel();
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        thumb.classList.remove('is-lens');
+        return;
+      }
+      thumb.classList.add('is-lens');
+      const anim = thumb.animate(
+        [
+          { transform: 'scale(1.2, 1.32)' },
+          { transform: 'scale(.96, .98)', offset: 0.65 },
+          { transform: 'scale(1)' },
+        ],
+        { duration: 360, easing: 'cubic-bezier(.34,1.45,.5,1)' },
+      );
+      settleAnim = anim;
+      anim.onfinish = () => {
+        if (settleAnim === anim) settleAnim = null;
+        thumb.classList.remove('is-lens');
+      };
+    };
+
+    const onMove = (event: PointerEvent) => {
+      if (startX === null || !canDrag) return;
+      if (!dragged && Math.abs(event.clientX - startX) < 5) return;
+      clearPressTimer();
+      dragged = true;
+      const dx = event.clientX - lastX;
+      lastX = event.clientX;
+      thumb.classList.remove('is-pressed');
+      thumb.classList.add('is-lens', 'is-dragging');
+      updateThumbAtClientX(event.clientX, dx);
+      startAutoScrollIfNeeded();
+    };
+
+    const onEnd = (event: PointerEvent) => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onEnd);
+      window.removeEventListener('pointercancel', onEnd);
+      stopAutoScroll();
+      startX = null;
+      thumb.classList.remove('is-pressed', 'is-dragging');
+      thumb.style.transform = '';
+
+      if (!dragged) {
+        if (event.type !== 'pointerup') {
+          thumb.classList.remove('is-lens');
+          return;
+        }
+        clearPressTimer();
+        pressTimerRef.current = window.setTimeout(() => {
+          thumb.classList.remove('is-lens');
+          pressTimerRef.current = null;
+        }, 220);
+        return;
+      }
+
+      dragged = false;
+      suppressUntil = Date.now() + 350;
+      const buttons = getOrderedButtons();
+      const target =
+        event.type === 'pointerup' && currentTargetTab
+          ? currentTargetTab
+          : activeTabRef.current;
+      const targetBtn = buttons.find((b) => b.id === target)?.el ?? navBtnRefs.current[activeTabRef.current];
+      if (targetBtn) {
+        thumb.style.left = `${targetBtn.offsetLeft}px`;
+        thumb.style.width = `${targetBtn.offsetWidth}px`;
+      }
+
+      if (event.type === 'pointerup' && target !== activeTabRef.current) {
+        setActiveTab(target);
+      } else {
+        playSettle();
+      }
+      currentTargetTab = null;
+    };
+
+    const onDown = (event: PointerEvent) => {
+      if (event.button !== 0 && event.pointerType === 'mouse') return;
+      const btn = (event.target as HTMLElement | null)?.closest('button');
+      if (!btn || !nav.contains(btn)) return;
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
+      settleAnim?.cancel();
+      clearPressTimer();
+      stopAutoScroll();
+
+      const activeBtn = navBtnRefs.current[activeTabRef.current];
+      const isOverflows = nav.scrollWidth > nav.clientWidth + 2;
+      const isActiveBtn = btn === activeBtn || btn.getAttribute('aria-current') === 'page';
+      canDrag = isActiveBtn || event.pointerType === 'mouse' || !isOverflows;
+
+      thumb.classList.add('is-lens', 'is-pressed');
+
+      if (!canDrag) {
+        window.addEventListener('pointerup', onEnd);
+        window.addEventListener('pointercancel', onEnd);
+        return;
+      }
+
+      const buttons = getOrderedButtons();
+      const refBtn = buttons[0]?.el || (btn as HTMLButtonElement);
+      const pointerX = clientXToNavLeft(event.clientX, refBtn);
+      const thumbLeft = activeBtn ? activeBtn.offsetLeft : thumb.offsetLeft;
+      const thumbWidth = activeBtn ? activeBtn.offsetWidth : thumb.offsetWidth;
+
+      startX = event.clientX;
+      lastX = event.clientX;
+      grabOffset = Math.min(
+        Math.max(0, pointerX - thumbLeft),
+        Math.max(12, thumbWidth),
+      );
+      if (!isActiveBtn) {
+        // When dragging starts from another tab on desktop/unscrolled bar, center grab on the pill
+        grabOffset = thumbWidth / 2;
+      }
+      currentTargetTab = activeTabRef.current;
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onEnd);
+      window.addEventListener('pointercancel', onEnd);
+    };
+
+    const onClickCapture = (event: MouseEvent) => {
+      if (event.isTrusted && Date.now() < suppressUntil) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+
+    const onDragStart = (event: Event) => event.preventDefault();
+
+    nav.addEventListener('pointerdown', onDown);
+    nav.addEventListener('click', onClickCapture, true);
+    nav.addEventListener('dragstart', onDragStart);
+
+    return () => {
+      clearPressTimer();
+      stopAutoScroll();
+      settleAnim?.cancel();
+      thumb.classList.remove('is-pressed', 'is-dragging', 'is-lens');
+      thumb.style.transform = '';
+      nav.removeEventListener('pointerdown', onDown);
+      nav.removeEventListener('click', onClickCapture, true);
+      nav.removeEventListener('dragstart', onDragStart);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onEnd);
+      window.removeEventListener('pointercancel', onEnd);
     };
   }, []);
 
@@ -319,7 +568,9 @@ export const InventoryShell: React.FC<InventoryShellProps> = ({
             <button
               type="button"
               onClick={() =>
-                void store.updateSettings({ language: lang === 'ar' ? 'en' : 'ar' })
+                void store.updateSettings({ language: lang === 'ar' ? 'en' : 'ar' }).catch((err) => {
+                  onToast(err instanceof Error ? err.message : 'تعذر حفظ اللغة');
+                })
               }
               className="min-h-[34px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer hover:border-[#c9a24b]"
             >
@@ -352,6 +603,13 @@ export const InventoryShell: React.FC<InventoryShellProps> = ({
           <p className="text-xs rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 px-3 py-2 flex items-center gap-2 font-semibold">
             <AlertTriangle className="w-4 h-4 shrink-0" />
             <span>{dict.offlineMutationBlocked}</span>
+          </p>
+        )}
+
+        {store.isCloudActive && store.isOnline && store.syncError && (
+          <p className="text-xs rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 px-3 py-2 flex items-center gap-2 font-semibold">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{store.syncError}</span>
           </p>
         )}
 
@@ -390,32 +648,6 @@ export const InventoryShell: React.FC<InventoryShellProps> = ({
           ref={navRef}
           aria-label={lang === 'en' ? 'Inventory Navigation' : 'أقسام المخزون'}
           className="lg-inv-nav flex items-center gap-0.5 overflow-x-auto mt-1"
-          onPointerDown={(e) => {
-            if (!(e.target as HTMLElement).closest('button')) return;
-            const thumb = navThumbRef.current;
-            if (!thumb || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-            if (pressTimerRef.current !== null) {
-              window.clearTimeout(pressTimerRef.current);
-              pressTimerRef.current = null;
-            }
-            thumb.classList.add('is-lens', 'is-pressed');
-          }}
-          onPointerUp={() => {
-            const thumb = navThumbRef.current;
-            if (!thumb) return;
-            thumb.classList.remove('is-pressed');
-            pressTimerRef.current = window.setTimeout(() => {
-              thumb.classList.remove('is-lens');
-              pressTimerRef.current = null;
-            }, 220);
-          }}
-          onPointerCancel={() => {
-            if (pressTimerRef.current !== null) {
-              window.clearTimeout(pressTimerRef.current);
-              pressTimerRef.current = null;
-            }
-            navThumbRef.current?.classList.remove('is-pressed', 'is-lens');
-          }}
         >
           <span
             ref={navThumbRef}

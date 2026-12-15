@@ -21,6 +21,7 @@ import {
   authenticatedOperationsFetch,
   db,
   handleFirestoreError,
+  handleFirestoreWriteError,
   isFirestoreQuotaError,
   isFirestoreUnavailableError,
   OperationType,
@@ -788,6 +789,8 @@ export function useOpticsStore() {
   const quotaWarnedRef = useRef(false);
   const unavailableWarnedRef = useRef(false);
   const recentFailedCustomerRetryAtRef = useRef<Map<string, number>>(new Map());
+  const settingsExistsOnServerRef = useRef<boolean | null>(null);
+  const settingsCreatedAtRef = useRef<unknown>(null);
 
   const customersRef = useRef<CustomerRecord[]>(customers);
   const pendingOpsRef = useRef<PendingSyncOp[]>(pendingOps);
@@ -1427,13 +1430,13 @@ export function useOpticsStore() {
           try {
             return await attemptPermissionRecovery(primaryErr);
           } catch (recoveryErr) {
-            handleFirestoreError(recoveryErr, OperationType.WRITE, `customers/${id}`);
+            handleFirestoreWriteError(recoveryErr, OperationType.WRITE, `customers/${id}`);
           }
         }
         if (String((primaryErr as { code?: unknown })?.code ?? '').includes('not-found')) {
           knownServerCustomerIds.current.delete(id);
         }
-        handleFirestoreError(primaryErr, OperationType.WRITE, `customers/${id}`);
+        handleFirestoreWriteError(primaryErr, OperationType.WRITE, `customers/${id}`);
       }
     },
     []
@@ -1450,7 +1453,7 @@ export function useOpticsStore() {
       await batch.commit();
       knownServerCustomerIds.current.delete(id);
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `customers/${id}`);
+      handleFirestoreWriteError(err, OperationType.DELETE, `customers/${id}`);
     }
   }, []);
 
@@ -1517,7 +1520,7 @@ export function useOpticsStore() {
         if (options?.isAutoMigration && isFirestorePermissionDeniedError(err)) {
           return;
         }
-        handleFirestoreError(err, OperationType.WRITE, `customerProfiles/${id}`);
+        handleFirestoreWriteError(err, OperationType.WRITE, `customerProfiles/${id}`);
       }
     },
     []
@@ -1529,7 +1532,7 @@ export function useOpticsStore() {
       await deleteDoc(doc(db, 'customerProfiles', id));
       knownServerProfileIds.current.delete(id);
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `customerProfiles/${id}`);
+      handleFirestoreWriteError(err, OperationType.DELETE, `customerProfiles/${id}`);
     }
   }, []);
 
@@ -1591,7 +1594,7 @@ export function useOpticsStore() {
         if (options?.isAutoMigration && isFirestorePermissionDeniedError(err)) {
           return;
         }
-        handleFirestoreError(err, OperationType.WRITE, `families/${id}`);
+        handleFirestoreWriteError(err, OperationType.WRITE, `families/${id}`);
       }
     },
     []
@@ -1603,7 +1606,7 @@ export function useOpticsStore() {
       await deleteDoc(doc(db, 'families', id));
       knownServerFamilyIds.current.delete(id);
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `families/${id}`);
+      handleFirestoreWriteError(err, OperationType.DELETE, `families/${id}`);
     }
   }, []);
 
@@ -1666,7 +1669,7 @@ export function useOpticsStore() {
         if (options?.isAutoMigration && isFirestorePermissionDeniedError(err)) {
           return;
         }
-        handleFirestoreError(err, OperationType.WRITE, `prices/${id}`);
+        handleFirestoreWriteError(err, OperationType.WRITE, `prices/${id}`);
       }
     },
     []
@@ -1678,7 +1681,7 @@ export function useOpticsStore() {
       await deleteDoc(doc(db, 'prices', id));
       knownServerPriceIds.current.delete(id);
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `prices/${id}`);
+      handleFirestoreWriteError(err, OperationType.DELETE, `prices/${id}`);
     }
   }, []);
 
@@ -1900,7 +1903,7 @@ export function useOpticsStore() {
           if (options?.isAutoMigration && isFirestorePermissionDeniedError(standaloneErr)) {
             return;
           }
-          handleFirestoreError(standaloneErr, OperationType.WRITE, `repairs/${id}`);
+          handleFirestoreWriteError(standaloneErr, OperationType.WRITE, `repairs/${id}`);
         }
       }
     },
@@ -1918,7 +1921,7 @@ export function useOpticsStore() {
       await batch.commit();
       knownServerRepairIds.current.delete(id);
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `repairs/${id}`);
+      handleFirestoreWriteError(err, OperationType.DELETE, `repairs/${id}`);
     }
   }, []);
 
@@ -1987,7 +1990,7 @@ export function useOpticsStore() {
         if (options?.isAutoMigration && isFirestorePermissionDeniedError(err)) {
           return;
         }
-        handleFirestoreError(err, OperationType.WRITE, `webProducts/${id}`);
+        handleFirestoreWriteError(err, OperationType.WRITE, `webProducts/${id}`);
       }
     },
     []
@@ -1999,7 +2002,7 @@ export function useOpticsStore() {
       await deleteDoc(doc(db, 'webProducts', id));
       knownServerWebProductIds.current.delete(id);
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `webProducts/${id}`);
+      handleFirestoreWriteError(err, OperationType.DELETE, `webProducts/${id}`);
     }
   }, []);
 
@@ -2066,7 +2069,7 @@ export function useOpticsStore() {
         if (options?.isAutoMigration && isFirestorePermissionDeniedError(err)) {
           return;
         }
-        handleFirestoreError(err, OperationType.WRITE, `webOrders/${id}`);
+        handleFirestoreWriteError(err, OperationType.WRITE, `webOrders/${id}`);
       }
     },
     []
@@ -2078,7 +2081,7 @@ export function useOpticsStore() {
       await deleteDoc(doc(db, 'webOrders', id));
       knownServerWebOrderIds.current.delete(id);
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `webOrders/${id}`);
+      handleFirestoreWriteError(err, OperationType.DELETE, `webOrders/${id}`);
     }
   }, []);
 
@@ -2594,8 +2597,10 @@ export function useOpticsStore() {
         if (!snap.metadata.fromCache) {
           markSyncSuccess();
         }
+        settingsExistsOnServerRef.current = snap.exists();
         if (snap.exists()) {
           const d = snap.data();
+          settingsCreatedAtRef.current = d.createdAt ?? null;
           const savedUrl = sanitizeWebsiteUrl(d.websiteUrl);
           setSettings({
             shopName: String(d.shopName || 'Mido Optics').slice(0, 80),
@@ -4384,9 +4389,16 @@ export function useOpticsStore() {
       setSettings(next);
 
       if (user && user.emailVerified) {
+        if (quotaPausedRef.current || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+          setSyncError(
+            quotaPausedRef.current
+              ? 'تم تجاوز الحصة اليومية المجانية لقراءات Firestore مؤقتاً؛ تم حفظ الإعدادات محلياً.'
+              : 'العميل غير متصل؛ تم حفظ الإعدادات محلياً.'
+          );
+          return;
+        }
         const settingsRefDoc = doc(db, 'settings', user.uid);
         try {
-          const snap = await getDoc(settingsRefDoc);
           const payload = {
             ownerId: user.uid,
             shopName: next.shopName,
@@ -4402,23 +4414,61 @@ export function useOpticsStore() {
             autoTransferWebOrdersToWhatsApp: Boolean(next.autoTransferWebOrdersToWhatsApp),
             updatedAt: serverTimestamp(),
           };
-          if (snap.exists()) {
+          if (settingsExistsOnServerRef.current === true && settingsCreatedAtRef.current != null) {
             await setDoc(
               settingsRefDoc,
               {
                 ...payload,
-                createdAt: snap.data().createdAt,
+                createdAt: settingsCreatedAtRef.current,
               },
               { merge: false }
             );
-          } else {
+          } else if (settingsExistsOnServerRef.current === true) {
+            await updateDoc(settingsRefDoc, payload);
+          } else if (settingsExistsOnServerRef.current === false) {
             await setDoc(settingsRefDoc, {
               ...payload,
               createdAt: serverTimestamp(),
             });
+            settingsExistsOnServerRef.current = true;
+          } else {
+            const snap = await getDoc(settingsRefDoc);
+            settingsExistsOnServerRef.current = snap.exists();
+            if (snap.exists()) {
+              settingsCreatedAtRef.current = snap.data().createdAt ?? null;
+              await setDoc(
+                settingsRefDoc,
+                {
+                  ...payload,
+                  createdAt: snap.data().createdAt,
+                },
+                { merge: false }
+              );
+            } else {
+              await setDoc(settingsRefDoc, {
+                ...payload,
+                createdAt: serverTimestamp(),
+              });
+              settingsExistsOnServerRef.current = true;
+            }
           }
           markSyncSuccess();
         } catch (err) {
+          if (isFirestoreQuotaError(err)) {
+            quotaPausedRef.current = true;
+            setSyncError('تم تجاوز الحصة اليومية المجانية لقراءات Firestore مؤقتاً؛ تم حفظ الإعدادات محلياً.');
+            appendSyncErrorLog({
+              source: 'settings',
+              operationType: OperationType.WRITE,
+              path: `settings/${user.uid}`,
+              error: err,
+            });
+            return;
+          }
+          if (isFirestoreUnavailableError(err)) {
+            setSyncError('تعذر الاتصال بخادم Firestore؛ تم حفظ الإعدادات محلياً.');
+            return;
+          }
           const msg = err instanceof Error ? err.message : 'تعذر حفظ الإعدادات سحابياً';
           setSyncError(msg);
           appendSyncErrorLog({
@@ -4427,7 +4477,7 @@ export function useOpticsStore() {
             path: `settings/${user.uid}`,
             error: err,
           });
-          handleFirestoreError(err, OperationType.WRITE, `settings/${user.uid}`);
+          handleFirestoreWriteError(err, OperationType.WRITE, `settings/${user.uid}`);
         }
       }
     },
@@ -5086,7 +5136,7 @@ export function useOpticsStore() {
           updatedAt: serverTimestamp(),
         }).catch((err) => {
           try {
-            handleFirestoreError(err, OperationType.UPDATE, `webProducts/${id}`);
+            handleFirestoreWriteError(err, OperationType.UPDATE, `webProducts/${id}`);
           } catch {
             // fallback error state
           }
@@ -5839,7 +5889,7 @@ export function useOpticsStore() {
             error: err,
           });
           try {
-            handleFirestoreError(err, OperationType.DELETE, `orderFeedback/${cleanTok}`);
+            handleFirestoreWriteError(err, OperationType.DELETE, `orderFeedback/${cleanTok}`);
           } catch {
             // Structured error logged while local deletion stays responsive
           }

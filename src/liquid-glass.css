@@ -518,6 +518,9 @@ button, [role="button"], .lg-actions > label { -webkit-user-select: none; user-s
     -webkit-touch-callout: none;
     transition: transform .3s var(--lg-spring), color .2s ease;
   }
+  .lg-inv-nav > button.lg-inv-btn[aria-current="page"] {
+    touch-action: none;
+  }
   :root.dark .lg-inv-nav > button.lg-inv-btn {
     text-shadow: 0 1px 6px rgba(0,0,0,.78);
   }
@@ -573,6 +576,10 @@ button, [role="button"], .lg-actions > label { -webkit-user-select: none; user-s
   }
   .lg-inv-thumb.is-pressed {
     transform: scale(1.22, 1.38);
+  }
+  .lg-inv-thumb.is-dragging {
+    transition: width .16s ease-out;
+    transform: scale(1.26, 1.42);
   }
 
   @media (prefers-reduced-motion: reduce) {

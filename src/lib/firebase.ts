@@ -87,6 +87,30 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
+export const FIRESTORE_QUOTA_UPGRADE_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/firestore/databases/${firebaseConfig.firestoreDatabaseId}/data?openUpgradeDialog=true`;
+
+export function handleFirestoreWriteError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): never {
+  if (isFirestoreQuotaError(error)) {
+    const quotaErr = new Error(
+      'تم تجاوز الحصة اليومية المجانية لقراءات Firestore مؤقتاً؛ يعمل التطبيق محلياً حتى إعادة تعيين الحصة.'
+    ) as Error & { code?: string };
+    quotaErr.code = 'resource-exhausted';
+    throw quotaErr;
+  }
+  if (isFirestoreUnavailableError(error)) {
+    const offlineErr = new Error(
+      'تعذر الوصول إلى خادم Firestore حالياً؛ تم حفظ التغييرات محلياً.'
+    ) as Error & { code?: string };
+    offlineErr.code = 'unavailable';
+    throw offlineErr;
+  }
+  handleFirestoreError(error, operationType, path);
+}
+
 export function isFirestoreQuotaError(error: unknown): boolean {
   if (!error) return false;
   const obj = typeof error === 'object' ? (error as { code?: unknown; message?: unknown }) : {};
@@ -103,7 +127,8 @@ export function isFirestoreQuotaError(error: unknown): boolean {
     code.endsWith('/resource-exhausted') ||
     msg.includes('resource-exhausted') ||
     msg.includes('quota limit exceeded') ||
-    msg.includes('quota exceeded')
+    msg.includes('quota exceeded') ||
+    msg.includes('free daily read units')
   );
 }
 

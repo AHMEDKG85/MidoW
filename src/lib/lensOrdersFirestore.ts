@@ -10,7 +10,7 @@ import {
   setDoc,
   where,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import { db, handleFirestoreWriteError, OperationType } from './firebase';
 import { LensInventorySnapshot } from '../types/optics';
 import { normalizeLensInventorySnapshot } from '../utils/optics';
 import {
@@ -188,7 +188,7 @@ export async function saveShopLensSnapshotToFirestore(
       }
     });
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `${LENS_SNAPSHOTS_COLLECTION}/${uid}`);
+    handleFirestoreWriteError(err, OperationType.WRITE, `${LENS_SNAPSHOTS_COLLECTION}/${uid}`);
   }
 }
 
@@ -197,7 +197,7 @@ export async function clearShopLensSnapshotFromFirestore(uid: string): Promise<v
   try {
     await deleteDoc(doc(db, LENS_SNAPSHOTS_COLLECTION, uid));
   } catch (err) {
-    handleFirestoreError(err, OperationType.DELETE, `${LENS_SNAPSHOTS_COLLECTION}/${uid}`);
+    handleFirestoreWriteError(err, OperationType.DELETE, `${LENS_SNAPSHOTS_COLLECTION}/${uid}`);
   }
 }
 
@@ -296,7 +296,7 @@ export async function commitLensLedgerAndMovementsTx(params: {
       }
     });
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, LENS_LEDGERS_COLLECTION);
+    handleFirestoreWriteError(err, OperationType.WRITE, LENS_LEDGERS_COLLECTION);
   }
 }
 
@@ -320,6 +320,6 @@ export async function upsertLensLedgerEntrySimple(
       { merge: true }
     );
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, LENS_LEDGERS_COLLECTION);
+    handleFirestoreWriteError(err, OperationType.WRITE, LENS_LEDGERS_COLLECTION);
   }
 }

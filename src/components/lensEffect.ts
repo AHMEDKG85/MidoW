@@ -48,6 +48,9 @@ export function attachLens(thumb: HTMLElement): () => void {
       const baseH = thumb.offsetHeight || h;
       copy.style.width = `${bar.offsetWidth}px`;
       copy.style.height = `${bar.offsetHeight}px`;
+      if (copy.scrollLeft !== bar.scrollLeft) {
+        copy.scrollLeft = bar.scrollLeft;
+      }
       // المؤشر نفسه مكبر أثناء الحركة أو السحب، فنلغي تكبيره من النسخة الداخلية
       const sx = t.width / baseW || 1;
       const sy = t.height / baseH || 1;
