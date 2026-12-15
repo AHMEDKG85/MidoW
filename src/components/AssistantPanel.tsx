@@ -1175,7 +1175,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
                 rows={1}
                 dir="auto"
                 maxLength={2000}
-                placeholder="اسأل Ai (تحليل سوق، افتح صفحة، افتح واتساب عميل، أو ضيف فاتورة)..."
+                placeholder="اسأل Ai"
                 aria-label="رسالتك إلى Ai"
                 className="flex-1 min-h-[44px] max-h-32 resize-none px-4 py-2.5 leading-snug rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] text-sm focus:outline-none focus:border-[#c9a24b]"
               />
