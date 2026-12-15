@@ -130,7 +130,7 @@ export const OrdersWhatsAppPage: React.FC<OrdersWhatsAppPageProps> = ({
   };
 
   return (
-    <section aria-label="متابعة الطلبات وإرسال واتساب تلقائي" className="space-y-5">
+    <section aria-label="متابعة الطلبات وإرسال واتساب تلقائي" className="space-y-3">
 
       {/* Pending Customer Adjustment Requests Alert */}
       {pendingAdjustmentCount > 0 && (
