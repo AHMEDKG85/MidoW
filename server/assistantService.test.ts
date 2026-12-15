@@ -3,12 +3,59 @@ import { test } from 'node:test';
 import {
   buildInteractionInput,
   DEFAULT_GEMINI_MODEL,
+  extractGroundingEvidence,
   parseStructuredAssistantOutput,
   runAssistant,
 } from './assistantService.ts';
 
 test('assistant: النموذج الافتراضي هو gemini-3.5-flash-lite', () => {
   assert.equal(DEFAULT_GEMINI_MODEL, 'gemini-3.5-flash-lite');
+});
+
+test('assistant: يستخرج المصادر واستعلامات البحث الموثقة من خطوات Google Search', () => {
+  const evidence = extractGroundingEvidence([
+    {
+      type: 'google_search_call',
+      arguments: { queries: ['أسعار عدسات بلوكت في مصر 2026', 'سوق النظارات الطبية مصر'] },
+    },
+    {
+      type: 'google_search_result',
+      result: [
+        { url: 'https://www.essilor.com/eg-en/lenses', title: 'Essilor Egypt Lenses' },
+        { url: 'javascript:alert(1)', title: 'Unsafe URL' },
+      ],
+    },
+    {
+      type: 'model_output',
+      content: [
+        {
+          type: 'text',
+          text: 'ملخص البحث',
+          annotations: [
+            {
+              type: 'url_citation',
+              url: 'https://www.zeiss.com/vision-care/int/home.html',
+              title: 'ZEISS Vision Care',
+            },
+            {
+              type: 'url_citation',
+              url: 'https://www.essilor.com/eg-en/lenses',
+              title: 'Duplicate URL',
+            },
+          ],
+        },
+      ],
+    },
+  ]);
+
+  assert.deepEqual(evidence.searchQueries, [
+    'أسعار عدسات بلوكت في مصر 2026',
+    'سوق النظارات الطبية مصر',
+  ]);
+  assert.equal(evidence.sources.length, 2);
+  assert.equal(evidence.sources[0].domain, 'essilor.com');
+  assert.equal(evidence.sources[1].domain, 'zeiss.com');
+  assert.equal(evidence.sources[1].title, 'ZEISS Vision Care');
 });
 
 test('assistant: يضمّن ملخص المحادثات السابقة في مدخل النموذج', () => {

@@ -2,11 +2,14 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import {
   Check,
   Copy,
+  ExternalLink,
   FileText,
+  Globe,
   Link2,
   MessageCircle,
   Navigation,
   Plus,
+  Search,
   Send,
   Sparkles,
   Tag,
@@ -20,6 +23,7 @@ import type {
   AssistantActionPayload,
   AssistantActionType,
   AssistantSuggestedAction,
+  AssistantWebSource,
   AssistantWhatsappDraft,
 } from '../../server/assistantService';
 import type { InvVariant } from '../inventory/types';
@@ -96,11 +100,11 @@ interface AssistantPanelProps {
 }
 
 const SUGGESTIONS = [
-  'حلل السوق وأداء المحل واديني نصايح لكسب زباين أكتر',
-  'اقترحلي عروض وباقات تزود المبيعات من المخزون الحالي',
+  'ابحث على النت عن أحدث أسعار واتجاهات سوق النظارات في مصر وأديني أدلة',
+  'حلل السوق وأداء المحل من بيانات النت والمبيعات واديني نصايح لكسب زباين أكتر',
+  'مقارنة بالأدلة بين عدسات Blue Cut و Photochromic وأفضل ترشيح للزباين',
   'افتح صفحة طلبات وواتساب الزباين',
   'افتح صفحة الإحصائيات وقارن مبيعات الشهر',
-  'لخّصلي الشغل النهارده والطلبات المتأخرة',
 ];
 
 const PAGE_ARABIC_LABELS: Partial<Record<NavPage, string>> = {
@@ -605,6 +609,8 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
         reply?: string;
         whatsappDrafts?: AssistantWhatsappDraft[];
         suggestedActions?: AssistantSuggestedAction[];
+        sources?: AssistantWebSource[];
+        searchQueries?: string[];
         error?: string;
       } | null;
 
@@ -620,6 +626,10 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
         text: data.reply as string,
         whatsappDrafts: Array.isArray(data.whatsappDrafts) ? data.whatsappDrafts : [],
         suggestedActions: actions,
+        ...(Array.isArray(data.sources) && data.sources.length > 0 ? { sources: data.sources } : {}),
+        ...(Array.isArray(data.searchQueries) && data.searchQueries.length > 0
+          ? { searchQueries: data.searchQueries }
+          : {}),
         createdAt: Date.now(),
       };
       setThread((prev) =>
@@ -803,7 +813,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
                 <div className="min-w-0">
                   <h2 className="text-sm font-extrabold leading-tight truncate">Ai</h2>
                   <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
-                    تحليل السوق واقتراحات كسب الزباين + تنفيذ أوامر وواتساب
+                    بحث مباشر على النت بالأدلة + تحليل السوق وتنفيذ الأوامر
                   </p>
                 </div>
               </div>
@@ -885,10 +895,10 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
                 <div className="space-y-3">
                   <div className="space-y-1.5 text-sm text-slate-700 dark:text-slate-200 leading-relaxed" dir="auto">
                     <p>
-                      أهلاً! أنا Ai — أقدر أحلّل السوق وأداء المحل وأدّيك نصائح وعروض تكسب بيها زباين أكتر، وكمان أفتح أي صفحة في البرنامج وأفتح صفحات واتساب الزباين وأنفّذ أوامر الفواتير والتصليحات:
+                      أهلاً! أنا Ai — أبحث لك مباشرةً على الإنترنت وأجيبلك أفضل النتائج والأدلة والمصادر في أي موضوع، وأحلّل السوق من بيانات الويب وأرقام المحل، وكمان أفتح صفحات البرنامج وواتساب الزباين وأنفّذ الأوامر:
                     </p>
                     <p className="text-xs text-slate-500 dark:text-slate-300">
-                      جرّب: «افتح صفحة المخزون» أو «افتح صفحة طلبات وواتساب الزباين» أو «افتح واتساب أحمد» أو «حلل السوق واقترحلي عروض تبيع أكتر».
+                      جرّب: «ابحث عن أسعار وعدسات الحماية من الضوء الأزرق في مصر بالأدلة» أو «حلل السوق واقترحلي عروض» أو «افتح صفحة المخزون / واتساب أحمد».
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2">
@@ -939,6 +949,69 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
                       </button>
                     )}
                   </div>
+
+                  {/* المصادر والأدلة الموثقة من بحث الويب */}
+                  {m.role === 'assistant' &&
+                    ((m.sources && m.sources.length > 0) ||
+                      (m.searchQueries && m.searchQueries.length > 0)) && (
+                      <div
+                        className="w-full max-w-[96%] rounded-2xl border border-sky-300/75 dark:border-sky-800/70 bg-sky-50/75 dark:bg-sky-950/30 p-3 space-y-2"
+                        dir="auto"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-xs font-extrabold text-sky-900 dark:text-sky-200">
+                          <span className="inline-flex items-center gap-1.5">
+                            <Globe className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
+                            <span>المصادر والأدلة من البحث على الإنترنت</span>
+                          </span>
+                          {m.sources && m.sources.length > 0 && (
+                            <span className="px-2 py-0.5 rounded-full bg-white/80 dark:bg-slate-900/70 border border-sky-200 dark:border-sky-800 text-[10px] font-bold tabular-nums">
+                              {m.sources.length} {m.sources.length === 1 ? 'مصدر' : 'مصادر'}
+                            </span>
+                          )}
+                        </div>
+
+                        {m.searchQueries && m.searchQueries.length > 0 && (
+                          <div className="flex flex-wrap gap-1">
+                            {m.searchQueries.map((q, qIdx) => (
+                              <span
+                                key={`q:${msgToken}:${qIdx}`}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/85 dark:bg-slate-900/70 border border-sky-200/80 dark:border-sky-800/70 text-[11px] text-sky-800 dark:text-sky-200"
+                              >
+                                <Search className="w-3 h-3 shrink-0 opacity-75" />
+                                <span>{q}</span>
+                              </span>
+                            ))}
+                          </div>
+                        )}
+
+                        {m.sources && m.sources.length > 0 && (
+                          <div className="space-y-1.5">
+                            {m.sources.map((src, sIdx) => (
+                              <a
+                                key={`src:${msgToken}:${sIdx}`}
+                                href={src.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border border-sky-200/80 dark:border-sky-800/70 bg-white/90 dark:bg-[#0d1722] hover:border-[#c9a24b] transition-colors group"
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <p className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate group-hover:text-[#8f6c1e] dark:group-hover:text-[#e8cf8b]">
+                                    {src.title || src.domain || src.url}
+                                  </p>
+                                  <p
+                                    dir="ltr"
+                                    className="text-[10px] text-slate-500 dark:text-slate-400 truncate text-left"
+                                  >
+                                    {src.domain || src.url}
+                                  </p>
+                                </div>
+                                <ExternalLink className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
+                              </a>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                   {/* بطاقات ملخصات واتساب الجاهزة للإرسال المباشر */}
                   {m.role === 'assistant' && m.whatsappDrafts && m.whatsappDrafts.length > 0 && (

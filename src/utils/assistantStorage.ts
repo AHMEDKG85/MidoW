@@ -1,5 +1,6 @@
 import type {
   AssistantSuggestedAction,
+  AssistantWebSource,
   AssistantWhatsappDraft,
 } from '../../server/assistantService';
 
@@ -15,6 +16,8 @@ export interface PersistedChatMessage {
   text: string;
   whatsappDrafts?: AssistantWhatsappDraft[];
   suggestedActions?: AssistantSuggestedAction[];
+  sources?: AssistantWebSource[];
+  searchQueries?: string[];
   createdAt?: number;
 }
 
@@ -103,6 +106,45 @@ function sanitizeActions(raw: unknown): AssistantSuggestedAction[] | undefined {
         ? { payload: a.payload as AssistantSuggestedAction['payload'] }
         : {}),
     });
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function sanitizeSources(raw: unknown): AssistantWebSource[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const out: AssistantWebSource[] = [];
+  const seen = new Set<string>();
+  for (const item of raw.slice(0, 10)) {
+    if (!item || typeof item !== 'object') continue;
+    const s = item as Record<string, unknown>;
+    const rawUrl = clipText(s.url, 1000);
+    if (!rawUrl || seen.has(rawUrl)) continue;
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') continue;
+      const safeUrl = parsed.toString();
+      if (seen.has(safeUrl)) continue;
+      seen.add(safeUrl);
+      const domain = clipText(s.domain, 120) || parsed.hostname.replace(/^www\./i, '');
+      const title = clipText(s.title, 160) || domain;
+      out.push({ title, url: safeUrl, domain });
+    } catch {
+      // skip invalid urls
+    }
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function sanitizeSearchQueries(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const q of raw.slice(0, 6)) {
+    const clean = clipText(q, 140);
+    if (clean && !seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+    }
   }
   return out.length > 0 ? out : undefined;
 }
@@ -251,12 +293,16 @@ export function parsePersistedAssistantState(rawJson: string | null): AssistantT
       const id = clipText(m.id, 80) || `legacy_${i}`;
       const drafts = sanitizeDrafts(m.whatsappDrafts);
       const actions = sanitizeActions(m.suggestedActions);
+      const sources = sanitizeSources(m.sources);
+      const searchQueries = sanitizeSearchQueries(m.searchQueries);
       messages.push({
         id,
         role,
         text,
         ...(drafts ? { whatsappDrafts: drafts } : {}),
         ...(actions ? { suggestedActions: actions } : {}),
+        ...(sources ? { sources } : {}),
+        ...(searchQueries ? { searchQueries } : {}),
         ...(typeof m.createdAt === 'number' && Number.isFinite(m.createdAt)
           ? { createdAt: m.createdAt }
           : {}),

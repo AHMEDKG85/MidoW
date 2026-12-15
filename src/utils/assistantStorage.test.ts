@@ -70,6 +70,19 @@ test('assistantStorage: يحفظ المحادثة والمسودات والإج�
             nextStage: 0,
           },
         ],
+        sources: [
+          {
+            title: 'تقرير سوق البصريات',
+            url: 'https://example.com/optics-report',
+            domain: 'example.com',
+          },
+          {
+            title: 'رابط غير آمن',
+            url: 'javascript:alert(1)',
+            domain: 'bad',
+          },
+        ],
+        searchQueries: ['سوق النظارات مصر'],
         createdAt: 2000,
       },
     ],
@@ -85,6 +98,9 @@ test('assistantStorage: يحفظ المحادثة والمسودات والإج�
 
   assert.equal(loaded.messages.length, 2);
   assert.equal(loaded.messages[0].text, 'جهزلي رسالة لأحمد');
+  assert.equal(loaded.messages[1].sources?.length, 1);
+  assert.equal(loaded.messages[1].sources?.[0]?.url, 'https://example.com/optics-report');
+  assert.deepEqual(loaded.messages[1].searchQueries, ['سوق النظارات مصر']);
   assert.equal(loaded.draftEdits['wa:m2:0'], 'أهلاً يا أحمد نظارتك جاهزة اليوم');
   assert.equal(loaded.executedActions['act:m2:0'], true);
   assert.equal(loaded.executedResults['act:m2:0']?.id, 'cust_1');
