@@ -172,6 +172,102 @@ export const Header: React.FC<HeaderProps> = ({
       : activePage === 'prices'
       ? { label: 'إضافة صنف', run: () => window.dispatchEvent(new Event('mido:add-price-item')) }
       : null;
+  const hasPageAction = Boolean(pageAction);
+  const brandRef = useRef<HTMLAnchorElement | null>(null);
+  const brandAnimRef = useRef<Animation | null>(null);
+  const prevBrandLayoutRef = useRef<{ left: number; hasAction: boolean } | null>(null);
+
+  useLayoutEffect(() => {
+    const el = brandRef.current;
+    if (!el) return;
+
+    const prev = prevBrandLayoutRef.current;
+    if (!prev) {
+      prevBrandLayoutRef.current = {
+        left: el.getBoundingClientRect().left,
+        hasAction: hasPageAction,
+      };
+      return;
+    }
+
+    if (prev.hasAction === hasPageAction) {
+      if (!brandAnimRef.current) {
+        prevBrandLayoutRef.current = {
+          left: el.getBoundingClientRect().left,
+          hasAction: hasPageAction,
+        };
+      }
+      return;
+    }
+
+    let currentOffsetX = 0;
+    if (brandAnimRef.current) {
+      const transform = getComputedStyle(el).transform;
+      if (transform && transform !== 'none' && typeof DOMMatrix !== 'undefined') {
+        currentOffsetX = new DOMMatrix(transform).m41;
+      }
+      brandAnimRef.current.cancel();
+      brandAnimRef.current = null;
+    }
+
+    const nextLeft = el.getBoundingClientRect().left;
+    const visualPrevLeft = prev.left + currentOffsetX;
+    const dx = visualPrevLeft - nextLeft;
+    prevBrandLayoutRef.current = { left: nextLeft, hasAction: hasPageAction };
+
+    if (
+      Math.abs(dx) < 2 ||
+      typeof window === 'undefined' ||
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return;
+    }
+
+    const anim = el.animate(
+      [
+        { transform: `translate3d(${dx.toFixed(1)}px, 0, 0) scale(0.96)` },
+        { transform: `translate3d(${(-dx * 0.045).toFixed(1)}px, 0, 0) scale(1.03)`, offset: 0.68 },
+        { transform: 'translate3d(0px, 0, 0) scale(1)' },
+      ],
+      {
+        duration: 480,
+        easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+      },
+    );
+    brandAnimRef.current = anim;
+    anim.onfinish = () => {
+      if (brandAnimRef.current === anim) {
+        brandAnimRef.current = null;
+        if (brandRef.current) {
+          prevBrandLayoutRef.current = {
+            left: brandRef.current.getBoundingClientRect().left,
+            hasAction: hasPageAction,
+          };
+        }
+      }
+    };
+  }, [hasPageAction, shopName]);
+
+  useEffect(() => {
+    const syncBrandRect = () => {
+      if (!brandRef.current || brandAnimRef.current) return;
+      prevBrandLayoutRef.current = {
+        left: brandRef.current.getBoundingClientRect().left,
+        hasAction: hasPageAction,
+      };
+    };
+    window.addEventListener('resize', syncBrandRect);
+    return () => {
+      window.removeEventListener('resize', syncBrandRect);
+    };
+  }, [hasPageAction]);
+
+  useEffect(() => {
+    return () => {
+      brandAnimRef.current?.cancel();
+    };
+  }, []);
+
   const barItems = barIds.flatMap((id) => ALL_NAV_ITEMS.filter((item) => item.id === id));
   const menuItems = ALL_NAV_ITEMS.filter((item) => !barIds.includes(item.id));
   const activeMenuItem = menuItems.find((item) => item.id === activePage) ?? null;
@@ -380,12 +476,13 @@ export const Header: React.FC<HeaderProps> = ({
         >
           {/* Zone 1: Brand Wordmark */}
           <a
+            ref={brandRef}
             href="#customers"
             onClick={(e) => {
               e.preventDefault();
               handleSelectPage('customers');
             }}
-            className="flex items-center gap-2 text-base sm:text-lg lg:text-xl font-extrabold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0"
+            className="flex items-center gap-2 text-base sm:text-lg lg:text-xl font-extrabold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0 will-change-transform"
           >
             <span className="lg-gold-glass w-9 h-9 rounded-full bg-gradient-to-br from-[#e8cf8b] via-[#c9a24b] to-[#a8832f] text-white grid place-items-center shadow-sm">
               <Glasses className="w-5 h-5" />
@@ -583,9 +680,10 @@ export const Header: React.FC<HeaderProps> = ({
           >
             {pageAction && (
             <button
+              key={pageAction.label}
               type="button"
               onClick={(e) => pageAction.run(e.currentTarget)}
-              className="lg-gold-glass min-h-[40px] px-3.5 sm:px-4 py-2 rounded-full bg-gradient-to-br from-[#d9b65c] to-[#a8832f] hover:from-[#e3c26e] hover:to-[#977427] text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 shadow-sm transition-all active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
+              className="lg-reveal-inline lg-gold-glass min-h-[40px] px-3.5 sm:px-4 py-2 rounded-full bg-gradient-to-br from-[#d9b65c] to-[#a8832f] hover:from-[#e3c26e] hover:to-[#977427] text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 shadow-sm transition-all active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>{pageAction.label}</span>
