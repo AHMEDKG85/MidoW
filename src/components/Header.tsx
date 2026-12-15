@@ -25,6 +25,7 @@ interface HeaderProps {
   activePage: AppPage;
   onNavigate: (page: NavPage) => void;
   onAddCustomer: (triggerEl?: HTMLElement | null) => void;
+  onAddRepair?: () => void;
   shopName: string;
   syncIssuesCount?: number;
   unreadReviewsCount?: number;
@@ -116,7 +117,6 @@ const CORE_PAGES: NavPage[] = ['customers', 'orders'];
 const MAX_PINNED = 2;
 const DEFAULT_BAR: NavPage[] = ['customers', 'orders', 'repairs'];
 const BAR_STORAGE_KEY = 'mido_bar_pages';
-const LONG_PRESS_MS = 450;
 
 function loadBar(): NavPage[] {
   try {
@@ -137,6 +137,7 @@ export const Header: React.FC<HeaderProps> = ({
   activePage,
   onNavigate,
   onAddCustomer,
+  onAddRepair,
   shopName,
   syncIssuesCount = 0,
   unreadReviewsCount = 0,
@@ -154,16 +155,73 @@ export const Header: React.FC<HeaderProps> = ({
   const menuRendered = menuOpen || menuClosing;
 
   const [barIds, setBarIds] = useState<NavPage[]>(loadBar);
+  const togglePinned = (id: NavPage) => {
+    const next = barIds.includes(id) ? barIds.filter((x) => x !== id) : [...barIds, id];
+    setBarIds(next);
+    try {
+      localStorage.setItem(BAR_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // التخزين غير متاح
+    }
+  };
+  const pageAction =
+    activePage === 'customers'
+      ? { label: 'إضافة عميل', run: (el: HTMLElement) => onAddCustomer(el) }
+      : activePage === 'repairs' && onAddRepair
+      ? { label: 'إضافة تصليح', run: () => onAddRepair() }
+      : activePage === 'prices'
+      ? { label: 'إضافة صنف', run: () => window.dispatchEvent(new Event('mido:add-price-item')) }
+      : null;
   const barItems = barIds.flatMap((id) => ALL_NAV_ITEMS.filter((item) => item.id === id));
   const menuItems = ALL_NAV_ITEMS.filter((item) => !barIds.includes(item.id));
   const activeMenuItem = menuItems.find((item) => item.id === activePage) ?? null;
   const slotCount = barItems.length + 1;
   const thumbIndex = menuOpen || activeMenuItem ? barItems.length : barIds.indexOf(activePage as NavPage);
 
-  // الضغط المطوّل لا ينقل الصفحات ولا يفتح رسالة
-  const longPressProps = (_item: NavItemDef) => ({
+  // ضغطة مطوّلة تنقل الصفحة مباشرة بين الشريط والقائمة، بدون رسالة
+  const pressTimerRef = useRef<number | null>(null);
+  const longPressedRef = useRef(false);
+  const longPressProps = (item: NavItemDef) => ({
     draggable: false,
     onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
+    onClickCapture: (e: React.MouseEvent) => {
+      if (!longPressedRef.current) return;
+      longPressedRef.current = false;
+      e.preventDefault();
+      e.stopPropagation();
+    },
+    onPointerDown: (e: React.PointerEvent) => {
+      longPressedRef.current = false;
+      if (e.button !== 0 || CORE_PAGES.includes(item.id)) return;
+      const { clientX, clientY } = e;
+      const cancel = () => {
+        if (pressTimerRef.current !== null) window.clearTimeout(pressTimerRef.current);
+        pressTimerRef.current = null;
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', cancel);
+        window.removeEventListener('pointercancel', cancel);
+      };
+      // السحب يلغي الضغطة المطوّلة، فسحب الفقاعة لا ينقل شيئًا
+      const move = (ev: PointerEvent) => {
+        if (Math.hypot(ev.clientX - clientX, ev.clientY - clientY) > 8) cancel();
+      };
+      if (pressTimerRef.current !== null) window.clearTimeout(pressTimerRef.current);
+      pressTimerRef.current = window.setTimeout(() => {
+        cancel();
+        longPressedRef.current = true;
+        const full = !barIds.includes(item.id) && barIds.filter((id) => !CORE_PAGES.includes(id)).length >= MAX_PINNED;
+        if (full) {
+          navigator.vibrate?.([30, 60, 30]);
+          return;
+        }
+        navigator.vibrate?.(30);
+        closeMenu();
+        togglePinned(item.id);
+      }, 700);
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', cancel);
+      window.addEventListener('pointercancel', cancel);
+    },
   });
 
   const getActiveTriggerBtn = () => {
@@ -511,16 +569,18 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
           </div>
 
-          {/* Zone 3: Single Primary Action CTA */}
-          <div className="shrink-0">
+          {/* زر الإضافة يتغير حسب الصفحة، ويختفي في الصفحات التي ليس لها إضافة */}
+          <div className="shrink-0 min-h-[40px] md:min-w-[140px] flex justify-end">
+            {pageAction && (
             <button
               type="button"
-              onClick={(e) => onAddCustomer(e.currentTarget)}
+              onClick={(e) => pageAction.run(e.currentTarget)}
               className="lg-gold-glass min-h-[40px] px-3.5 sm:px-4 py-2 rounded-full bg-gradient-to-br from-[#d9b65c] to-[#a8832f] hover:from-[#e3c26e] hover:to-[#977427] text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 shadow-sm transition-all active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
-              <span>إضافة عميل</span>
+              <span>{pageAction.label}</span>
             </button>
+            )}
           </div>
         </div>
       </header>
