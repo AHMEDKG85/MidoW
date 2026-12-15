@@ -786,6 +786,7 @@ export function useOpticsStore() {
   const quotaPausedRef = useRef(false);
   const quotaWarnedRef = useRef(false);
   const unavailableWarnedRef = useRef(false);
+  const recentFailedCustomerRetryAtRef = useRef<Map<string, number>>(new Map());
 
   const customersRef = useRef<CustomerRecord[]>(customers);
   const pendingOpsRef = useRef<PendingSyncOp[]>(pendingOps);
@@ -1291,9 +1292,35 @@ export function useOpticsStore() {
             await updateDoc(targetTrackRef, payloads.trackUpdatePayload);
           } catch (updErr) {
             if (isFirestorePermissionDeniedError(updErr)) {
-              // Legacy track doc may have mismatched fields; recreate cleanly for the verified owner
-              await deleteDoc(targetTrackRef).catch(() => {});
-              await setDoc(targetTrackRef, payloads.trackCreatePayload);
+              let recoveredWithCustomPin = false;
+              try {
+                const serverTrackSnap = await getDocFromServer(targetTrackRef);
+                const serverTrackData = serverTrackSnap.exists()
+                  ? (serverTrackSnap.data() as Record<string, unknown>)
+                  : undefined;
+                if (
+                  serverTrackData &&
+                  serverTrackData.ownerId === uid &&
+                  serverTrackData.pinCustomSet === true &&
+                  isValidPinHashFormat(serverTrackData.pinHash)
+                ) {
+                  const preservePayloads = buildCustomerPayloads(
+                    recForPayloads,
+                    targetId,
+                    targetTok,
+                    true
+                  );
+                  await updateDoc(targetTrackRef, preservePayloads.trackUpdatePayload);
+                  recoveredWithCustomPin = true;
+                }
+              } catch {
+                // Fall through to clean recreate if server probe/update fails
+              }
+              if (!recoveredWithCustomPin) {
+                // Legacy track doc may have mismatched fields; recreate cleanly for the verified owner
+                await deleteDoc(targetTrackRef).catch(() => {});
+                await setDoc(targetTrackRef, payloads.trackCreatePayload);
+              }
             } else {
               throw updErr;
             }
@@ -1339,7 +1366,12 @@ export function useOpticsStore() {
               await recoveryBatch.commit();
             } catch {
               await setDoc(freshCustRef, freshPayloads.createPayload);
-              await setDoc(freshTrackRef, freshPayloads.trackCreatePayload);
+              try {
+                await setDoc(freshTrackRef, freshPayloads.trackCreatePayload);
+              } catch (trackErr) {
+                await deleteDoc(freshCustRef).catch(() => {});
+                throw trackErr;
+              }
             }
           },
           deleteBrokenOwnedCustomer: async (oldId, oldTok) => {
@@ -2049,8 +2081,11 @@ export function useOpticsStore() {
   }, []);
 
   // Flush queued offline/pre-login ops when authenticated & online
-  const flushPendingOps = useCallback(async () => {
+  const flushPendingOps = useCallback(async (options?: { force?: boolean }) => {
     if (!user || !user.emailVerified || !isOnline || isFlushing.current || quotaPausedRef.current) return;
+    if (options?.force) {
+      recentFailedCustomerRetryAtRef.current.clear();
+    }
     if (
       pendingOps.length === 0 &&
       pendingProfileOps.length === 0 &&
@@ -2132,12 +2167,17 @@ export function useOpticsStore() {
     };
 
     try {
+      const nowMs = Date.now();
       const opsToRun = [...pendingOpsRef.current];
       const doneCustomerIds = new Set<string>();
       const rekeyedCustomers = new Map<string, CustomerRecord>();
       for (const op of opsToRun) {
         if (quotaHit) break;
         if (inFlightCustomerUpsertsRef.current.has(op.customerId)) {
+          continue;
+        }
+        const lastFailedAt = recentFailedCustomerRetryAtRef.current.get(op.customerId);
+        if (!options?.force && typeof lastFailedAt === 'number' && nowMs - lastFailedAt < 15_000) {
           continue;
         }
         if (shouldDropForeignMigrationOp(op.id, op.record?.ownerId, user.uid)) {
@@ -2153,6 +2193,7 @@ export function useOpticsStore() {
               settingsRef.current.shopName,
               { isAutoMigration: op.id.startsWith('migrate_') }
             );
+            recentFailedCustomerRetryAtRef.current.delete(op.customerId);
             if (!committed && op.id.startsWith('migrate_')) {
               droppedStaleCrossAccountCount += 1;
             } else if (committed && (committed.id !== op.record.id || committed.tok !== op.record.tok)) {
@@ -2176,9 +2217,11 @@ export function useOpticsStore() {
             }
           } else if (op.type === 'delete') {
             await commitDeleteToFirestore(op.customerId, op.tok);
+            recentFailedCustomerRetryAtRef.current.delete(op.customerId);
           }
           doneCustomerIds.add(op.id);
         } catch (err) {
+          recentFailedCustomerRetryAtRef.current.set(op.customerId, Date.now());
           recordOpFailure(
             op.id,
             err,
@@ -3268,9 +3311,11 @@ export function useOpticsStore() {
                   committedAtMs: Date.now(),
                 });
               }
+              recentFailedCustomerRetryAtRef.current.delete(record.id);
               markSyncSuccess();
             } catch (err) {
               if (!shouldSkipSupersededCommit(customerSeqRef.current.get(record.id), nextSeq)) {
+                recentFailedCustomerRetryAtRef.current.set(record.id, Date.now());
                 setSyncError(err instanceof Error ? err.message : 'تعذر المزامنة');
                 appendSyncErrorLog({
                   source: 'firestore',
@@ -5483,6 +5528,7 @@ export function useOpticsStore() {
 
   useEffect(() => {
     if (isOnline) {
+      recentFailedCustomerRetryAtRef.current.clear();
       void checkCloudConnection();
     }
   }, [isOnline, checkCloudConnection]);
@@ -5495,7 +5541,7 @@ export function useOpticsStore() {
     if (user && user.emailVerified && !quotaPausedRef.current) {
       await loadSecondaryCollections(user.uid);
     }
-    await flushPendingOps();
+    await flushPendingOps({ force: true });
   }, [checkCloudConnection, flushPendingOps, loadSecondaryCollections, user]);
 
   const clearSyncErrorLogs = useCallback(() => {
