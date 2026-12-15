@@ -1,14 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Download,
   Edit3,
   Eye,
   Plus,
   Printer,
-  Search,
   Send,
   Trash2,
-  Upload,
   Wrench,
 } from 'lucide-react';
 import { REPAIR_STAGES, RepairRecord } from '../types/optics';
@@ -17,11 +14,6 @@ import {
   filterRepairs,
   formatArabicDateTime,
 } from '../utils/optics';
-import {
-  extractRepairBackupRecords,
-  parseBackupJsonText,
-  readUploadedTextFile,
-} from '../utils/customerBackup';
 
 interface RepairsPageProps {
   repairs: RepairRecord[];
@@ -31,7 +23,6 @@ interface RepairsPageProps {
   onChangeStage: (repairId: string, nextStage: number) => void;
   onOpenRepairFollowUp: (repair: RepairRecord) => void;
   onOpenInvoice: (repair: RepairRecord) => void;
-  onImportRepairs: (rawList: unknown[]) => number;
   onLoadSampleRepairs: () => number;
   onToast: (msg: string) => void;
 }
@@ -44,7 +35,6 @@ export const RepairsPage: React.FC<RepairsPageProps> = ({
   onChangeStage,
   onOpenRepairFollowUp,
   onOpenInvoice,
-  onImportRepairs,
   onLoadSampleRepairs,
   onToast,
 }) => {
@@ -58,44 +48,6 @@ export const RepairsPage: React.FC<RepairsPageProps> = ({
   }, [armedDeleteId]);
 
   const filtered = filterRepairs(repairs, query);
-
-  const handleExport = () => {
-    const blob = new Blob([JSON.stringify(repairs, null, 2)], {
-      type: 'application/json',
-    });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `mido-optics-repairs-${new Date().toISOString().slice(0, 10)}.json`;
-    link.click();
-    URL.revokeObjectURL(url);
-    onToast('تم حفظ نسخة احتياطية للتصليحات بنجاح');
-  };
-
-  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const input = e.currentTarget;
-    const file = input.files?.[0];
-    if (!file) return;
-    try {
-      const rawText = await readUploadedTextFile(file);
-      const parsed = parseBackupJsonText(rawText);
-      const records = extractRepairBackupRecords(parsed);
-      if (!records) {
-        onToast('صيغة الملف غير صالحة');
-        return;
-      }
-      const count = onImportRepairs(records);
-      onToast(
-        count > 0
-          ? `تم استرجاع ${count} سجل تصليح ومزامنتهم`
-          : 'لم يتم العثور على سجلات تصليح صالحة'
-      );
-    } catch {
-      onToast('تعذر قراءة الملف');
-    } finally {
-      input.value = '';
-    }
-  };
 
   const handleDeleteClick = (id: string) => {
     if (armedDeleteId === id) {
@@ -112,46 +64,14 @@ export const RepairsPage: React.FC<RepairsPageProps> = ({
       {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative flex-1 min-w-[220px]">
-          <Search className="w-4 h-4 text-[#c9a24b] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="بحث بالاسم، الواتساب، نوع النظارة، اللحام أو المندوب..."
             aria-label="بحث في التصليحات"
-            className="w-full min-h-[44px] pr-10 pl-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-[#c9a24b]"
+            className="lg-glass w-full min-h-[44px] pr-10 pl-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-[#c9a24b]"
           />
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap">
-          <button
-            type="button"
-            onClick={onAddRepair}
-            className="min-h-[44px] px-4 py-2 rounded-xl bg-gradient-to-br from-[#d9b65c] to-[#a8832f] hover:from-[#e3c26e] hover:to-[#977427] text-white text-sm font-bold inline-flex items-center gap-1.5 shadow-sm transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap"
-          >
-            <Plus className="w-4 h-4" />
-            <span>إضافة تصليح</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleExport}
-            className="min-h-[44px] px-3.5 py-2 rounded-xl bg-white dark:bg-[#15232f] border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-[#c9a24b] text-sm font-medium inline-flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <Download className="w-4 h-4 text-[#c9a24b]" />
-            <span>حفظ نسخة</span>
-          </button>
-
-          <label className="min-h-[44px] px-3.5 py-2 rounded-xl bg-white dark:bg-[#15232f] border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-[#c9a24b] text-sm font-medium inline-flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer whitespace-nowrap">
-            <Upload className="w-4 h-4 text-[#c9a24b]" />
-            <span>استرجاع</span>
-            <input
-              type="file"
-              accept=".json,.txt,application/json,text/plain,application/octet-stream"
-              onChange={(e) => void handleImportFile(e)}
-              className="sr-only"
-            />
-          </label>
         </div>
       </div>
 

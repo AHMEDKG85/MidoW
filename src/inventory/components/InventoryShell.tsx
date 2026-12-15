@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Archive,
@@ -40,6 +40,7 @@ import { ProductFormModal } from './ProductFormModal';
 import { ProductsView } from './ProductsView';
 import { ReportsView } from './ReportsView';
 import { BackupView, SettingsView, TrashView } from './TrashBackupSettingsViews';
+import { attachLens } from '../../components/lensEffect';
 
 interface InventoryShellProps {
   store: InventoryStore;
@@ -76,6 +77,105 @@ export const InventoryShell: React.FC<InventoryShellProps> = ({
   const [recentlyCreatedVariants, setRecentlyCreatedVariants] = useState<InvVariant[]>([]);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const navRef = useRef<HTMLElement | null>(null);
+  const navThumbRef = useRef<HTMLSpanElement | null>(null);
+  const navBtnRefs = useRef<Partial<Record<InvSectionTab, HTMLButtonElement | null>>>({});
+  const prevNavTabRef = useRef<InvSectionTab>(activeTab);
+  const pressTimerRef = useRef<number | null>(null);
+  const [thumbRect, setThumbRect] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null>(null);
+
+  const measureNavThumb = useCallback(() => {
+    const nav = navRef.current;
+    const btn = navBtnRefs.current[activeTab];
+    if (!nav || !btn) return;
+    if (btn.offsetParent === nav) {
+      setThumbRect({
+        left: btn.offsetLeft,
+        top: btn.offsetTop,
+        width: btn.offsetWidth,
+        height: btn.offsetHeight,
+      });
+      return;
+    }
+    const navRect = nav.getBoundingClientRect();
+    const btnRect = btn.getBoundingClientRect();
+    setThumbRect({
+      left: btnRect.left - navRect.left + nav.scrollLeft,
+      top: btnRect.top - navRect.top + nav.scrollTop,
+      width: btnRect.width,
+      height: btnRect.height,
+    });
+  }, [activeTab]);
+
+  useEffect(() => {
+    return navThumbRef.current ? attachLens(navThumbRef.current) : undefined;
+  }, []);
+
+  useLayoutEffect(() => {
+    measureNavThumb();
+  }, [measureNavThumb, lang, store.lowStockAlerts.length]);
+
+  useEffect(() => {
+    const nav = navRef.current;
+    if (!nav) return;
+    const ro =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => measureNavThumb())
+        : null;
+    ro?.observe(nav);
+    window.addEventListener('resize', measureNavThumb);
+    document.fonts?.ready?.then(() => measureNavThumb()).catch(() => {});
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', measureNavThumb);
+    };
+  }, [measureNavThumb]);
+
+  useEffect(() => {
+    const btn = navBtnRefs.current[activeTab];
+    const thumb = navThumbRef.current;
+    const changed = prevNavTabRef.current !== activeTab;
+    prevNavTabRef.current = activeTab;
+    if (!changed) return;
+    if (pressTimerRef.current !== null) {
+      window.clearTimeout(pressTimerRef.current);
+      pressTimerRef.current = null;
+    }
+    if (btn && typeof btn.scrollIntoView === 'function') {
+      btn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    }
+    if (!thumb) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
+    thumb.classList.add('is-lens');
+    const anim = thumb.animate(
+      [
+        { transform: 'scale(1)' },
+        { transform: 'scale(1.22, 1.32)', offset: 0.3 },
+        { transform: 'scale(.96, .98)', offset: 0.78 },
+        { transform: 'scale(1)' },
+      ],
+      { duration: 520, easing: 'ease-out' },
+    );
+    anim.onfinish = () => thumb.classList.remove('is-lens');
+    return () => {
+      anim.cancel();
+      thumb.classList.remove('is-lens');
+    };
+  }, [activeTab]);
+
+  useEffect(() => {
+    return () => {
+      if (pressTimerRef.current !== null) {
+        window.clearTimeout(pressTimerRef.current);
+      }
+    };
+  }, []);
 
   const totalQty = store.activeBranchVariants.reduce((sum, v) => sum + v.qty, 0);
   const outOfStockCount = store.activeBranchVariants.filter((v) => v.qty <= 0).length;
@@ -287,34 +387,81 @@ export const InventoryShell: React.FC<InventoryShellProps> = ({
 
         {/* Navigation Tabs */}
         <nav
+          ref={navRef}
           aria-label={lang === 'en' ? 'Inventory Navigation' : 'أقسام المخزون'}
-          className="flex items-center gap-1.5 overflow-x-auto sm:overflow-visible sm:flex-wrap pt-1 pb-0.5"
+          className="lg-inv-nav flex items-center gap-0.5 overflow-x-auto mt-1"
+          onPointerDown={(e) => {
+            if (!(e.target as HTMLElement).closest('button')) return;
+            const thumb = navThumbRef.current;
+            if (!thumb || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+            if (pressTimerRef.current !== null) {
+              window.clearTimeout(pressTimerRef.current);
+              pressTimerRef.current = null;
+            }
+            thumb.classList.add('is-lens', 'is-pressed');
+          }}
+          onPointerUp={() => {
+            const thumb = navThumbRef.current;
+            if (!thumb) return;
+            thumb.classList.remove('is-pressed');
+            pressTimerRef.current = window.setTimeout(() => {
+              thumb.classList.remove('is-lens');
+              pressTimerRef.current = null;
+            }, 220);
+          }}
+          onPointerCancel={() => {
+            if (pressTimerRef.current !== null) {
+              window.clearTimeout(pressTimerRef.current);
+              pressTimerRef.current = null;
+            }
+            navThumbRef.current?.classList.remove('is-pressed', 'is-lens');
+          }}
         >
+          <span
+            ref={navThumbRef}
+            aria-hidden="true"
+            data-liquid-thumb="true"
+            className="lg-inv-thumb"
+            style={
+              thumbRect
+                ? {
+                    left: thumbRect.left,
+                    top: thumbRect.top,
+                    width: thumbRect.width,
+                    height: thumbRect.height,
+                  }
+                : { opacity: 0 }
+            }
+          />
           {navTabs.map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
             return (
               <button
                 key={tab.id}
+                ref={(el) => {
+                  navBtnRefs.current[tab.id] = el;
+                }}
                 type="button"
+                aria-current={active ? 'page' : undefined}
                 onClick={() => setActiveTab(tab.id)}
-                className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer border transition-colors ${
+                className={`lg-inv-btn relative flex flex-col items-center justify-center gap-0.5 min-w-[74px] h-[52px] px-3 rounded-full whitespace-nowrap shrink-0 cursor-pointer ${
                   active
-                    ? 'bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white border-[#a8832f] shadow-xs'
-                    : 'bg-white dark:bg-[#0d1722]/70 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-[#c9a24b]'
+                    ? 'text-[#a8832f] dark:text-[#e8cf8b] font-bold'
+                    : 'text-slate-500 dark:text-slate-400 font-medium'
                 }`}
               >
-                <Icon className="w-3.5 h-3.5 shrink-0" />
-                <span>{tab.label}</span>
-                {tab.badge !== undefined && (
-                  <span
-                    className={`min-w-[18px] h-[18px] px-1 rounded-md text-[10px] font-extrabold inline-flex items-center justify-center tabular-nums ${
-                      active ? 'bg-white/25 text-white' : 'bg-amber-600 text-white'
-                    }`}
-                  >
-                    {tab.badge}
-                  </span>
-                )}
+                <span className="relative inline-flex">
+                  <Icon className="w-[20px] h-[20px] shrink-0" />
+                  {tab.badge !== undefined && (
+                    <span className="absolute -top-1.5 -right-3.5 min-w-[15px] h-[15px] px-1 rounded-md bg-amber-600 text-white text-[9px] font-extrabold inline-flex items-center justify-center tabular-nums">
+                      {tab.badge}
+                    </span>
+                  )}
+                </span>
+                <span className="text-[10px] leading-tight whitespace-nowrap">
+                  {tab.label}
+                </span>
               </button>
             );
           })}

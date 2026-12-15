@@ -468,3 +468,122 @@
 
 /* الضغط على الأزرار لا يحدد النص ولا يفتح قائمة النسخ */
 button, [role="button"], .lg-actions > label { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+
+/* شريط أقسام المخزون: نفس خامة وشكل الشريط السفلي (Footer) iOS 26 Liquid Glass */
+@media screen {
+  .lg-inv-nav {
+    position: relative;
+    height: 64px;
+    padding: 5px;
+    border-radius: 999px;
+    border: 1px solid rgba(255,255,255,.82);
+    background: linear-gradient(180deg, rgba(255,255,255,.36), rgba(255,255,255,.15) 55%, rgba(255,255,255,.26));
+    box-shadow:
+      inset 0 1.5px 1.5px rgba(255,255,255,.86),
+      inset 0 -1.5px 2px rgba(255,255,255,.36),
+      inset 6px 0 14px -6px rgba(95,180,255,.28),
+      inset -6px 0 14px -6px rgba(255,190,115,.22),
+      0 14px 36px -10px rgba(20,40,80,.28);
+    -webkit-backdrop-filter: blur(7px) saturate(210%) brightness(1.08);
+    backdrop-filter: blur(7px) saturate(210%) brightness(1.08);
+    touch-action: pan-x;
+    scrollbar-width: none;
+  }
+  .lg-inv-nav::-webkit-scrollbar { display: none; }
+  :root.dark .lg-inv-nav {
+    background: linear-gradient(180deg, rgba(255,255,255,.10), rgba(10,18,34,.18) 54%, rgba(255,255,255,.06));
+    border-color: rgba(255,255,255,.28);
+    box-shadow:
+      inset 0 1.5px 1.5px rgba(255,255,255,.36),
+      inset 0 -1.5px 2px rgba(255,255,255,.14),
+      inset 6px 0 14px -6px rgba(100,185,255,.30),
+      inset -6px 0 14px -6px rgba(255,190,115,.24),
+      0 16px 40px -10px rgba(0,0,0,.62);
+    -webkit-backdrop-filter: blur(7px) saturate(200%) brightness(1.14);
+    backdrop-filter: blur(7px) saturate(200%) brightness(1.14);
+  }
+
+  .lg-inv-nav > button.lg-inv-btn {
+    position: relative;
+    z-index: 1;
+    border: 0 !important;
+    border-radius: 999px !important;
+    background: transparent !important;
+    background-image: none !important;
+    box-shadow: none !important;
+    text-shadow: 0 1px 3px rgba(255,255,255,.6);
+    touch-action: pan-x;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    transition: transform .3s var(--lg-spring), color .2s ease;
+  }
+  :root.dark .lg-inv-nav > button.lg-inv-btn {
+    text-shadow: 0 1px 6px rgba(0,0,0,.78);
+  }
+  :root.dark .lg-inv-nav > button.lg-inv-btn:not([aria-current="page"]) {
+    color: rgba(226,236,252,.88);
+  }
+  .lg-inv-nav > button.lg-inv-btn .lucide {
+    transition: transform .35s var(--lg-spring), fill .25s;
+  }
+  .lg-inv-nav > button.lg-inv-btn[aria-current="page"] .lucide {
+    transform: scale(1.14);
+    fill: color-mix(in srgb, currentColor 28%, transparent);
+  }
+
+  .lg-inv-thumb {
+    position: absolute;
+    z-index: 0;
+    border-radius: 999px;
+    pointer-events: none;
+    background: linear-gradient(180deg, rgba(255,255,255,.68), rgba(255,255,255,.28) 60%, rgba(255,255,255,.42));
+    border: 1px solid rgba(255,255,255,.85);
+    box-shadow:
+      inset 0 1px 1.5px rgba(255,255,255,.95),
+      inset 0 -1px 1px rgba(255,255,255,.35),
+      0 4px 12px -6px rgba(20,40,80,.24);
+    transition:
+      left .45s var(--lg-spring),
+      top .45s var(--lg-spring),
+      width .45s var(--lg-spring),
+      height .45s var(--lg-spring),
+      transform .2s ease-out;
+    will-change: left, top, width, height, transform;
+  }
+  :root.dark .lg-inv-thumb {
+    background: linear-gradient(180deg, rgba(255,255,255,.18), rgba(255,255,255,.05) 55%, rgba(255,255,255,.11));
+    border-color: rgba(255,255,255,.28);
+    box-shadow:
+      inset 0 1px 1px rgba(255,255,255,.42),
+      inset 0 -1px 1px rgba(255,255,255,.12),
+      0 6px 16px -8px rgba(0,0,0,.5);
+  }
+  .lg-inv-thumb.is-lens {
+    z-index: 2;
+    background: rgba(255,255,255,.08) !important;
+    border: 1px solid rgba(255,255,255,.55) !important;
+    box-shadow:
+      inset 0 0 14px rgba(255,255,255,.32),
+      inset 3px 0 7px rgba(105,185,255,.45),
+      inset -3px 0 7px rgba(255,185,110,.38),
+      0 12px 28px -8px rgba(0,0,0,.48);
+    -webkit-backdrop-filter: brightness(1.18) saturate(160%);
+    backdrop-filter: brightness(1.18) saturate(160%);
+  }
+  .lg-inv-thumb.is-pressed {
+    transform: scale(1.22, 1.38);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .lg-inv-thumb, .lg-inv-nav > button.lg-inv-btn, .lg-inv-nav > button.lg-inv-btn .lucide {
+      transition: none !important;
+    }
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    .lg-inv-nav, :root.dark .lg-inv-nav {
+      background: var(--lg-bg);
+    }
+  }
+}
+

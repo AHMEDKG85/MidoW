@@ -35,6 +35,8 @@ export function attachLens(thumb: HTMLElement): () => void {
     view.appendChild(copy);
 
     thumb.appendChild(view);
+    copy.scrollLeft = bar.scrollLeft;
+    copy.scrollTop = bar.scrollTop;
     thumb.classList.add('has-lens');
 
     const zoom = 1.24;
