@@ -3,6 +3,7 @@ import { onAuthStateChanged, User } from 'firebase/auth';
 import {
   getDoc,
   getDocs,
+  getDocsFromCache,
   limit,
   onSnapshot,
   orderBy,
@@ -15,11 +16,16 @@ import {
   auth,
   db,
   handleFirestoreError,
+  isFirestoreQuotaCooldownActive,
   isFirestoreQuotaError,
   isFirestoreUnavailableError,
+  markFirestoreQuotaExceeded,
   OperationType,
 } from '../../lib/firebase';
-import { isFirestorePermissionDeniedError } from '../../utils/firestoreWriteGuard';
+import {
+  isFirestorePermissionDeniedError,
+  shouldFetchSecondaryFromServer,
+} from '../../utils/firestoreWriteGuard';
 import {
   ALL_BRANCHES_ID,
   CreateModelWithVariantsInput,
@@ -105,6 +111,7 @@ import { buildModelSearchText, normalizeSearchText, normalizeSku, toFirestoreSaf
 const LOCAL_STATE_KEY = 'mido_inv_local_state_v1';
 const ACTIVE_BRANCH_KEY = 'mido_inv_active_branch_v1';
 const BROADCAST_CHANNEL_NAME = 'mido_inventory_sync_v1';
+const INV_SECONDARY_SYNC_KEY_PREFIX = 'mido_inv_secondary_sync_at_v1_';
 
 interface LocalInventoryState {
   branches: InvBranch[];
@@ -373,6 +380,7 @@ export function useInventoryStore(source: InvSource) {
     };
 
     const pauseCloudForQuota = () => {
+      markFirestoreQuotaExceeded();
       if (quotaPausedRef.current) return;
       quotaPausedRef.current = true;
       cleanupListeners();
@@ -410,17 +418,59 @@ export function useInventoryStore(source: InvSource) {
       setSyncError(`${label}: ${msg}`);
     };
 
+    const readSecondarySyncAt = (): number => {
+      try {
+        const raw = localStorage.getItem(`${INV_SECONDARY_SYNC_KEY_PREFIX}${uid}`);
+        const num = raw ? Number(raw) : 0;
+        return Number.isFinite(num) ? num : 0;
+      } catch {
+        return 0;
+      }
+    };
+
+    const writeSecondarySyncAt = (atMs = Date.now()) => {
+      try {
+        localStorage.setItem(`${INV_SECONDARY_SYNC_KEY_PREFIX}${uid}`, String(atMs));
+      } catch {
+        // ignore storage errors
+      }
+    };
+
     const loadOneTimeCollection = async <T extends { createdAtMs?: number; startedAtMs?: number }>(
       colName: 'movements' | 'purchases' | 'counts' | 'backups',
       orderField: 'createdAtMs' | 'startedAtMs',
       maxRows: number,
-      setter: (rows: T[]) => void
+      setter: (rows: T[]) => void,
+      useCacheOnly = false
     ) => {
       if (cancelled || quotaPausedRef.current) return;
+      const orderedQ = query(invCol(colName), where('ownerId', '==', uid), orderBy(orderField, 'desc'), limit(maxRows));
+      if (useCacheOnly) {
+        try {
+          const cachedSnap = await getDocsFromCache(orderedQ);
+          if (!cancelled && !cachedSnap.empty) {
+            setter(cachedSnap.docs.map((d) => d.data() as T));
+            return;
+          }
+        } catch {
+          // try unordered cache fallback
+        }
+        try {
+          const cachedFallback = await getDocsFromCache(
+            query(invCol(colName), where('ownerId', '==', uid), limit(maxRows))
+          );
+          if (!cancelled && !cachedFallback.empty) {
+            const items = cachedFallback.docs.map((d) => d.data() as T);
+            items.sort((a, b) => ((b[orderField] as number) || 0) - ((a[orderField] as number) || 0));
+            setter(items);
+          }
+        } catch {
+          // keep initial/cached state without spending server reads
+        }
+        return;
+      }
       try {
-        const snap = await getDocs(
-          query(invCol(colName), where('ownerId', '==', uid), orderBy(orderField, 'desc'), limit(maxRows))
-        );
+        const snap = await getDocs(orderedQ);
         if (!cancelled) setter(snap.docs.map((d) => d.data() as T));
       } catch (err) {
         const code = typeof (err as { code?: unknown })?.code === 'string'
@@ -445,7 +495,11 @@ export function useInventoryStore(source: InvSource) {
     };
 
     const bootstrapCloud = async () => {
-      if (quotaPausedRef.current) return;
+      if (quotaPausedRef.current || isFirestoreQuotaCooldownActive()) {
+        quotaPausedRef.current = true;
+        setSyncError('تم تجاوز الحصة اليومية المجانية لقراءات Firestore مؤقتاً؛ يعمل المخزن محلياً.');
+        return;
+      }
 
       // 1. Probe lightweight settings doc first; abort remaining reads if daily quota is exhausted
       try {
@@ -521,17 +575,23 @@ export function useInventoryStore(source: InvSource) {
         )
       );
 
-      // 3. One-time reads for low-churn & heavy collections (avoid continuous snapshot overhead)
+      // 3. One-time reads for low-churn & heavy collections (cache-first within 20-minute TTL to preserve free daily read quota)
+      const fetchSecondaryFromServer = shouldFetchSecondaryFromServer(readSecondarySyncAt());
+      const useSecondaryCacheOnly = !fetchSecondaryFromServer;
+
       const loadBranchesOnce = async () => {
         if (cancelled || quotaPausedRef.current) return;
+        const q = query(invCol('branches'), where('ownerId', '==', uid), limit(50));
         try {
-          const snap = await getDocs(query(invCol('branches'), where('ownerId', '==', uid), limit(50)));
+          const snap = useSecondaryCacheOnly ? await getDocsFromCache(q) : await getDocs(q);
           if (cancelled) return;
           const list = snap.docs
             .map((d) => d.data() as InvBranch)
             .sort((a, b) => a.sortOrder - b.sortOrder);
-          setCloudBranches(list);
-          markSynced();
+          if (list.length > 0 || !useSecondaryCacheOnly) {
+            setCloudBranches(list);
+          }
+          if (!useSecondaryCacheOnly) markSynced();
           if (
             !snap.metadata.fromCache &&
             !quotaPausedRef.current &&
@@ -556,20 +616,23 @@ export function useInventoryStore(source: InvSource) {
             }
           }
         } catch (err) {
-          handleErr('inv_branches')(err);
+          if (!useSecondaryCacheOnly) handleErr('inv_branches')(err);
         }
       };
 
       const loadCategoriesOnce = async () => {
         if (cancelled || quotaPausedRef.current) return;
+        const q = query(invCol('categories'), where('ownerId', '==', uid), limit(100));
         try {
-          const snap = await getDocs(query(invCol('categories'), where('ownerId', '==', uid), limit(100)));
+          const snap = useSecondaryCacheOnly ? await getDocsFromCache(q) : await getDocs(q);
           if (cancelled) return;
           const list = snap.docs
             .map((d) => d.data() as InvCategory)
             .sort((a, b) => a.sortOrder - b.sortOrder);
-          setCloudCategories(list);
-          markSynced();
+          if (list.length > 0 || !useSecondaryCacheOnly) {
+            setCloudCategories(list);
+          }
+          if (!useSecondaryCacheOnly) markSynced();
           if (
             !snap.metadata.fromCache &&
             !quotaPausedRef.current &&
@@ -596,31 +659,37 @@ export function useInventoryStore(source: InvSource) {
             }
           }
         } catch (err) {
-          handleErr('inv_categories')(err);
+          if (!useSecondaryCacheOnly) handleErr('inv_categories')(err);
         }
       };
 
       const loadImagesOnce = async () => {
         if (cancelled || quotaPausedRef.current) return;
+        const q = query(invCol('images'), where('ownerId', '==', uid), limit(80));
         try {
-          const snap = await getDocs(query(invCol('images'), where('ownerId', '==', uid), limit(150)));
-          if (!cancelled) setCloudImages(snap.docs.map((d) => d.data() as InvImage));
+          const snap = useSecondaryCacheOnly ? await getDocsFromCache(q) : await getDocs(q);
+          if (!cancelled && (!snap.empty || !useSecondaryCacheOnly)) {
+            setCloudImages(snap.docs.map((d) => d.data() as InvImage));
+          }
         } catch (err) {
-          handleErr('inv_images')(err);
+          if (!useSecondaryCacheOnly) handleErr('inv_images')(err);
         }
       };
 
       await Promise.allSettled([
         loadBranchesOnce(),
         loadCategoriesOnce(),
-        loadOneTimeCollection<InvMovement>('movements', 'createdAtMs', 50, setCloudMovements),
-        loadOneTimeCollection<InvPurchase>('purchases', 'createdAtMs', 25, setCloudPurchases),
-        loadOneTimeCollection<InvCountSession>('counts', 'startedAtMs', 25, setCloudCounts),
-        loadOneTimeCollection<InvBackupRecord>('backups', 'createdAtMs', 5, setCloudBackups),
+        loadOneTimeCollection<InvMovement>('movements', 'createdAtMs', 40, setCloudMovements, useSecondaryCacheOnly),
+        loadOneTimeCollection<InvPurchase>('purchases', 'createdAtMs', 20, setCloudPurchases, useSecondaryCacheOnly),
+        loadOneTimeCollection<InvCountSession>('counts', 'startedAtMs', 20, setCloudCounts, useSecondaryCacheOnly),
+        loadOneTimeCollection<InvBackupRecord>('backups', 'createdAtMs', 3, setCloudBackups, useSecondaryCacheOnly),
       ]);
 
       if (!cancelled && !quotaPausedRef.current) {
         await loadImagesOnce();
+      }
+      if (!cancelled && !quotaPausedRef.current && fetchSecondaryFromServer) {
+        writeSecondarySyncAt(Date.now());
       }
     };
 
@@ -635,7 +704,7 @@ export function useInventoryStore(source: InvSource) {
 
   // Active counting session items listener when cloud-active
   useEffect(() => {
-    if (!isCloudActive || !userUid || !activeCountSessionId || quotaPausedRef.current) return;
+    if (!isCloudActive || !userUid || !activeCountSessionId || quotaPausedRef.current || isFirestoreQuotaCooldownActive()) return;
     const unsub = onSnapshot(
       query(invCountItemsCol(activeCountSessionId), where('ownerId', '==', userUid), limit(500)),
       (snap) => {
@@ -644,6 +713,7 @@ export function useInventoryStore(source: InvSource) {
       },
       (err) => {
         if (isFirestoreQuotaError(err)) {
+          markFirestoreQuotaExceeded();
           quotaPausedRef.current = true;
           setSyncError('تم تجاوز الحصة اليومية المجانية لقراءات Firestore مؤقتاً؛ يعمل المخزن محلياً.');
           unsub();

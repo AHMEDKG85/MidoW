@@ -7,6 +7,7 @@ import {
   getDoc,
   getDocFromServer,
   getDocs,
+  getDocsFromCache,
   limit,
   onSnapshot,
   query,
@@ -19,11 +20,14 @@ import {
 import {
   auth,
   authenticatedOperationsFetch,
+  clearFirestoreQuotaExceeded,
   db,
   handleFirestoreError,
   handleFirestoreWriteError,
+  isFirestoreQuotaCooldownActive,
   isFirestoreQuotaError,
   isFirestoreUnavailableError,
+  markFirestoreQuotaExceeded,
   OperationType,
   testConnection,
 } from '../lib/firebase';
@@ -151,6 +155,7 @@ import {
 } from '../utils/trackingSync';
 import {
   customerSyncRecordsMatch,
+  deleteOwnedEntitySafely,
   InFlightUpsertEntry,
   isFirestorePermissionDeniedError,
   mergeSnapshotWithPendingAndInFlight,
@@ -162,6 +167,7 @@ import {
   repairSyncRecordsMatch,
   resolvePublicTrackOwnership,
   shouldDropForeignMigrationOp,
+  shouldFetchSecondaryFromServer,
   shouldSkipSupersededCommit,
 } from '../utils/firestoreWriteGuard';
 import { useOnlineStatus } from './useOnlineStatus';
@@ -1445,13 +1451,23 @@ export function useOpticsStore() {
 
   const commitDeleteToFirestore = useCallback(async (customerId: string, tok?: string) => {
     const id = sanitizeId(customerId);
-    const batch = writeBatch(db);
-    batch.delete(doc(db, 'customers', id));
-    if (tok) {
-      batch.delete(doc(db, 'track', sanitizeToken(tok)));
-    }
+    const cleanTok = tok ? sanitizeToken(tok) : '';
+    const custRef = doc(db, 'customers', id);
+    const trackRef = cleanTok ? doc(db, 'track', cleanTok) : null;
     try {
-      await batch.commit();
+      await deleteOwnedEntitySafely({
+        commitBatchOrDocDelete: async () => {
+          const batch = writeBatch(db);
+          batch.delete(custRef);
+          if (trackRef) batch.delete(trackRef);
+          await batch.commit();
+        },
+        fetchPrimarySnap: () => getDoc(custRef),
+        deletePrimaryStandalone: () => deleteDoc(custRef),
+        deleteSecondaryBestEffort: trackRef ? () => deleteDoc(trackRef) : undefined,
+        uid: auth.currentUser?.uid,
+        isQuotaOrOffline: (e) => isFirestoreQuotaError(e) || isFirestoreUnavailableError(e),
+      });
       knownServerCustomerIds.current.delete(id);
     } catch (err) {
       handleFirestoreWriteError(err, OperationType.DELETE, `customers/${id}`);
@@ -1529,8 +1545,14 @@ export function useOpticsStore() {
 
   const commitCustomerProfileDeleteToFirestore = useCallback(async (profileId: string) => {
     const id = sanitizeId(profileId, 'cp').slice(0, 64);
+    const ref = doc(db, 'customerProfiles', id);
     try {
-      await deleteDoc(doc(db, 'customerProfiles', id));
+      await deleteOwnedEntitySafely({
+        commitBatchOrDocDelete: () => deleteDoc(ref),
+        fetchPrimarySnap: () => getDoc(ref),
+        uid: auth.currentUser?.uid,
+        isQuotaOrOffline: (e) => isFirestoreQuotaError(e) || isFirestoreUnavailableError(e),
+      });
       knownServerProfileIds.current.delete(id);
     } catch (err) {
       handleFirestoreWriteError(err, OperationType.DELETE, `customerProfiles/${id}`);
@@ -1603,8 +1625,14 @@ export function useOpticsStore() {
 
   const commitFamilyDeleteToFirestore = useCallback(async (familyId: string) => {
     const id = sanitizeId(familyId, 'fam').slice(0, 64);
+    const ref = doc(db, 'families', id);
     try {
-      await deleteDoc(doc(db, 'families', id));
+      await deleteOwnedEntitySafely({
+        commitBatchOrDocDelete: () => deleteDoc(ref),
+        fetchPrimarySnap: () => getDoc(ref),
+        uid: auth.currentUser?.uid,
+        isQuotaOrOffline: (e) => isFirestoreQuotaError(e) || isFirestoreUnavailableError(e),
+      });
       knownServerFamilyIds.current.delete(id);
     } catch (err) {
       handleFirestoreWriteError(err, OperationType.DELETE, `families/${id}`);
@@ -1678,8 +1706,14 @@ export function useOpticsStore() {
 
   const commitPriceDeleteToFirestore = useCallback(async (priceId: string) => {
     const id = sanitizeId(priceId, 'p');
+    const ref = doc(db, 'prices', id);
     try {
-      await deleteDoc(doc(db, 'prices', id));
+      await deleteOwnedEntitySafely({
+        commitBatchOrDocDelete: () => deleteDoc(ref),
+        fetchPrimarySnap: () => getDoc(ref),
+        uid: auth.currentUser?.uid,
+        isQuotaOrOffline: (e) => isFirestoreQuotaError(e) || isFirestoreUnavailableError(e),
+      });
       knownServerPriceIds.current.delete(id);
     } catch (err) {
       handleFirestoreWriteError(err, OperationType.DELETE, `prices/${id}`);
@@ -1913,13 +1947,23 @@ export function useOpticsStore() {
 
   const commitRepairDeleteToFirestore = useCallback(async (repairId: string, tok?: string) => {
     const id = sanitizeId(repairId, 'r');
-    const batch = writeBatch(db);
-    batch.delete(doc(db, 'repairs', id));
-    if (tok) {
-      batch.delete(doc(db, 'repairTrack', sanitizeToken(tok)));
-    }
+    const cleanTok = tok ? sanitizeToken(tok) : '';
+    const repairRef = doc(db, 'repairs', id);
+    const trackRef = cleanTok ? doc(db, 'repairTrack', cleanTok) : null;
     try {
-      await batch.commit();
+      await deleteOwnedEntitySafely({
+        commitBatchOrDocDelete: async () => {
+          const batch = writeBatch(db);
+          batch.delete(repairRef);
+          if (trackRef) batch.delete(trackRef);
+          await batch.commit();
+        },
+        fetchPrimarySnap: () => getDoc(repairRef),
+        deletePrimaryStandalone: () => deleteDoc(repairRef),
+        deleteSecondaryBestEffort: trackRef ? () => deleteDoc(trackRef) : undefined,
+        uid: auth.currentUser?.uid,
+        isQuotaOrOffline: (e) => isFirestoreQuotaError(e) || isFirestoreUnavailableError(e),
+      });
       knownServerRepairIds.current.delete(id);
     } catch (err) {
       handleFirestoreWriteError(err, OperationType.DELETE, `repairs/${id}`);
@@ -1999,8 +2043,14 @@ export function useOpticsStore() {
 
   const commitWebProductDeleteToFirestore = useCallback(async (productId: string) => {
     const id = sanitizeId(productId, 'wp');
+    const ref = doc(db, 'webProducts', id);
     try {
-      await deleteDoc(doc(db, 'webProducts', id));
+      await deleteOwnedEntitySafely({
+        commitBatchOrDocDelete: () => deleteDoc(ref),
+        fetchPrimarySnap: () => getDoc(ref),
+        uid: auth.currentUser?.uid,
+        isQuotaOrOffline: (e) => isFirestoreQuotaError(e) || isFirestoreUnavailableError(e),
+      });
       knownServerWebProductIds.current.delete(id);
     } catch (err) {
       handleFirestoreWriteError(err, OperationType.DELETE, `webProducts/${id}`);
@@ -2078,8 +2128,14 @@ export function useOpticsStore() {
 
   const commitWebOrderDeleteToFirestore = useCallback(async (orderId: string) => {
     const id = sanitizeId(orderId, 'wo');
+    const ref = doc(db, 'webOrders', id);
     try {
-      await deleteDoc(doc(db, 'webOrders', id));
+      await deleteOwnedEntitySafely({
+        commitBatchOrDocDelete: () => deleteDoc(ref),
+        fetchPrimarySnap: () => getDoc(ref),
+        uid: auth.currentUser?.uid,
+        isQuotaOrOffline: (e) => isFirestoreQuotaError(e) || isFirestoreUnavailableError(e),
+      });
       knownServerWebOrderIds.current.delete(id);
     } catch (err) {
       handleFirestoreWriteError(err, OperationType.DELETE, `webOrders/${id}`);
@@ -2093,7 +2149,7 @@ export function useOpticsStore() {
       !user.emailVerified ||
       !isOnline ||
       isFlushing.current ||
-      quotaPausedRef.current ||
+      (!options?.force && (quotaPausedRef.current || isFirestoreQuotaCooldownActive())) ||
       (!options?.force && permissionPausedRef.current)
     ) {
       return;
@@ -2559,6 +2615,7 @@ export function useOpticsStore() {
       });
       if (isFirestoreQuotaError(err)) {
         quotaPausedRef.current = true;
+        markFirestoreQuotaExceeded();
         if (!quotaWarnedRef.current) {
           quotaWarnedRef.current = true;
           console.warn(
@@ -2586,10 +2643,48 @@ export function useOpticsStore() {
   );
 
   const loadSecondaryCollections = useCallback(
-    async (uid: string, cancelledRef?: { current: boolean }) => {
-      if (quotaPausedRef.current || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+    async (
+      uid: string,
+      cancelledRef?: { current: boolean },
+      options?: { force?: boolean }
+    ) => {
+      if (
+        quotaPausedRef.current ||
+        (!options?.force && isFirestoreQuotaCooldownActive()) ||
+        (typeof navigator !== 'undefined' && !navigator.onLine)
+      ) {
         return;
       }
+
+      const secondarySyncKey = `mido_secondary_sync_at_v1_${uid}`;
+      const lastSecondaryMs = (() => {
+        try {
+          const raw = window.localStorage.getItem(secondarySyncKey);
+          return raw ? Number(raw) : null;
+        } catch {
+          return null;
+        }
+      })();
+      const shouldHitServer = shouldFetchSecondaryFromServer(lastSecondaryMs, {
+        force: options?.force,
+      });
+
+      const fetchCollectionCacheFirst = async (
+        q: ReturnType<typeof query>,
+        hasLocalMirror: boolean
+      ) => {
+        if (!shouldHitServer) {
+          try {
+            const cached = await getDocsFromCache(q);
+            if (!cached.empty || hasLocalMirror) {
+              return cached;
+            }
+          } catch {
+            // Fall through to server read if cache is unavailable
+          }
+        }
+        return getDocs(q);
+      };
 
       // Read settings first so a quota/429 failure short-circuits remaining reads immediately.
       try {
@@ -2633,8 +2728,9 @@ export function useOpticsStore() {
 
       const loadPrices = async () => {
         try {
-          const snapshot = await getDocs(
-            query(collection(db, 'prices'), where('ownerId', '==', uid), limit(300))
+          const snapshot = await fetchCollectionCacheFirst(
+            query(collection(db, 'prices'), where('ownerId', '==', uid), limit(300)),
+            readLocalPriceItems().length > 0
           );
           if (cancelledRef?.current) return;
           if (!snapshot.metadata.fromCache) {
@@ -2704,8 +2800,9 @@ export function useOpticsStore() {
 
       const loadWebProducts = async () => {
         try {
-          const snapshot = await getDocs(
-            query(collection(db, 'webProducts'), where('ownerId', '==', uid), limit(250))
+          const snapshot = await fetchCollectionCacheFirst(
+            query(collection(db, 'webProducts'), where('ownerId', '==', uid), limit(250)),
+            readLocalWebProducts().length > 0
           );
           if (cancelledRef?.current) return;
           if (!snapshot.metadata.fromCache) {
@@ -2775,8 +2872,9 @@ export function useOpticsStore() {
 
       const loadOrderFeedbacks = async () => {
         try {
-          const snapshot = await getDocs(
-            query(collection(db, 'orderFeedback'), where('ownerId', '==', uid), limit(300))
+          const snapshot = await fetchCollectionCacheFirst(
+            query(collection(db, 'orderFeedback'), where('ownerId', '==', uid), limit(300)),
+            true
           );
           if (cancelledRef?.current) return;
           const serverFeedbacks: OrderFeedbackRecord[] = [];
@@ -2813,8 +2911,9 @@ export function useOpticsStore() {
 
       const loadCustomerProfiles = async () => {
         try {
-          const snapshot = await getDocs(
-            query(collection(db, 'customerProfiles'), where('ownerId', '==', uid), limit(500))
+          const snapshot = await fetchCollectionCacheFirst(
+            query(collection(db, 'customerProfiles'), where('ownerId', '==', uid), limit(500)),
+            readLocalCustomerProfiles().length > 0
           );
           if (cancelledRef?.current) return;
           if (!snapshot.metadata.fromCache) {
@@ -2884,8 +2983,9 @@ export function useOpticsStore() {
 
       const loadFamilies = async () => {
         try {
-          const snapshot = await getDocs(
-            query(collection(db, 'families'), where('ownerId', '==', uid), limit(300))
+          const snapshot = await fetchCollectionCacheFirst(
+            query(collection(db, 'families'), where('ownerId', '==', uid), limit(300)),
+            readLocalFamilies().length > 0
           );
           if (cancelledRef?.current) return;
           if (!snapshot.metadata.fromCache) {
@@ -2960,6 +3060,13 @@ export function useOpticsStore() {
         loadCustomerProfiles(),
         loadFamilies(),
       ]);
+      if (shouldHitServer && !quotaPausedRef.current && !cancelledRef?.current) {
+        try {
+          window.localStorage.setItem(secondarySyncKey, String(Date.now()));
+        } catch {
+          // ignore storage errors
+        }
+      }
     },
     [appendSyncErrorLog, handleListenerFailure, markSyncSuccess]
   );
@@ -2977,13 +3084,32 @@ export function useOpticsStore() {
       return;
     }
 
+    if (isFirestoreQuotaCooldownActive()) {
+      quotaPausedRef.current = true;
+      return;
+    }
+
     const uid = listenerUserUid;
     const cancelledRef = { current: false };
+    let unsubCustomers = () => {};
+    let unsubRepairs = () => {};
+    let unsubWebOrders = () => {};
+    const stopAllListenersOnQuota = (err: unknown) => {
+      if (isFirestoreQuotaError(err)) {
+        try {
+          unsubCustomers();
+          unsubRepairs();
+          unsubWebOrders();
+        } catch {
+          // ignore cleanup errors
+        }
+      }
+    };
 
     const q = query(collection(db, 'customers'), where('ownerId', '==', uid), limit(500));
     let isFirstSnapshot = true;
 
-    const unsubCustomers = onSnapshot(
+    unsubCustomers = onSnapshot(
       q,
       { includeMetadataChanges: true },
       (snapshot) => {
@@ -3070,13 +3196,14 @@ export function useOpticsStore() {
       },
       (err) => {
         handleListenerFailure(err, OperationType.LIST, 'customers');
+        stopAllListenersOnQuota(err);
       }
     );
 
     const repairsQuery = query(collection(db, 'repairs'), where('ownerId', '==', uid), limit(300));
     let isFirstRepairSnapshot = true;
 
-    const unsubRepairs = onSnapshot(
+    unsubRepairs = onSnapshot(
       repairsQuery,
       { includeMetadataChanges: true },
       (snapshot) => {
@@ -3158,6 +3285,7 @@ export function useOpticsStore() {
       },
       (err) => {
         handleListenerFailure(err, OperationType.LIST, 'repairs');
+        stopAllListenersOnQuota(err);
       }
     );
 
@@ -3168,7 +3296,7 @@ export function useOpticsStore() {
     );
     let isFirstWebOrderSnapshot = true;
 
-    const unsubWebOrders = onSnapshot(
+    unsubWebOrders = onSnapshot(
       webOrdersQuery,
       (snapshot) => {
         if (!snapshot.metadata.fromCache) {
@@ -3238,6 +3366,7 @@ export function useOpticsStore() {
       },
       (err) => {
         handleListenerFailure(err, OperationType.LIST, 'webOrders');
+        stopAllListenersOnQuota(err);
       }
     );
 
@@ -5616,20 +5745,21 @@ export function useOpticsStore() {
   }, [appendSyncErrorLog, markSyncSuccess]);
 
   useEffect(() => {
-    if (isOnline) {
+    if (isOnline && !isFirestoreQuotaCooldownActive()) {
       recentFailedCustomerRetryAtRef.current.clear();
       void checkCloudConnection();
     }
   }, [isOnline, checkCloudConnection]);
 
   const manualSync = useCallback(async () => {
+    clearFirestoreQuotaExceeded();
     quotaPausedRef.current = false;
     permissionPausedRef.current = false;
     quotaWarnedRef.current = false;
     unavailableWarnedRef.current = false;
     await checkCloudConnection();
     if (user && user.emailVerified && !quotaPausedRef.current) {
-      await loadSecondaryCollections(user.uid);
+      await loadSecondaryCollections(user.uid, undefined, { force: true });
     }
     await flushPendingOps({ force: true });
   }, [checkCloudConnection, flushPendingOps, loadSecondaryCollections, user]);

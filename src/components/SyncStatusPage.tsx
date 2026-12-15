@@ -215,11 +215,14 @@ export const SyncStatusPage: React.FC<SyncStatusPageProps> = ({
     return (
       lower.includes('resource-exhausted') ||
       lower.includes('quota limit exceeded') ||
-      lower.includes('quota exceeded')
+      lower.includes('quota exceeded') ||
+      lower.includes('free daily read units') ||
+      lower.includes('free daily write units') ||
+      lower.includes('الحصة اليومية')
     );
   };
 
-  const hasActiveQuotaError = isQuotaText(syncError);
+  const hasActiveQuotaError = isQuotaText(syncError) || isQuotaText(connectionCheck.message);
   const hasLoggedQuotaError = syncErrorLogs.some(
     (log) => log.code === 'resource-exhausted' || isQuotaText(log.message)
   );

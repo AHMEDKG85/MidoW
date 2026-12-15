@@ -19,13 +19,15 @@ service cloud.firestore {
           'a3972098@gmail.com',
           'ah429034@gmail.com',
           'ahmeddres66@gmail.com',
+          'm43688481@gmail.com',
           'm64152228@gmail.com'
         ];
     }
 
     match /customers/{customerId} {
       allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid);
-      allow list, delete: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow list: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow delete: if isShopAdmin() && isValidId(customerId) && (resource == null || resource.data.ownerId == request.auth.uid);
       allow create, update: if isShopAdmin()
         && isValidId(customerId) && customerId.size() <= 64
         && request.resource.data.keys().hasOnly([
@@ -53,7 +55,8 @@ service cloud.firestore {
 
     match /customerProfiles/{profileId} {
       allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid);
-      allow list, delete: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow list: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow delete: if isShopAdmin() && isValidId(profileId) && (resource == null || resource.data.ownerId == request.auth.uid);
       allow create, update: if isShopAdmin()
         && isValidId(profileId) && profileId.size() <= 64
         && request.resource.data.keys().hasOnly(['id', 'ownerId', 'name', 'phone', 'birthday', 'familyId', 'familyRole', 'defaultRx', 'notes', 'createdAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'])
@@ -67,7 +70,8 @@ service cloud.firestore {
 
     match /families/{familyId} {
       allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid);
-      allow list, delete: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow list: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow delete: if isShopAdmin() && isValidId(familyId) && (resource == null || resource.data.ownerId == request.auth.uid);
       allow create, update: if isShopAdmin()
         && isValidId(familyId) && familyId.size() <= 64
         && request.resource.data.keys().hasOnly(['id', 'ownerId', 'name', 'primaryCustomerId', 'members', 'notes', 'createdAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'])
@@ -87,7 +91,7 @@ service cloud.firestore {
     match /track/{trackId} {
       allow get: if isValidId(trackId) && trackId.size() >= 8;
       allow list: if false;
-      allow delete: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow delete: if isShopAdmin() && isValidId(trackId) && (resource == null || resource.data.ownerId == request.auth.uid);
       allow create: if isShopAdmin()
         && isValidId(trackId) && trackId.size() >= 8 && trackId.size() <= 32
         && request.resource.data.keys().hasOnly(['tok', 'ownerId', 'customerId', 'shopName', 'n', 'frame', 'lens', 'total', 'paid', 'ph', 'r', 'l', 'readingR', 'readingL', 'glassesItems', 'add', 'ipd', 'usageType', 's', 'h', 'pickupDate', 'delivered', 'pinHash', 'pinCustomSet', 'linktreeUrl', 'createdAt', 'updatedAt'])
@@ -152,7 +156,8 @@ service cloud.firestore {
 
     match /orderFeedback/{trackId} {
       allow get: if isValidId(trackId) && trackId.size() >= 8;
-      allow list, delete: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow list: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow delete: if isShopAdmin() && isValidId(trackId) && (resource == null || resource.data.ownerId == request.auth.uid);
       allow create: if isValidId(trackId) && trackId.size() >= 8 && trackId.size() <= 32
         && request.resource.data.keys().hasOnly(['tok', 'ownerId', 'customerId', 'customerName', 'serviceRating', 'glassesRating', 'needsAdjustment', 'adjustmentDetails', 'comment', 'adjustmentStatus', 'submittedAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'])
         && request.resource.data.tok == trackId
@@ -177,7 +182,8 @@ service cloud.firestore {
 
     match /prices/{priceId} {
       allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid);
-      allow list, delete: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow list: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow delete: if isShopAdmin() && isValidId(priceId) && (resource == null || resource.data.ownerId == request.auth.uid);
       allow create, update: if isShopAdmin()
         && isValidId(priceId) && priceId.size() <= 64
         && request.resource.data.keys().hasOnly(['id', 'ownerId', 'name', 'category', 'price', 'notes', 'photo', 'createdAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'])
@@ -193,7 +199,8 @@ service cloud.firestore {
 
     match /repairs/{repairId} {
       allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid);
-      allow list, delete: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow list: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow delete: if isShopAdmin() && isValidId(repairId) && (resource == null || resource.data.ownerId == request.auth.uid);
       allow create, update: if isShopAdmin()
         && isValidId(repairId) && repairId.size() <= 64
         && request.resource.data.keys().hasOnly(['id', 'ownerId', 'date', 'name', 'phone', 'glassesType', 'weldingType', 'representativeName', 'cost', 'paid', 'notes', 'status', 'hist', 'tok', 'pickupDate', 'delivered', 'createdAt', 'updatedAt'])
@@ -212,7 +219,7 @@ service cloud.firestore {
     match /repairTrack/{trackId} {
       allow get: if isValidId(trackId) && trackId.size() >= 8;
       allow list: if false;
-      allow delete: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow delete: if isShopAdmin() && isValidId(trackId) && (resource == null || resource.data.ownerId == request.auth.uid);
       allow create, update: if isShopAdmin()
         && isValidId(trackId) && trackId.size() >= 8 && trackId.size() <= 32
         && request.resource.data.keys().hasOnly(['tok', 'ownerId', 'repairId', 'shopName', 'n', 'glassesType', 'weldingType', 'representativeName', 'cost', 'paid', 's', 'h', 'pickupDate', 'delivered', 'createdAt', 'updatedAt'])
@@ -232,7 +239,8 @@ service cloud.firestore {
 
     match /webProducts/{productId} {
       allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid);
-      allow list, delete: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow list: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow delete: if isShopAdmin() && isValidId(productId) && (resource == null || resource.data.ownerId == request.auth.uid);
       allow create, update: if isShopAdmin()
         && isValidId(productId) && productId.size() <= 64
         && request.resource.data.keys().hasOnly(['id', 'ownerId', 'name', 'category', 'price', 'colors', 'available', 'notes', 'photo', 'createdAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'])
@@ -249,7 +257,8 @@ service cloud.firestore {
 
     match /webOrders/{orderId} {
       allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid);
-      allow list, delete: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow list: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow delete: if isShopAdmin() && isValidId(orderId) && (resource == null || resource.data.ownerId == request.auth.uid);
       allow create, update: if isShopAdmin()
         && isValidId(orderId) && orderId.size() <= 64
         && request.resource.data.keys().hasOnly(['id', 'ownerId', 'orderCode', 'invoiceNumber', 'orderType', 'customerName', 'customerPhone', 'customerAddress', 'notes', 'items', 'prescription', 'frameSubtotal', 'lensSubtotal', 'total', 'status', 'source', 'convertedCustomerId', 'createdAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'])
@@ -266,7 +275,7 @@ service cloud.firestore {
     match /inv_branches/{branchId} {
       allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid);
       allow list: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
-      allow delete: if isShopAdmin() && resource.data.ownerId == request.auth.uid && resource.data.isDefault == false;
+      allow delete: if isShopAdmin() && isValidId(branchId) && (resource == null || (resource.data.ownerId == request.auth.uid && resource.data.isDefault == false));
       allow create, update: if isShopAdmin()
         && isValidId(branchId) && branchId.size() <= 64
         && request.resource.data.keys().hasOnly(['id', 'ownerId', 'code', 'name', 'nameAr', 'address', 'phone', 'isDefault', 'sortOrder', 'status', 'deletedAtMs', 'createdAt', 'updatedAt'])
@@ -281,7 +290,8 @@ service cloud.firestore {
 
     match /inv_branchStock/{stockId} {
       allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid);
-      allow list, delete: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow list: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow delete: if isShopAdmin() && isValidId(stockId) && (resource == null || resource.data.ownerId == request.auth.uid);
       allow create, update: if isShopAdmin()
         && isValidId(stockId)
         && request.resource.data.keys().hasOnly(['id', 'ownerId', 'branchId', 'variantId', 'modelId', 'qty', 'lowStockThreshold', 'lastMovementId', 'createdAt', 'updatedAt'])
@@ -297,7 +307,8 @@ service cloud.firestore {
 
     match /inv_categories/{categoryId} {
       allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid);
-      allow list, delete: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow list: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow delete: if isShopAdmin() && isValidId(categoryId) && (resource == null || resource.data.ownerId == request.auth.uid);
       allow create, update: if isShopAdmin()
         && isValidId(categoryId) && categoryId.size() <= 64
         && request.resource.data.keys().hasOnly(['id', 'ownerId', 'name', 'nameAr', 'slug', 'sortOrder', 'isDefault', 'status', 'deletedAtMs', 'createdAt', 'updatedAt'])
@@ -311,7 +322,8 @@ service cloud.firestore {
 
     match /inv_models/{modelId} {
       allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid);
-      allow list, delete: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow list: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow delete: if isShopAdmin() && isValidId(modelId) && (resource == null || resource.data.ownerId == request.auth.uid);
       allow create, update: if isShopAdmin()
         && isValidId(modelId) && modelId.size() <= 64
         && request.resource.data.keys().hasOnly(['id', 'ownerId', 'sku', 'skuNormalized', 'name', 'brand', 'categoryId', 'size', 'notes', 'attributesText', 'imageId', 'status', 'deletedAtMs', 'variantCount', 'searchText', 'createdAt', 'updatedAt'])
@@ -328,7 +340,8 @@ service cloud.firestore {
 
     match /inv_variants/{variantId} {
       allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid);
-      allow list, delete: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow list: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow delete: if isShopAdmin() && isValidId(variantId) && (resource == null || resource.data.ownerId == request.auth.uid);
       allow create, update: if isShopAdmin()
         && isValidId(variantId) && variantId.size() <= 64
         && request.resource.data.keys().hasOnly(['id', 'ownerId', 'modelId', 'colorName', 'qty', 'price', 'barcode', 'lowStockThreshold', 'imageId', 'status', 'deletedAtMs', 'lastMovementId', 'sku', 'modelName', 'brand', 'categoryId', 'size', 'createdAt', 'updatedAt'])
@@ -346,7 +359,8 @@ service cloud.firestore {
 
     match /inv_images/{imageId} {
       allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid);
-      allow list, delete: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow list: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow delete: if isShopAdmin() && isValidId(imageId) && (resource == null || resource.data.ownerId == request.auth.uid);
       allow update: if false;
       allow create: if isShopAdmin()
         && isValidId(imageId) && imageId.size() <= 64
@@ -361,7 +375,8 @@ service cloud.firestore {
 
     match /inv_barcodes/{barcodeDocId} {
       allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid);
-      allow list, delete: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow list: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow delete: if isShopAdmin() && isValidId(barcodeDocId) && (resource == null || resource.data.ownerId == request.auth.uid);
       allow update: if false;
       allow create: if isShopAdmin()
         && isValidId(barcodeDocId)
@@ -374,7 +389,8 @@ service cloud.firestore {
 
     match /inv_skus/{skuId} {
       allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid);
-      allow list, delete: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow list: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow delete: if isShopAdmin() && isValidId(skuId) && (resource == null || resource.data.ownerId == request.auth.uid);
       allow update: if false;
       allow create: if isShopAdmin()
         && isValidId(skuId)
@@ -510,7 +526,8 @@ service cloud.firestore {
 
     match /inv_backups/{backupId} {
       allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid);
-      allow list, delete: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow list: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow delete: if isShopAdmin() && isValidId(backupId) && (resource == null || resource.data.ownerId == request.auth.uid);
       allow update: if false;
       allow create: if isShopAdmin()
         && isValidId(backupId) && backupId.size() <= 64
@@ -566,7 +583,8 @@ service cloud.firestore {
     }
 
     match /inv_lensSnapshots/{userId} {
-      allow get, delete: if isShopAdmin() && userId == request.auth.uid;
+      allow get: if isShopAdmin() && userId == request.auth.uid;
+      allow delete: if isShopAdmin() && isValidId(userId) && userId == request.auth.uid && (resource == null || resource.data.ownerId == request.auth.uid);
       allow list: if false;
       allow create, update: if isShopAdmin()
         && isValidId(userId) && userId == request.auth.uid

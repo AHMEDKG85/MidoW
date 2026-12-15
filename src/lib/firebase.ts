@@ -89,12 +89,65 @@ export function handleFirestoreError(
 
 export const FIRESTORE_QUOTA_UPGRADE_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/firestore/databases/${firebaseConfig.firestoreDatabaseId}/data?openUpgradeDialog=true`;
 
+const QUOTA_COOLDOWN_STORAGE_KEY = 'mido_firestore_quota_hit_v1';
+const QUOTA_COOLDOWN_MS = 15 * 60 * 1000;
+
+function getCurrentPacificDayKey(nowMs = Date.now()): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' }).format(
+      new Date(nowMs)
+    );
+  } catch {
+    return new Date(nowMs).toISOString().slice(0, 10);
+  }
+}
+
+export function markFirestoreQuotaExceeded(nowMs = Date.now()): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      QUOTA_COOLDOWN_STORAGE_KEY,
+      JSON.stringify({ atMs: nowMs, pacificDay: getCurrentPacificDayKey(nowMs) })
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function clearFirestoreQuotaExceeded(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(QUOTA_COOLDOWN_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function isFirestoreQuotaCooldownActive(nowMs = Date.now()): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const raw = window.localStorage.getItem(QUOTA_COOLDOWN_STORAGE_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as { atMs?: unknown; pacificDay?: unknown };
+    const atMs = typeof parsed.atMs === 'number' ? parsed.atMs : 0;
+    const day = typeof parsed.pacificDay === 'string' ? parsed.pacificDay : '';
+    if (!atMs || day !== getCurrentPacificDayKey(nowMs) || nowMs - atMs >= QUOTA_COOLDOWN_MS) {
+      window.localStorage.removeItem(QUOTA_COOLDOWN_STORAGE_KEY);
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function handleFirestoreWriteError(
   error: unknown,
   operationType: OperationType,
   path: string | null
 ): never {
   if (isFirestoreQuotaError(error)) {
+    markFirestoreQuotaExceeded();
     const quotaErr = new Error(
       'تم تجاوز الحصة اليومية المجانية لقراءات Firestore مؤقتاً؛ يعمل التطبيق محلياً حتى إعادة تعيين الحصة.'
     ) as Error & { code?: string };
@@ -128,7 +181,8 @@ export function isFirestoreQuotaError(error: unknown): boolean {
     msg.includes('resource-exhausted') ||
     msg.includes('quota limit exceeded') ||
     msg.includes('quota exceeded') ||
-    msg.includes('free daily read units')
+    msg.includes('free daily read units') ||
+    msg.includes('free daily write units')
   );
 }
 
@@ -177,6 +231,7 @@ export async function testConnection(): Promise<ConnectionTestResult> {
     } finally {
       if (timerId !== undefined) clearTimeout(timerId);
     }
+    clearFirestoreQuotaExceeded();
     return {
       status: 'connected',
       checkedAt: Date.now(),
@@ -186,6 +241,7 @@ export async function testConnection(): Promise<ConnectionTestResult> {
   } catch (error) {
     const rawMsg = error instanceof Error ? error.message : String(error);
     if (isFirestoreQuotaError(error)) {
+      markFirestoreQuotaExceeded();
       return {
         status: 'error',
         checkedAt: Date.now(),

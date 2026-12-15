@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
-import { isFirestoreQuotaError, isFirestoreUnavailableError } from '../lib/firebase';
+import {
+  isFirestoreQuotaCooldownActive,
+  isFirestoreQuotaError,
+  isFirestoreUnavailableError,
+  markFirestoreQuotaExceeded,
+} from '../lib/firebase';
 import {
   commitLensCellDeltasTx,
   LENS_INVENTORY_FIREBASE_CONFIG,
@@ -147,6 +152,10 @@ export function useLensInventory(shopUser: User | null = null) {
   const lensUserVerified = Boolean(lensUser?.emailVerified);
   useEffect(() => {
     if (!lensUserUid || !lensUserVerified) return;
+    if (isFirestoreQuotaCooldownActive()) {
+      setSyncError('تم تجاوز الحصة اليومية المجانية لقراءات Firestore مؤقتاً؛ يتم استخدام مخزن العدسات المحلي.');
+      return;
+    }
     setSyncError(null);
 
     const unsub = subscribeToLensInventoryCloud(
@@ -159,6 +168,7 @@ export function useLensInventory(shopUser: User | null = null) {
       },
       (err) => {
         if (isFirestoreQuotaError(err)) {
+          markFirestoreQuotaExceeded();
           setSyncError('تم تجاوز الحصة اليومية المجانية لقراءات Firestore مؤقتاً؛ يتم استخدام مخزن العدسات المحلي.');
           return;
         }
@@ -174,6 +184,10 @@ export function useLensInventory(shopUser: User | null = null) {
   const shopUserVerified = Boolean(shopUser?.emailVerified);
   useEffect(() => {
     if (!shopUserUid || !shopUserVerified) return;
+    if (isFirestoreQuotaCooldownActive()) {
+      setSyncError('تم تجاوز الحصة اليومية المجانية لقراءات Firestore مؤقتاً؛ يتم حفظ حركات العدسات محلياً.');
+      return;
+    }
     const unsub = subscribeToLensOrdersFirestore(shopUserUid, {
       onLedgers: (cloudLedgers) => {
         const next: LensOrdersState = {
@@ -218,6 +232,7 @@ export function useLensInventory(shopUser: User | null = null) {
       },
       onError: (err) => {
         if (isFirestoreQuotaError(err)) {
+          markFirestoreQuotaExceeded();
           setSyncError('تم تجاوز الحصة اليومية المجانية لقراءات Firestore مؤقتاً؛ يتم حفظ حركات العدسات محلياً.');
           return;
         }

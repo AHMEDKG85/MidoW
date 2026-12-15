@@ -449,3 +449,86 @@ export function prepareImportedCustomerForOwner(
     ...(currentUid ? { ownerId: currentUid } : {}),
   };
 }
+
+export const SECONDARY_SYNC_TTL_MS = 20 * 60 * 1000;
+
+export function shouldFetchSecondaryFromServer(
+  lastSyncMs: number | null | undefined,
+  options?: { force?: boolean; nowMs?: number; ttlMs?: number }
+): boolean {
+  if (options?.force) return true;
+  if (typeof lastSyncMs !== 'number' || !Number.isFinite(lastSyncMs) || lastSyncMs <= 0) {
+    return true;
+  }
+  const nowMs = options?.nowMs ?? Date.now();
+  const ttlMs = options?.ttlMs ?? SECONDARY_SYNC_TTL_MS;
+  return nowMs - lastSyncMs >= ttlMs;
+}
+
+/**
+ * Recovers cleanly when deleting an owned document fails with permission-denied or not-found
+ * because either the primary doc is already missing on Firestore (offline-created/already-deleted)
+ * or a paired secondary doc (such as track/{tok}) was missing and aborted a batch delete.
+ */
+export async function deleteOwnedEntitySafely(params: {
+  commitBatchOrDocDelete: () => Promise<void>;
+  fetchPrimarySnap: () => Promise<DocSnapshotLike>;
+  deletePrimaryStandalone?: () => Promise<void>;
+  deleteSecondaryBestEffort?: () => Promise<void>;
+  uid?: string;
+  isQuotaOrOffline: (err: unknown) => boolean;
+}): Promise<'deleted' | 'already_missing'> {
+  const {
+    commitBatchOrDocDelete,
+    fetchPrimarySnap,
+    deletePrimaryStandalone,
+    deleteSecondaryBestEffort,
+    uid,
+    isQuotaOrOffline,
+  } = params;
+
+  try {
+    await commitBatchOrDocDelete();
+    return 'deleted';
+  } catch (err) {
+    if (isQuotaOrOffline(err)) {
+      throw err;
+    }
+
+    const code = String((err as { code?: unknown })?.code ?? '').toLowerCase();
+    const isNotFound = code.includes('not-found');
+    if (!isFirestorePermissionDeniedError(err) && !isNotFound) {
+      throw err;
+    }
+
+    let snap: DocSnapshotLike | null = null;
+    try {
+      snap = await fetchPrimarySnap();
+    } catch (probeErr) {
+      if (isQuotaOrOffline(probeErr)) {
+        throw probeErr;
+      }
+      throw err;
+    }
+
+    if (!snap.exists()) {
+      if (deleteSecondaryBestEffort) {
+        await deleteSecondaryBestEffort().catch(() => {});
+      }
+      return 'already_missing';
+    }
+
+    const data = snap.data();
+    const ownerId = typeof data?.ownerId === 'string' ? data.ownerId : '';
+    if ((!uid || !ownerId || ownerId === uid) && deletePrimaryStandalone) {
+      await deletePrimaryStandalone();
+      if (deleteSecondaryBestEffort) {
+        await deleteSecondaryBestEffort().catch(() => {});
+      }
+      return 'deleted';
+    }
+
+    throw err;
+  }
+}
+

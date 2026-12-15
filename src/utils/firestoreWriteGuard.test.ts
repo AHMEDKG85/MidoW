@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   customerSyncRecordsMatch,
+  deleteOwnedEntitySafely,
   InFlightUpsertEntry,
   isFirestorePermissionDeniedError,
   mergeSnapshotWithPendingAndInFlight,
@@ -11,7 +12,9 @@ import {
   rekeyCustomerForOwner,
   releaseConfirmedInFlightEntries,
   resolvePublicTrackOwnership,
+  SECONDARY_SYNC_TTL_MS,
   shouldDropForeignMigrationOp,
+  shouldFetchSecondaryFromServer,
   shouldSkipSupersededCommit,
 } from './firestoreWriteGuard';
 import { CustomerRecord } from '../types/optics';
@@ -421,4 +424,57 @@ test('releaseConfirmedInFlightEntries keeps uncommitted or cache-only snapshots 
   });
   assert.equal(inFlight.has('c_ttl'), false);
 });
+
+test('deleteOwnedEntitySafely treats already-missing doc as resolved and falls back to standalone primary delete when track doc is absent', async () => {
+  // 1) Primary doc already missing on server when batch fails with permission-denied -> resolves as already_missing
+  let trackCleanupTried = false;
+  const missingResult = await deleteOwnedEntitySafely({
+    commitBatchOrDocDelete: async () => {
+      throw Object.assign(new Error('Missing or insufficient permissions.'), {
+        code: 'permission-denied',
+      });
+    },
+    fetchPrimarySnap: async () => ({
+      exists: () => false,
+      data: () => undefined,
+    }),
+    deleteSecondaryBestEffort: async () => {
+      trackCleanupTried = true;
+    },
+    uid: 'uid_owner',
+    isQuotaOrOffline: () => false,
+  });
+  assert.equal(missingResult, 'already_missing');
+  assert.equal(trackCleanupTried, true);
+
+  // 2) Primary doc exists for same owner while batch failed (e.g. missing track doc) -> standalone delete succeeds
+  let standaloneDeleted = false;
+  const recoveredResult = await deleteOwnedEntitySafely({
+    commitBatchOrDocDelete: async () => {
+      throw Object.assign(new Error('Missing or insufficient permissions.'), {
+        code: 'permission-denied',
+      });
+    },
+    fetchPrimarySnap: async () => ({
+      exists: () => true,
+      data: () => ({ ownerId: 'uid_owner' }),
+    }),
+    deletePrimaryStandalone: async () => {
+      standaloneDeleted = true;
+    },
+    uid: 'uid_owner',
+    isQuotaOrOffline: () => false,
+  });
+  assert.equal(recoveredResult, 'deleted');
+  assert.equal(standaloneDeleted, true);
+});
+
+test('shouldFetchSecondaryFromServer respects TTL window unless forced', () => {
+  const now = 1_000_000_000;
+  assert.equal(shouldFetchSecondaryFromServer(null, { nowMs: now }), true);
+  assert.equal(shouldFetchSecondaryFromServer(now - 60_000, { nowMs: now }), false);
+  assert.equal(shouldFetchSecondaryFromServer(now - SECONDARY_SYNC_TTL_MS - 1, { nowMs: now }), true);
+  assert.equal(shouldFetchSecondaryFromServer(now - 10_000, { nowMs: now, force: true }), true);
+});
+
 
