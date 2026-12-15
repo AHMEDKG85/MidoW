@@ -35,6 +35,19 @@ import type {
 import { ORDER_STAGES, REPAIR_STAGES } from '../types/optics';
 import { buildAssistantContext } from '../utils/assistantContext';
 import {
+  AssistantActionExecutionResult,
+  AssistantThreadState,
+  buildAssistantChatPayload,
+  clearAssistantThreadState,
+  compactAssistantThreadState,
+  createAssistantMessageId,
+  createEmptyAssistantThreadState,
+  loadAssistantThreadState,
+  MAX_API_RECENT_MESSAGES,
+  PersistedChatMessage,
+  saveAssistantThreadState,
+} from '../utils/assistantStorage';
+import {
   buildRepairTrackingUrl,
   formatEgyptianWhatsAppPhone,
   resolveCustomerTrackingUrl,
@@ -42,13 +55,10 @@ import {
 import { deriveTrackingCode, sanitizeTrackingPin } from '../utils/trackingSync';
 import { animateGenieMenu } from './lensEffect';
 
-export interface AssistantActionExecutionResult {
-  id?: string;
-  label?: string;
-  kind?: 'customer' | 'repair' | 'price';
-}
+export type { AssistantActionExecutionResult };
 
 interface AssistantPanelProps {
+  userId?: string | null;
   shopName: string;
   customers: CustomerRecord[];
   repairs: RepairRecord[];
@@ -76,13 +86,6 @@ interface AssistantPanelProps {
   onAdvanceRepairStage: (repairId: string, nextStage: number) => void;
   onDeliverRepair: (repairId: string) => void;
   onToast: (msg: string) => void;
-}
-
-interface ChatMessage {
-  role: 'user' | 'assistant';
-  text: string;
-  whatsappDrafts?: AssistantWhatsappDraft[];
-  suggestedActions?: AssistantSuggestedAction[];
 }
 
 const SUGGESTIONS = [
@@ -118,6 +121,7 @@ function buildActionIcon(type: AssistantActionType) {
 }
 
 export const AssistantPanel: React.FC<AssistantPanelProps> = ({
+  userId,
   shopName,
   customers,
   repairs,
@@ -140,19 +144,25 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
   onDeliverRepair,
   onToast,
 }) => {
+  const effectiveUserId = userId ?? auth.currentUser?.uid ?? null;
   const [open, setOpen] = useState(false);
   const [closing, setClosing] = useState(false);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [thread, setThread] = useState<AssistantThreadState>(() =>
+    loadAssistantThreadState(effectiveUserId),
+  );
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const [draftEdits, setDraftEdits] = useState<Record<string, string>>({});
-  const [executedActions, setExecutedActions] = useState<Record<string, boolean>>({});
-  const [executedResults, setExecutedResults] = useState<
-    Record<string, AssistantActionExecutionResult>
-  >({});
-  const [selectedTargetKey, setSelectedTargetKey] = useState<string>('');
+
+  const {
+    messages,
+    draftEdits,
+    executedActions,
+    executedResults,
+    selectedTargetKey,
+    olderMemory,
+  } = thread;
 
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -161,8 +171,18 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
   const fabRef = useRef<HTMLButtonElement | null>(null);
   const genieAnimRef = useRef<Animation | null>(null);
   const closeTimerRef = useRef<number | null>(null);
+  const syncedUserIdRef = useRef<string | null>(effectiveUserId);
 
   const panelRendered = open || closing;
+
+  useEffect(() => {
+    if (syncedUserIdRef.current !== effectiveUserId) {
+      syncedUserIdRef.current = effectiveUserId;
+      setThread(loadAssistantThreadState(effectiveUserId));
+      return;
+    }
+    saveAssistantThreadState(thread, effectiveUserId);
+  }, [thread, effectiveUserId]);
 
   const targetOptions = useMemo(() => {
     const activeCust = customers.filter((c) => !c.delivered).slice(0, 40);
@@ -256,6 +276,21 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
     };
   }, []);
 
+  const markActionExecuted = (
+    actionKey: string,
+    result?: AssistantActionExecutionResult,
+  ) => {
+    setThread((prev) => ({
+      ...prev,
+      executedActions: { ...prev.executedActions, [actionKey]: true },
+      ...(result
+        ? {
+            executedResults: { ...prev.executedResults, [actionKey]: result },
+          }
+        : {}),
+    }));
+  };
+
   const executeSuggestedAction = async (
     actionKey: string,
     action: AssistantSuggestedAction,
@@ -269,8 +304,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
         }
         const created = await onCreateCustomer(action.payload);
         if (created) {
-          setExecutedActions((prev) => ({ ...prev, [actionKey]: true }));
-          setExecutedResults((prev) => ({ ...prev, [actionKey]: created }));
+          markActionExecuted(actionKey, created);
         }
         break;
       }
@@ -281,8 +315,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
         }
         const created = await onCreateRepair(action.payload);
         if (created) {
-          setExecutedActions((prev) => ({ ...prev, [actionKey]: true }));
-          setExecutedResults((prev) => ({ ...prev, [actionKey]: created }));
+          markActionExecuted(actionKey, created);
         }
         break;
       }
@@ -293,26 +326,25 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
         }
         const created = await onAddPriceItem(action.payload);
         if (created) {
-          setExecutedActions((prev) => ({ ...prev, [actionKey]: true }));
-          setExecutedResults((prev) => ({ ...prev, [actionKey]: created }));
+          markActionExecuted(actionKey, created);
         }
         break;
       }
       case 'open_add_customer':
         requestClose();
         onAddCustomer();
-        setExecutedActions((prev) => ({ ...prev, [actionKey]: true }));
+        markActionExecuted(actionKey);
         break;
       case 'open_add_repair':
         requestClose();
         onAddRepair();
-        setExecutedActions((prev) => ({ ...prev, [actionKey]: true }));
+        markActionExecuted(actionKey);
         break;
       case 'open_order':
         if (customers.some((c) => c.id === action.recordId)) {
           requestClose();
           onOpenOrder(action.recordId);
-          setExecutedActions((prev) => ({ ...prev, [actionKey]: true }));
+          markActionExecuted(actionKey);
         } else if (!options.isAuto) {
           onToast('لم يتم العثور على هذا الطلب');
         }
@@ -321,11 +353,11 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
         if (customers.some((c) => c.id === action.recordId)) {
           requestClose();
           onOpenInvoice({ customerId: action.recordId });
-          setExecutedActions((prev) => ({ ...prev, [actionKey]: true }));
+          markActionExecuted(actionKey);
         } else if (repairs.some((r) => r.id === action.recordId)) {
           requestClose();
           onOpenInvoice({ repairId: action.recordId });
-          setExecutedActions((prev) => ({ ...prev, [actionKey]: true }));
+          markActionExecuted(actionKey);
         } else if (!options.isAuto) {
           onToast('لم يتم العثور على الفاتورة المطلوبة');
         }
@@ -333,7 +365,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
       case 'advance_stage':
         if (customers.some((c) => c.id === action.recordId)) {
           onAdvanceStage(action.recordId, action.nextStage);
-          setExecutedActions((prev) => ({ ...prev, [actionKey]: true }));
+          markActionExecuted(actionKey);
           const stageLabel = ORDER_STAGES[action.nextStage] ?? '';
           if (stageLabel) onToast(`تم تحديث المرحلة إلى: ${stageLabel}`);
         } else if (!options.isAuto) {
@@ -344,7 +376,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
         if (customers.some((c) => c.id === action.recordId)) {
           const ok = await onDeliverCustomer(action.recordId);
           if (ok) {
-            setExecutedActions((prev) => ({ ...prev, [actionKey]: true }));
+            markActionExecuted(actionKey);
           }
         } else if (!options.isAuto) {
           onToast('لم يتم العثور على العميل لإتمام التسليم');
@@ -353,7 +385,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
       case 'advance_repair_stage':
         if (repairs.some((r) => r.id === action.recordId)) {
           onAdvanceRepairStage(action.recordId, action.nextStage);
-          setExecutedActions((prev) => ({ ...prev, [actionKey]: true }));
+          markActionExecuted(actionKey);
           const stageLabel = REPAIR_STAGES[action.nextStage] ?? '';
           if (stageLabel) onToast(`تم تحديث مرحلة التصليح إلى: ${stageLabel}`);
         } else if (!options.isAuto) {
@@ -363,7 +395,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
       case 'deliver_repair':
         if (repairs.some((r) => r.id === action.recordId)) {
           onDeliverRepair(action.recordId);
-          setExecutedActions((prev) => ({ ...prev, [actionKey]: true }));
+          markActionExecuted(actionKey);
         } else if (!options.isAuto) {
           onToast('لم يتم العثور على التصليح');
         }
@@ -372,7 +404,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
         if (action.targetPage) {
           requestClose();
           onNavigate(action.targetPage as NavPage);
-          setExecutedActions((prev) => ({ ...prev, [actionKey]: true }));
+          markActionExecuted(actionKey);
         }
         break;
     }
@@ -381,9 +413,24 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
   const send = async (raw: string) => {
     const text = raw.trim();
     if (!text || loading) return;
-    const next: ChatMessage[] = [...messages, { role: 'user', text }];
-    const assistantMsgIdx = next.length;
-    setMessages(next);
+    const userMessage: PersistedChatMessage = {
+      id: createAssistantMessageId(),
+      role: 'user',
+      text,
+      createdAt: Date.now(),
+    };
+    const nextMessages = [...messages, userMessage];
+    const apiPayload = buildAssistantChatPayload(
+      nextMessages,
+      olderMemory,
+      MAX_API_RECENT_MESSAGES,
+    );
+    setThread((prev) =>
+      compactAssistantThreadState({
+        ...prev,
+        messages: [...prev.messages, userMessage],
+      }),
+    );
     setInput('');
     setError('');
     setLoading(true);
@@ -407,7 +454,8 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
         headers,
         signal: controller.signal,
         body: JSON.stringify({
-          messages: next.slice(-10).map((m) => ({ role: m.role, text: m.text })),
+          messages: apiPayload.messages,
+          ...(apiPayload.memory ? { memory: apiPayload.memory } : {}),
           context,
         }),
       });
@@ -424,19 +472,25 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
       }
 
       const actions = Array.isArray(data.suggestedActions) ? data.suggestedActions : [];
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: 'assistant',
-          text: data.reply as string,
-          whatsappDrafts: Array.isArray(data.whatsappDrafts) ? data.whatsappDrafts : [],
-          suggestedActions: actions,
-        },
-      ]);
+      const assistantMsgId = createAssistantMessageId();
+      const assistantMessage: PersistedChatMessage = {
+        id: assistantMsgId,
+        role: 'assistant',
+        text: data.reply as string,
+        whatsappDrafts: Array.isArray(data.whatsappDrafts) ? data.whatsappDrafts : [],
+        suggestedActions: actions,
+        createdAt: Date.now(),
+      };
+      setThread((prev) =>
+        compactAssistantThreadState({
+          ...prev,
+          messages: [...prev.messages, assistantMessage],
+        }),
+      );
 
       // Execute direct user-requested actions automatically
       const autoActions = actions
-        .map((act, aIdx) => ({ act, key: `act:${assistantMsgIdx}:${aIdx}` }))
+        .map((act, aIdx) => ({ act, key: `act:${assistantMsgId}:${aIdx}` }))
         .filter(({ act }) => act.autoExecute);
 
       for (const { act, key } of autoActions) {
@@ -535,9 +589,12 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
       return;
     }
     const extraLines = [`رابط المتابعة:\n${target.trackingUrl}`];
-    setDraftEdits((prev) => ({
+    setThread((prev) => ({
       ...prev,
-      [draftKey]: `${currentText.trim()}\n\n${extraLines.join('\n')}`,
+      draftEdits: {
+        ...prev.draftEdits,
+        [draftKey]: `${currentText.trim()}\n\n${extraLines.join('\n')}`,
+      },
     }));
     onToast('تمت إضافة رابط المتابعة للرسالة');
   };
@@ -554,10 +611,8 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
 
   const clear = () => {
     abortRef.current?.abort();
-    setMessages([]);
-    setDraftEdits({});
-    setExecutedActions({});
-    setExecutedResults({});
+    clearAssistantThreadState(effectiveUserId);
+    setThread(createEmptyAssistantThreadState());
     setError('');
     setLoading(false);
   };
@@ -631,7 +686,10 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
             <div className="px-3.5 py-2.5 border-b border-slate-200/70 dark:border-slate-700/60 bg-slate-100/85 dark:bg-slate-900/60 flex items-center gap-2">
               <select
                 value={selectedTargetKey}
-                onChange={(e) => setSelectedTargetKey(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setThread((prev) => ({ ...prev, selectedTargetKey: val }));
+                }}
                 aria-label="اختيار عميل لتلخيص رسالته عبر واتساب"
                 className="flex-1 min-w-0 min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#101c28] text-xs font-semibold text-slate-800 dark:text-slate-100"
               >
@@ -702,9 +760,11 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
                 </div>
               )}
 
-              {messages.map((m, i) => (
+              {messages.map((m, i) => {
+                const msgToken = m.id || String(i);
+                return (
                 <div
-                  key={i}
+                  key={msgToken}
                   className={`flex flex-col ${m.role === 'user' ? 'items-start' : 'items-end'} gap-2`}
                 >
                   <div
@@ -719,16 +779,16 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
                     {m.role === 'assistant' && (
                       <button
                         type="button"
-                        onClick={() => void copy(m.text, `msg:${i}`)}
+                        onClick={() => void copy(m.text, `msg:${msgToken}`)}
                         aria-label="نسخ الرد"
                         className="mt-2 flex items-center gap-1 text-[11px] font-semibold text-[#8f6c1e] dark:text-[#e8cf8b] cursor-pointer"
                       >
-                        {copiedKey === `msg:${i}` ? (
+                        {copiedKey === `msg:${msgToken}` ? (
                           <Check className="w-3.5 h-3.5" />
                         ) : (
                           <Copy className="w-3.5 h-3.5" />
                         )}
-                        <span>{copiedKey === `msg:${i}` ? 'تم النسخ' : 'نسخ الرد'}</span>
+                        <span>{copiedKey === `msg:${msgToken}` ? 'تم النسخ' : 'نسخ الرد'}</span>
                       </button>
                     )}
                   </div>
@@ -737,7 +797,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
                   {m.role === 'assistant' && m.whatsappDrafts && m.whatsappDrafts.length > 0 && (
                     <div className="w-full max-w-[96%] space-y-2 lg-reveal">
                       {m.whatsappDrafts.map((draft, dIdx) => {
-                        const draftKey = `wa:${i}:${dIdx}`;
+                        const draftKey = `wa:${msgToken}:${dIdx}`;
                         const currentMessage = draftEdits[draftKey] ?? draft.message;
                         const target = resolveDraftTarget(draft);
                         const waPhone = target.phone
@@ -772,12 +832,16 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
 
                             <textarea
                               value={currentMessage}
-                              onChange={(e) =>
-                                setDraftEdits((prev) => ({
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setThread((prev) => ({
                                   ...prev,
-                                  [draftKey]: e.target.value,
-                                }))
-                              }
+                                  draftEdits: {
+                                    ...prev.draftEdits,
+                                    [draftKey]: val,
+                                  },
+                                }));
+                              }}
                               rows={3}
                               dir="auto"
                               aria-label={`نص رسالة واتساب لـ ${target.label || draft.title}`}
@@ -831,7 +895,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
                   {m.role === 'assistant' && m.suggestedActions && m.suggestedActions.length > 0 && (
                     <div className="w-full max-w-[96%] flex flex-wrap justify-end gap-1.5 lg-reveal">
                       {m.suggestedActions.map((act, aIdx) => {
-                        const actionKey = `act:${i}:${aIdx}`;
+                        const actionKey = `act:${msgToken}:${aIdx}`;
                         const done = Boolean(executedActions[actionKey]);
                         const execResult = executedResults[actionKey];
                         return (
@@ -891,7 +955,8 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
                     </div>
                   )}
                 </div>
-              ))}
+                );
+              })}
 
               {loading && (
                 <div className="flex justify-end">

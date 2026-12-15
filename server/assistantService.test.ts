@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  buildInteractionInput,
   DEFAULT_GEMINI_MODEL,
   parseStructuredAssistantOutput,
   runAssistant,
@@ -8,6 +9,21 @@ import {
 
 test('assistant: النموذج الافتراضي هو gemini-3.5-flash-lite', () => {
   assert.equal(DEFAULT_GEMINI_MODEL, 'gemini-3.5-flash-lite');
+});
+
+test('assistant: يضمّن ملخص المحادثات السابقة في مدخل النموذج', () => {
+  const withMemory = buildInteractionInput(
+    [
+      { role: 'user', text: 'سعر الشمبر التيتانيوم' },
+      { role: 'assistant', text: 'سعره 800 ج.م' },
+      { role: 'user', text: 'ضيفه لعلي' },
+    ],
+    '- المستخدم: علي رقم تليفونه 01012345678',
+  );
+  assert.match(withMemory, /ملخص من محادثات سابقة:/);
+  assert.match(withMemory, /علي رقم تليفونه 01012345678/);
+  assert.match(withMemory, /سجل المحادثة السابق:/);
+  assert.match(withMemory, /الطلب الحالي:\nضيفه لعلي/);
 });
 
 test('assistant: تحليل المخرجات المنظمة لرسائل واتساب والإجراءات', () => {

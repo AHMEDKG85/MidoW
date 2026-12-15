@@ -13,9 +13,12 @@ import {
 import {
   auth,
   db,
+  handleFirestoreError,
   isFirestoreQuotaError,
   isFirestoreUnavailableError,
+  OperationType,
 } from '../../lib/firebase';
+import { isFirestorePermissionDeniedError } from '../../utils/firestoreWriteGuard';
 import {
   ALL_BRANCHES_ID,
   CreateModelWithVariantsInput,
@@ -365,6 +368,15 @@ export function useInventoryStore(source: InvSource) {
         setSyncError('جاري إعادة الاتصال بخادم Firestore؛ المخزن يعمل محلياً.');
         return;
       }
+      if (isFirestorePermissionDeniedError(err)) {
+        try {
+          handleFirestoreError(err, OperationType.LIST, label);
+        } catch {
+          // Structured error logged for diagnostics; keep local inventory operational
+        }
+        setSyncError('صلاحيات Firestore مرفوضة للمخزن؛ تأكد من نشر firestore.rules على قاعدة البيانات.');
+        return;
+      }
       setSyncError(`${label}: ${err.message}`);
     };
 
@@ -377,9 +389,13 @@ export function useInventoryStore(source: InvSource) {
             .sort((a, b) => a.sortOrder - b.sortOrder);
           setCloudBranches(list);
           markSynced();
-          if (seededDefaultBranchForUidRef.current !== uid) {
+          if (!snap.metadata.fromCache && seededDefaultBranchForUidRef.current !== uid) {
             seededDefaultBranchForUidRef.current = uid;
             void ensureDefaultBranchInFirestore(uid, list).catch((err) => {
+              if (isFirestorePermissionDeniedError(err)) {
+                setSyncError('صلاحيات الكتابة في Firestore مرفوضة للفروع؛ تأكد من نشر firestore.rules.');
+                return;
+              }
               setSyncError(`inv_branches seed: ${err instanceof Error ? err.message : String(err)}`);
             });
           }
@@ -408,9 +424,13 @@ export function useInventoryStore(source: InvSource) {
             .sort((a, b) => a.sortOrder - b.sortOrder);
           setCloudCategories(list);
           markSynced();
-          if (seededDefaultCategoriesForUidRef.current !== uid) {
+          if (!snap.metadata.fromCache && seededDefaultCategoriesForUidRef.current !== uid) {
             seededDefaultCategoriesForUidRef.current = uid;
             void ensureDefaultCategoriesInFirestore(uid, list).catch((err) => {
+              if (isFirestorePermissionDeniedError(err)) {
+                setSyncError('صلاحيات الكتابة في Firestore مرفوضة للتصنيفات؛ تأكد من نشر firestore.rules.');
+                return;
+              }
               setSyncError(`inv_categories seed: ${err instanceof Error ? err.message : String(err)}`);
             });
           }

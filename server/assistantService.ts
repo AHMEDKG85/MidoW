@@ -75,6 +75,7 @@ export const FALLBACK_GEMINI_MODEL = 'gemini-4-hydrogen';
 
 const MAX_MESSAGES = 16;
 const MAX_MESSAGE_CHARS = 4000;
+const MAX_MEMORY_CHARS = 3000;
 const MAX_CONTEXT_CHARS = 24000;
 const RATE_LIMIT = 20; // رسالة لكل دقيقة لكل مستخدم
 const rateBuckets = new Map<string, number[]>();
@@ -414,14 +415,23 @@ export function parseStructuredAssistantOutput(rawText: string): {
   return { reply: trimmed, whatsappDrafts: [], suggestedActions: [] };
 }
 
-function buildInteractionInput(messages: AssistantMessage[]): string {
-  if (messages.length === 1) return messages[0].text;
+export function parseAssistantMemory(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw.trim().slice(0, MAX_MEMORY_CHARS);
+}
+
+export function buildInteractionInput(messages: AssistantMessage[], memory?: string): string {
+  const cleanMemory = parseAssistantMemory(memory);
+  const memoryPrefix = cleanMemory ? `ملخص من محادثات سابقة:\n${cleanMemory}\n\n` : '';
+  if (messages.length === 1) {
+    return `${memoryPrefix}${memoryPrefix ? `الطلب الحالي:\n${messages[0].text}` : messages[0].text}`;
+  }
   const history = messages
     .slice(0, -1)
     .map((m) => `${m.role === 'assistant' ? 'المساعد' : 'المستخدم'}: ${m.text}`)
     .join('\n\n');
   const latest = messages[messages.length - 1].text;
-  return `سجل المحادثة السابق:\n${history}\n\nالطلب الحالي:\n${latest}`;
+  return `${memoryPrefix}سجل المحادثة السابق:\n${history}\n\nالطلب الحالي:\n${latest}`;
 }
 
 function isTransientOrRateLimitError(message: string): boolean {
@@ -458,6 +468,7 @@ export async function runAssistant(body: unknown, rateKey: string): Promise<Assi
   }
 
   const context = typeof obj.context === 'string' ? obj.context.slice(0, MAX_CONTEXT_CHARS) : '';
+  const memory = parseAssistantMemory(obj.memory);
   const systemInstruction = context
     ? `${SYSTEM_PROMPT}\n\n<SHOP DATA>\n${context}\n</SHOP DATA>`
     : SYSTEM_PROMPT;
@@ -472,7 +483,7 @@ export async function runAssistant(body: unknown, rateKey: string): Promise<Assi
   });
   const primaryModel =
     String(process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL).trim() || DEFAULT_GEMINI_MODEL;
-  const inputText = buildInteractionInput(messages);
+  const inputText = buildInteractionInput(messages, memory);
 
   const callModel = async (model: string) =>
     ai.interactions.create({

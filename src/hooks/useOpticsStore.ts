@@ -784,6 +784,7 @@ export function useOpticsStore() {
   const autoConvertedOrderIds = useRef<Set<string>>(new Set());
   const isFlushing = useRef(false);
   const quotaPausedRef = useRef(false);
+  const permissionPausedRef = useRef(false);
   const quotaWarnedRef = useRef(false);
   const unavailableWarnedRef = useRef(false);
   const recentFailedCustomerRetryAtRef = useRef<Map<string, number>>(new Map());
@@ -975,6 +976,7 @@ export function useOpticsStore() {
   // Watch primary Firebase auth state & secondary Storefront Firebase auth state
   useEffect(() => {
     const unsubMain = onAuthStateChanged(auth, (nextUser) => {
+      permissionPausedRef.current = false;
       setUser(nextUser);
       setAuthReady(true);
     });
@@ -2082,8 +2084,18 @@ export function useOpticsStore() {
 
   // Flush queued offline/pre-login ops when authenticated & online
   const flushPendingOps = useCallback(async (options?: { force?: boolean }) => {
-    if (!user || !user.emailVerified || !isOnline || isFlushing.current || quotaPausedRef.current) return;
+    if (
+      !user ||
+      !user.emailVerified ||
+      !isOnline ||
+      isFlushing.current ||
+      quotaPausedRef.current ||
+      (!options?.force && permissionPausedRef.current)
+    ) {
+      return;
+    }
     if (options?.force) {
+      permissionPausedRef.current = false;
       recentFailedCustomerRetryAtRef.current.clear();
     }
     if (
@@ -2141,7 +2153,7 @@ export function useOpticsStore() {
     } | null = null;
     let droppedStaleCrossAccountCount = 0;
 
-    let quotaHit = false;
+    let haltFlush = false;
     const recordOpFailure = (
       opId: string,
       err: unknown,
@@ -2158,11 +2170,25 @@ export function useOpticsStore() {
       }
       if (isFirestoreQuotaError(err)) {
         quotaPausedRef.current = true;
-        quotaHit = true;
+        haltFlush = true;
+      } else if (isFirestoreUnavailableError(err)) {
+        haltFlush = true;
+      } else if (isPermissionError(err)) {
+        permissionPausedRef.current = true;
+        haltFlush = true;
       }
       const meta = parseErrMeta(err, fallbackPath, fallbackOp);
       if (!firstFailure) {
-        firstFailure = { err, ...meta };
+        firstFailure = {
+          err,
+          ...meta,
+          ...(isPermissionError(err)
+            ? {
+                message:
+                  'صلاحيات الكتابة في Firestore مرفوضة على قاعدة البيانات الحالية (يلزم نشر firestore.rules على المشروع). البيانات محفوظة محلياً.',
+              }
+            : {}),
+        };
       }
     };
 
@@ -2172,7 +2198,7 @@ export function useOpticsStore() {
       const doneCustomerIds = new Set<string>();
       const rekeyedCustomers = new Map<string, CustomerRecord>();
       for (const op of opsToRun) {
-        if (quotaHit) break;
+        if (haltFlush) break;
         if (inFlightCustomerUpsertsRef.current.has(op.customerId)) {
           continue;
         }
@@ -2245,10 +2271,10 @@ export function useOpticsStore() {
         applyPendingOpsUpdate((prev) => prev.filter((op) => !doneCustomerIds.has(op.id)));
       }
 
-      const profileOpsToRun = quotaHit ? [] : [...pendingProfileOps];
+      const profileOpsToRun = haltFlush ? [] : [...pendingProfileOps];
       const doneProfileIds = new Set<string>();
       for (const op of profileOpsToRun) {
-        if (quotaHit) break;
+        if (haltFlush) break;
         if (shouldDropForeignMigrationOp(op.id, op.profile?.ownerId, user.uid)) {
           doneProfileIds.add(op.id);
           droppedStaleCrossAccountCount += 1;
@@ -2277,10 +2303,10 @@ export function useOpticsStore() {
         setPendingProfileOps((prev) => prev.filter((op) => !doneProfileIds.has(op.id)));
       }
 
-      const familyOpsToRun = quotaHit ? [] : [...pendingFamilyOps];
+      const familyOpsToRun = haltFlush ? [] : [...pendingFamilyOps];
       const doneFamilyIds = new Set<string>();
       for (const op of familyOpsToRun) {
-        if (quotaHit) break;
+        if (haltFlush) break;
         if (shouldDropForeignMigrationOp(op.id, op.family?.ownerId, user.uid)) {
           doneFamilyIds.add(op.id);
           droppedStaleCrossAccountCount += 1;
@@ -2309,10 +2335,10 @@ export function useOpticsStore() {
         setPendingFamilyOps((prev) => prev.filter((op) => !doneFamilyIds.has(op.id)));
       }
 
-      const priceOpsToRun = quotaHit ? [] : [...pendingPriceOps];
+      const priceOpsToRun = haltFlush ? [] : [...pendingPriceOps];
       const donePriceOpIds = new Set<string>();
       for (const op of priceOpsToRun) {
-        if (quotaHit) break;
+        if (haltFlush) break;
         if (shouldDropForeignMigrationOp(op.id, op.item?.ownerId, user.uid)) {
           donePriceOpIds.add(op.id);
           droppedStaleCrossAccountCount += 1;
@@ -2341,10 +2367,10 @@ export function useOpticsStore() {
         setPendingPriceOps((prev) => prev.filter((op) => !donePriceOpIds.has(op.id)));
       }
 
-      const repairOpsToRun = quotaHit ? [] : [...pendingRepairOpsRef.current];
+      const repairOpsToRun = haltFlush ? [] : [...pendingRepairOpsRef.current];
       const doneRepairOpIds = new Set<string>();
       for (const op of repairOpsToRun) {
-        if (quotaHit) break;
+        if (haltFlush) break;
         if (inFlightRepairUpsertsRef.current.has(op.repairId)) {
           continue;
         }
@@ -2383,10 +2409,10 @@ export function useOpticsStore() {
         );
       }
 
-      const webProductOpsToRun = quotaHit ? [] : [...pendingWebProductOps];
+      const webProductOpsToRun = haltFlush ? [] : [...pendingWebProductOps];
       const doneWebProductOpIds = new Set<string>();
       for (const op of webProductOpsToRun) {
-        if (quotaHit) break;
+        if (haltFlush) break;
         if (shouldDropForeignMigrationOp(op.id, op.product?.ownerId, user.uid)) {
           doneWebProductOpIds.add(op.id);
           droppedStaleCrossAccountCount += 1;
@@ -2417,10 +2443,10 @@ export function useOpticsStore() {
         );
       }
 
-      const webOrderOpsToRun = quotaHit ? [] : [...pendingWebOrderOps];
+      const webOrderOpsToRun = haltFlush ? [] : [...pendingWebOrderOps];
       const doneWebOrderOpIds = new Set<string>();
       for (const op of webOrderOpsToRun) {
-        if (quotaHit) break;
+        if (haltFlush) break;
         if (shouldDropForeignMigrationOp(op.id, op.order?.ownerId, user.uid)) {
           doneWebOrderOpIds.add(op.id);
           droppedStaleCrossAccountCount += 1;
@@ -3242,7 +3268,7 @@ export function useOpticsStore() {
       inFlightCustomerUpsertsRef.current.set(record.id, { seq: nextSeq, record });
 
       if (user && user.emailVerified) {
-        if (!isOnline) {
+        if (!isOnline || quotaPausedRef.current || permissionPausedRef.current) {
           applyPendingOpsUpdate((prev) => [
             ...prev.filter((op) => op.customerId !== record.id),
             {
@@ -3316,7 +3342,19 @@ export function useOpticsStore() {
             } catch (err) {
               if (!shouldSkipSupersededCommit(customerSeqRef.current.get(record.id), nextSeq)) {
                 recentFailedCustomerRetryAtRef.current.set(record.id, Date.now());
-                setSyncError(err instanceof Error ? err.message : 'تعذر المزامنة');
+                if (isFirestorePermissionDeniedError(err)) {
+                  permissionPausedRef.current = true;
+                }
+                if (isFirestoreQuotaError(err)) {
+                  quotaPausedRef.current = true;
+                }
+                setSyncError(
+                  isFirestorePermissionDeniedError(err)
+                    ? 'صلاحيات الكتابة في Firestore مرفوضة على قاعدة البيانات الحالية (يلزم نشر firestore.rules على المشروع). البيانات محفوظة محلياً.'
+                    : err instanceof Error
+                      ? err.message
+                      : 'تعذر المزامنة'
+                );
                 appendSyncErrorLog({
                   source: 'firestore',
                   operationType: OperationType.WRITE,
@@ -5535,6 +5573,7 @@ export function useOpticsStore() {
 
   const manualSync = useCallback(async () => {
     quotaPausedRef.current = false;
+    permissionPausedRef.current = false;
     quotaWarnedRef.current = false;
     unavailableWarnedRef.current = false;
     await checkCloudConnection();

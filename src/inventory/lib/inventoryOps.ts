@@ -67,8 +67,11 @@ export async function ensureDefaultBranchInFirestore(
     ownerId && ownerId !== 'local'
       ? `branch_${ownerId.slice(0, 24)}`.slice(0, 56)
       : DEFAULT_MAIN_BRANCH_ID;
+  const branchRef = invDoc('branches', scopedBranchId);
   try {
-    await setDoc(invDoc('branches', scopedBranchId), {
+    const existingSnap = await getDoc(branchRef);
+    if (existingSnap.exists()) return;
+    await setDoc(branchRef, {
       ...DEFAULT_INV_BRANCH,
       id: scopedBranchId,
       ownerId,
@@ -145,13 +148,20 @@ export async function ensureDefaultCategoriesInFirestore(
   if (missing.length === 0) return;
 
   try {
-    const batch = writeBatch(db);
-    for (const cat of missing) {
+    const candidates = missing.map((cat) => {
       const scopedId =
         ownerId && ownerId !== 'local'
           ? `${cat.id}_${ownerId.slice(0, 16)}`.slice(0, 56)
           : cat.id;
-      batch.set(invDoc('categories', scopedId), {
+      return { cat, scopedId, ref: invDoc('categories', scopedId) };
+    });
+    const snaps = await Promise.all(candidates.map((item) => getDoc(item.ref)));
+    const toCreate = candidates.filter((_, idx) => !snaps[idx]?.exists());
+    if (toCreate.length === 0) return;
+
+    const batch = writeBatch(db);
+    for (const { cat, scopedId, ref } of toCreate) {
+      batch.set(ref, {
         ...cat,
         id: scopedId,
         ownerId,

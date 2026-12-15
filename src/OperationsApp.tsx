@@ -1601,6 +1601,7 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
         </main>
 
         <AssistantPanel
+          userId={store.user?.uid ?? null}
           shopName={store.settings.shopName}
           customers={store.customers}
           repairs={store.repairs}
