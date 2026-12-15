@@ -8,9 +8,20 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-const PROJECT_ID = process.env.MIDO_FIREBASE_PROJECT_ID || 'gen-lang-client-0555694047';
+const appletConfig = (() => {
+  try {
+    return JSON.parse(
+      fs.readFileSync(new URL('../firebase-applet-config.json', import.meta.url), 'utf8')
+    );
+  } catch {
+    return {};
+  }
+})();
+
+const PROJECT_ID =
+  process.env.MIDO_FIREBASE_PROJECT_ID || appletConfig.projectId || 'mythic-math-hlvvl';
 const DATABASE_ID =
-  process.env.MIDO_FIRESTORE_DATABASE_ID || 'ai-studio-2494effb-5355-46f6-bd99-9216ce4bfe73';
+  process.env.MIDO_FIRESTORE_DATABASE_ID || appletConfig.firestoreDatabaseId || 'mido-optics-db2';
 
 const COLLECTIONS = [
   'inv_branches',
