@@ -189,7 +189,7 @@ function renderLabelBitmapDataUrl(
   // Keep the same centered, vertical composition across thermal and A4 PDFs.
   // The QR remains large enough to scan while leaving room for the product text.
   const layout = computeQrLabelLayout(widthPx, heightPx);
-  renderQrCodeToCanvas(qrCanvas, item.barcode, { size: layout.qrSize, margin: 4 });
+  renderQrCodeToCanvas(qrCanvas, item.barcode, { size: layout.qrSize, margin: 2 });
 
   const brand = (item.brand || 'MIDO').trim() || 'MIDO';
   const priceText = typeof item.price === 'number' && item.price >= 0

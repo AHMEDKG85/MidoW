@@ -85,7 +85,7 @@ export function renderQrCodeToCanvas(
   if (!clean) throw new Error('A product code is required to generate its QR code');
 
   const qr = QRCode.create(clean, { errorCorrectionLevel: 'M' });
-  const quietZone = Math.max(4, Math.trunc(options?.margin ?? 4));
+  const quietZone = Math.max(2, Math.trunc(options?.margin ?? 4));
   const size = Math.max(64, Math.trunc(options?.size ?? 160));
   const moduleCount = qr.modules.size + quietZone * 2;
   const scale = Math.max(1, Math.floor(size / moduleCount));

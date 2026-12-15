@@ -43,6 +43,14 @@ import {
   variantsToPrintableLabels,
 } from './lib/labelPdf';
 import { validateExcelImportRows } from './lib/excel';
+import {
+  buildMacroFocusConstraints,
+  buildMacroVideoConstraints,
+  computeRecommendedMacroZoom,
+  extractMacroCapabilities,
+  pickPreferredMacroCamera,
+  rankCamerasForMacro,
+} from './lib/macroCamera';
 import { buildInventoryReports } from './lib/reports';
 import { buildInventoryBackupPayload, parseInventoryBackupPayload } from './lib/backup';
 import {
@@ -1070,5 +1078,71 @@ test('computeSaleReconciliation reconciles deducted sales atomically across quan
     .reduce((acc, m) => acc + m.delta, 0);
   assert.equal(netBlackDelta, 0);
 });
+
+test('macroCamera prefers dedicated macro lenses, respects saved lens, and configures close-up zoom and focus', () => {
+  const devices = [
+    { id: 'front-1', label: 'camera2 1, facing front' },
+    { id: 'rear-main', label: 'camera2 0, facing back' },
+    { id: 'rear-wide', label: 'camera2 2, facing back ultra wide' },
+    { id: 'rear-macro', label: 'camera2 3, facing back Macro Camera' },
+  ];
+
+  const ranked = rankCamerasForMacro(devices);
+  assert.equal(ranked[0].id, 'rear-macro');
+  assert.equal(ranked[0].isDedicatedMacro, true);
+  assert.equal(ranked[ranked.length - 1].id, 'front-1');
+
+  // Auto-picks dedicated macro camera by default
+  const autoPicked = pickPreferredMacroCamera(devices);
+  assert.equal(autoPicked?.id, 'rear-macro');
+
+  // Respects user-saved camera lens when available
+  const savedPicked = pickPreferredMacroCamera(devices, { savedCameraId: 'rear-wide' });
+  assert.equal(savedPicked?.id, 'rear-wide');
+
+  // Builds 1080p ideal constraints for chosen cameraId or environment fallback
+  const camConstraints = buildMacroVideoConstraints({ cameraId: 'rear-macro', highRes: true });
+  assert.deepEqual(camConstraints.deviceId, { exact: 'rear-macro' });
+  assert.deepEqual(camConstraints.width, { ideal: 1920 });
+  assert.deepEqual(camConstraints.height, { ideal: 1080 });
+
+  const fallbackConstraints = buildMacroVideoConstraints({ highRes: false });
+  assert.deepEqual(fallbackConstraints.facingMode, { ideal: 'environment' });
+
+  // Extracts zoom, torch, and macro focusDistance capabilities cleanly
+  const caps = extractMacroCapabilities({
+    zoom: { min: 1, max: 4, step: 0.1 },
+    torch: true,
+    focusMode: ['continuous', 'manual', 'single-shot'],
+    focusDistance: { min: 0.04, max: 1, step: 0.01 },
+  } as unknown as MediaTrackCapabilities);
+
+  assert.equal(caps.supportsZoom, true);
+  assert.equal(caps.supportsTorch, true);
+  assert.equal(caps.supportsContinuousFocus, true);
+  assert.equal(caps.supportsManualFocus, true);
+  assert.equal(caps.supportsFocusDistance, true);
+
+  // Standard rear camera gets 1.6x close-up macro zoom; physical macro lens keeps 1x
+  assert.equal(
+    computeRecommendedMacroZoom(caps, { macroMode: true, isDedicatedMacroLens: false }),
+    1.6
+  );
+  assert.equal(
+    computeRecommendedMacroZoom(caps, { macroMode: true, isDedicatedMacroLens: true }),
+    1
+  );
+
+  // Focus constraints build valid W3C advanced entries
+  const manualFocus = buildMacroFocusConstraints(caps, { mode: 'manual', focusDistance: 0.05 });
+  assert.deepEqual(manualFocus, {
+    advanced: [{ focusMode: 'manual', focusDistance: 0.05 }],
+  });
+  const autoFocus = buildMacroFocusConstraints(caps, { mode: 'auto' });
+  assert.deepEqual(autoFocus, {
+    advanced: [{ focusMode: 'continuous' }],
+  });
+});
+
 
 
