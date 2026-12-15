@@ -752,9 +752,9 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
                 rows={1}
                 dir="auto"
                 maxLength={2000}
-                placeholder="اسأل عن الشغل أو الصق كلام لتلخيصه لواتساب..."
+                placeholder="اسأل المساعد أو لخّص لواتساب..."
                 aria-label="رسالتك للمساعد"
-                className="flex-1 min-h-[44px] max-h-32 resize-none px-4 py-2.5 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] text-sm focus:outline-none focus:border-[#c9a24b]"
+                className="flex-1 min-h-[44px] max-h-32 resize-none px-4 py-2.5 leading-snug rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] text-sm focus:outline-none focus:border-[#c9a24b]"
               />
               <button
                 type="submit"

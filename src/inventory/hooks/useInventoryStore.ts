@@ -10,7 +10,12 @@ import {
   writeBatch,
   serverTimestamp,
 } from 'firebase/firestore';
-import { auth, db } from '../../lib/firebase';
+import {
+  auth,
+  db,
+  isFirestoreQuotaError,
+  isFirestoreUnavailableError,
+} from '../../lib/firebase';
 import {
   ALL_BRANCHES_ID,
   CreateModelWithVariantsInput,
@@ -352,6 +357,14 @@ export function useInventoryStore(source: InvSource) {
     };
 
     const handleErr = (label: string) => (err: Error) => {
+      if (isFirestoreQuotaError(err)) {
+        setSyncError('تم تجاوز الحصة اليومية المجانية لقراءات Firestore مؤقتاً؛ يعمل المخزن محلياً.');
+        return;
+      }
+      if (isFirestoreUnavailableError(err)) {
+        setSyncError('جاري إعادة الاتصال بخادم Firestore؛ المخزن يعمل محلياً.');
+        return;
+      }
       setSyncError(`${label}: ${err.message}`);
     };
 
@@ -480,17 +493,23 @@ export function useInventoryStore(source: InvSource) {
         (snap) => {
           setter(snap.docs.map((d) => d.data() as T));
         },
-        () => {
-          // Fallback without composite index
-          fallbackUnsub = onSnapshot(
-            query(invCol(colName), where('ownerId', '==', uid), limit(maxRows)),
-            (snap) => {
-              const items = snap.docs.map((d) => d.data() as T);
-              items.sort((a, b) => ((b[orderField] as number) || 0) - ((a[orderField] as number) || 0));
-              setter(items);
-            },
-            handleErr(colName)
-          );
+        (err) => {
+          const code = typeof (err as { code?: unknown })?.code === 'string'
+            ? String((err as { code?: string }).code).toLowerCase()
+            : '';
+          if (code === 'failed-precondition' || /requires an index/i.test(err.message)) {
+            fallbackUnsub = onSnapshot(
+              query(invCol(colName), where('ownerId', '==', uid), limit(maxRows)),
+              (snap) => {
+                const items = snap.docs.map((d) => d.data() as T);
+                items.sort((a, b) => ((b[orderField] as number) || 0) - ((a[orderField] as number) || 0));
+                setter(items);
+              },
+              handleErr(colName)
+            );
+            return;
+          }
+          handleErr(colName)(err);
         }
       );
       unsubs.push(() => {
@@ -517,6 +536,17 @@ export function useInventoryStore(source: InvSource) {
       (snap) => {
         const rows = snap.docs.map((d) => d.data() as InvCountItem);
         setCloudCountItems((prev) => ({ ...prev, [activeCountSessionId]: rows }));
+      },
+      (err) => {
+        if (isFirestoreQuotaError(err)) {
+          setSyncError('تم تجاوز الحصة اليومية المجانية لقراءات Firestore مؤقتاً؛ يعمل المخزن محلياً.');
+          return;
+        }
+        if (isFirestoreUnavailableError(err)) {
+          setSyncError('جاري إعادة الاتصال بخادم Firestore؛ المخزن يعمل محلياً.');
+          return;
+        }
+        setSyncError(`inv_countItems: ${err.message}`);
       }
     );
     return () => unsub();

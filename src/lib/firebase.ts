@@ -23,7 +23,7 @@ try {
   firestoreInstance = initializeFirestore(
     app,
     {
-      experimentalAutoDetectLongPolling: true,
+      experimentalForceLongPolling: true,
       localCache: buildSafeFirestoreLocalCache(),
     },
     firebaseConfig.firestoreDatabaseId
@@ -107,6 +107,27 @@ export function isFirestoreQuotaError(error: unknown): boolean {
   );
 }
 
+export function isFirestoreUnavailableError(error: unknown): boolean {
+  if (!error) return false;
+  const obj = typeof error === 'object' ? (error as { code?: unknown; message?: unknown }) : {};
+  const code = String(obj.code ?? '').toLowerCase();
+  const msg = (
+    error instanceof Error
+      ? error.message
+      : typeof obj.message === 'string'
+      ? obj.message
+      : String(error)
+  ).toLowerCase();
+  return (
+    code === 'unavailable' ||
+    code.endsWith('/unavailable') ||
+    msg.includes('[code=unavailable]') ||
+    msg.includes('the client is offline') ||
+    msg.includes('could not reach cloud firestore backend') ||
+    msg.includes('انتهت مهلة فحص الاتصال')
+  );
+}
+
 export interface ConnectionTestResult {
   status: 'connected' | 'offline' | 'error';
   checkedAt: number;
@@ -139,13 +160,21 @@ export async function testConnection(): Promise<ConnectionTestResult> {
     };
   } catch (error) {
     const rawMsg = error instanceof Error ? error.message : String(error);
-    if (rawMsg.includes('the client is offline')) {
+    if (isFirestoreQuotaError(error)) {
+      return {
+        status: 'error',
+        checkedAt: Date.now(),
+        latencyMs: Math.max(0, Date.now() - startedAt),
+        message: 'تم تجاوز الحصة اليومية المجانية لقراءات Firestore مؤقتاً؛ البيانات محفوظة محلياً.',
+      };
+    }
+    if (isFirestoreUnavailableError(error)) {
       console.warn('Firestore connection check: operating in offline mode until backend responds.');
       return {
         status: 'offline',
         checkedAt: Date.now(),
         latencyMs: Math.max(0, Date.now() - startedAt),
-        message: 'العميل غير متصل بالخادم (the client is offline).',
+        message: 'العميل يعمل بالوضع المحلي حتى يعود الاتصال بخادم Firestore.',
       };
     }
     return {

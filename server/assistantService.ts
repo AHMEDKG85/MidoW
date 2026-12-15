@@ -41,6 +41,7 @@ export interface AssistantResult {
 }
 
 export const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
+export const FALLBACK_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 
 const MAX_MESSAGES = 20;
 const MAX_MESSAGE_CHARS = 4000;
@@ -274,6 +275,16 @@ function buildInteractionInput(messages: AssistantMessage[]): string {
   return `سجل المحادثة السابق:\n${history}\n\nالطلب الحالي:\n${latest}`;
 }
 
+function isTransientOrRateLimitError(message: string): boolean {
+  return /429|500|502|503|504|UNAVAILABLE|RESOURCE_EXHAUSTED|high demand|overloaded|Rate limit|quota|ECONNRESET|ETIMEDOUT|fetch failed/i.test(
+    message,
+  );
+}
+
+function isInvalidKeyError(message: string): boolean {
+  return /401|403|API_KEY_INVALID|PERMISSION_DENIED|API key not valid/i.test(message);
+}
+
 export async function runAssistant(body: unknown, rateKey: string): Promise<AssistantResult> {
   const apiKey = String(
     process.env.GEMINI_API_KEY ||
@@ -302,15 +313,18 @@ export async function runAssistant(body: unknown, rateKey: string): Promise<Assi
     ? `${SYSTEM_PROMPT}\n\n<SHOP DATA>\n${context}\n</SHOP DATA>`
     : SYSTEM_PROMPT;
 
-  try {
-    const ai = new GoogleGenAI({
-      apiKey,
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-    });
-    const model = String(process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL).trim() || DEFAULT_GEMINI_MODEL;
-    const interaction = await ai.interactions.create({
+  const ai = new GoogleGenAI({
+    apiKey,
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+  const primaryModel =
+    String(process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL).trim() || DEFAULT_GEMINI_MODEL;
+  const inputText = buildInteractionInput(messages);
+
+  const callModel = async (model: string) =>
+    ai.interactions.create({
       model,
-      input: buildInteractionInput(messages),
+      input: inputText,
       system_instruction: systemInstruction,
       store: false,
       response_format: {
@@ -320,34 +334,81 @@ export async function runAssistant(body: unknown, rateKey: string): Promise<Assi
       },
     });
 
-    const parsed = parseStructuredAssistantOutput(interaction.output_text ?? '');
-    if (!parsed.reply) {
-      return { status: 502, json: { ok: false, error: 'المساعد ما رجّعش رد، جرّب تصيغ السؤال بشكل تاني.' } };
+  const modelQueue =
+    primaryModel === FALLBACK_GEMINI_MODEL
+      ? [primaryModel]
+      : [primaryModel, FALLBACK_GEMINI_MODEL];
+
+  let lastErrorMessage = '';
+  for (let i = 0; i < modelQueue.length; i++) {
+    const model = modelQueue[i];
+    try {
+      const interaction = await callModel(model);
+      const parsed = parseStructuredAssistantOutput(interaction.output_text ?? '');
+      if (!parsed.reply) {
+        return { status: 502, json: { ok: false, error: 'المساعد ما رجّعش رد، جرّب تصيغ السؤال بشكل تاني.' } };
+      }
+      return {
+        status: 200,
+        json: {
+          ok: true,
+          reply: parsed.reply,
+          whatsappDrafts: parsed.whatsappDrafts,
+          suggestedActions: parsed.suggestedActions,
+        },
+      };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      lastErrorMessage = message;
+      console.error(`[assistant] model ${model} failed:`, message);
+
+      if (isInvalidKeyError(message)) break;
+
+      const hasNextModel = i < modelQueue.length - 1;
+      if (hasNextModel && isTransientOrRateLimitError(message)) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        continue;
+      }
+
+      if (!hasNextModel && /500|502|503|504|UNAVAILABLE|high demand|overloaded/i.test(message)) {
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        try {
+          const retryInteraction = await callModel(model);
+          const parsedRetry = parseStructuredAssistantOutput(retryInteraction.output_text ?? '');
+          if (parsedRetry.reply) {
+            return {
+              status: 200,
+              json: {
+                ok: true,
+                reply: parsedRetry.reply,
+                whatsappDrafts: parsedRetry.whatsappDrafts,
+                suggestedActions: parsedRetry.suggestedActions,
+              },
+            };
+          }
+        } catch (retryErr) {
+          lastErrorMessage = retryErr instanceof Error ? retryErr.message : String(retryErr);
+          console.error(`[assistant] retry on ${model} failed:`, lastErrorMessage);
+        }
+      }
+      break;
     }
-    return {
-      status: 200,
-      json: {
-        ok: true,
-        reply: parsed.reply,
-        whatsappDrafts: parsed.whatsappDrafts,
-        suggestedActions: parsed.suggestedActions,
-      },
-    };
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    const quota = /429|quota|RESOURCE_EXHAUSTED/i.test(message);
-    const invalidKey = /401|403|API_KEY_INVALID|PERMISSION_DENIED/i.test(message);
-    console.error('[assistant] generation failed:', message);
-    return {
-      status: quota ? 429 : invalidKey ? 403 : 502,
-      json: {
-        ok: false,
-        error: quota
-          ? 'خدمة المساعد وصلت للحد المسموح حالياً، جرّب بعد شوية.'
+  }
+
+  const quota = /429|quota|RESOURCE_EXHAUSTED|Rate limit/i.test(lastErrorMessage);
+  const overloaded = /503|UNAVAILABLE|high demand|overloaded/i.test(lastErrorMessage);
+  const invalidKey = isInvalidKeyError(lastErrorMessage);
+  return {
+    status: quota ? 429 : overloaded ? 503 : invalidKey ? 403 : 502,
+    json: {
+      ok: false,
+      error: quota
+        ? 'خدمة المساعد وصلت للحد المسموح حالياً، جرّب بعد شوية.'
+        : overloaded
+          ? 'خوادم المساعد مزدحمة حالياً، جرّب تاني بعد ثواني.'
           : invalidKey
             ? 'مفتاح المساعد غير صالح أو لا يملك الصلاحية المطلوبة.'
             : 'تعذر الوصول للمساعد حالياً، جرّب تاني.',
-      },
-    };
-  }
+    },
+  };
 }

@@ -85,7 +85,7 @@ const storefrontApp = getOrInitStorefrontApp();
 export const storefrontAuth = getAuth(storefrontApp);
 export const storefrontDb: Firestore = initializeFirestore(
   storefrontApp,
-  { experimentalAutoDetectLongPolling: true },
+  { experimentalForceLongPolling: true },
   STOREFRONT_DATABASE_ID
 );
 
