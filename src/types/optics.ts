@@ -55,6 +55,9 @@ export interface CustomerProfile {
   familyRole?: FamilyRelationship | '';
   defaultRx?: CustomerProfileDefaultRx | null;
   notes?: string;
+  referralCode?: string;
+  referralPoints?: number;
+  referralCount?: number;
   createdAtMs: number;
   updatedAtMs: number;
   isVirtual?: boolean;
@@ -108,6 +111,10 @@ export interface CustomerRecord {
   trackingPin?: string;
   pickupDate: string;
   delivered: boolean;
+  referralCode?: string;
+  referredByCode?: string;
+  referredByCustomerId?: string;
+  referralDiscountApplied?: number;
 }
 
 export interface TrackOrderRecord {
@@ -174,6 +181,8 @@ export interface RepairTrackRecord {
   delivered: boolean;
 }
 
+export type UiLanguage = 'ar' | 'en';
+
 export interface ShopSettings {
   shopName: string;
   autoWhatsApp: boolean;
@@ -186,6 +195,22 @@ export interface ShopSettings {
   websiteUrl?: string;
   linktreeUrl?: string;
   autoTransferWebOrdersToWhatsApp?: boolean;
+  uiLanguage?: UiLanguage;
+  examRenewalEnabled?: boolean;
+  examRenewalMonths?: number;
+  renewalWaTemplate?: string;
+  winbackEnabled?: boolean;
+  winbackInactiveMonths?: number;
+  winbackWaTemplate?: string;
+  referralEnabled?: boolean;
+  referralDiscountAmount?: number;
+  referralDiscountPercent?: number;
+  referralPointsReward?: number;
+  referralWaTemplate?: string;
+  lensSuggestionEnabled?: boolean;
+  phoneValidationEnabled?: boolean;
+  quickSearchEnabled?: boolean;
+  qrQuickDeliverEnabled?: boolean;
 }
 
 export type AdjustmentStatus = 'none' | 'pending' | 'resolved';
@@ -509,6 +534,15 @@ export const DEFAULT_FEEDBACK_WA_TEMPLATE =
 
 export const DEFAULT_BIRTHDAY_WA_TEMPLATE =
   'كل سنة وأنت طيب يا {name}! بمناسبة عيد ميلادك، يتمنى لك {shop} عاماً مليئاً بالسعادة والصحة، ويسعدنا دائماً خدمتك بعروضنا المميزة.';
+
+export const DEFAULT_RENEWAL_WA_TEMPLATE =
+  'أهلاً {name}، حابين نطمن على نظرك في {shop}! مرّ حوالي {months} شهور على آخر كشف نظارة بتاريخ {date}. بننصح بفحص دوري للنظر — نورنا في أي وقت وهنجهز لك أفضل عروض العدسات والشمبرات!';
+
+export const DEFAULT_WINBACK_WA_TEMPLATE =
+  'أهلاً {name}، وحشتنا زيارتك في {shop}! بقى لنا فترة مش شايفينك ({months} شهور). يسعدنا تقديم خصم {discount} على فحصك أو نظارتك الجديدة عند زيارتك هذا الأسبوع!';
+
+export const DEFAULT_REFERRAL_WA_TEMPLATE =
+  'أهلاً {name}! خصم خاص من {shop} لك ولأصحابك ضمن برنامج «هات صاحبك»: شارك كود الإحالة الخاص بك ({code}) مع أصحابك، ولو حد منهم اشترى نظارة هياخد خصم {friendDiscount} وأنت هتاخد {points} نقطة مكافأة!';
 
 export interface LensSheet {
   id: string;

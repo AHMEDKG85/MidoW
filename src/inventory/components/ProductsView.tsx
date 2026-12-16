@@ -7,11 +7,13 @@ import {
   PackagePlus,
   Plus,
   Printer,
+  Share2,
   SlidersHorizontal,
   Trash2,
   X,
 } from 'lucide-react';
 import { getInvDict } from '../i18n';
+import type { ProductShareCardInput } from '../../utils/productShareCard';
 import {
   getBranchDisplayName,
   getVariantBranchBreakdown,
@@ -78,6 +80,8 @@ interface ProductsViewProps {
     toBranchName?: string;
   }) => Promise<unknown>;
   onToast: (msg: string) => void;
+  shopName?: string;
+  onShareProductCard?: (input: ProductShareCardInput) => void;
   recentlyCreatedVariants?: InvVariant[];
   onClearRecentlyCreated?: () => void;
 }
@@ -104,6 +108,8 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
   onAdjustStock,
   onTransferStock,
   onToast,
+  shopName = 'Mido Optics',
+  onShareProductCard,
   recentlyCreatedVariants = [],
   onClearRecentlyCreated,
 }) => {
@@ -677,6 +683,30 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
                                 >
                                   <Printer className="w-3.5 h-3.5" />
                                 </button>
+                                {onShareProductCard && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const vImg = v.imageId ? imageMap.get(v.imageId) : undefined;
+                                      const mImg = model.imageId ? imageMap.get(model.imageId) : undefined;
+                                      onShareProductCard({
+                                        shopName: shopName || 'Mido Optics',
+                                        title: `${model.name} (${v.colorName})`,
+                                        brand: model.brand,
+                                        colorOrCategory: v.colorName,
+                                        price: v.price,
+                                        skuOrBarcode: v.barcode || model.sku,
+                                        imageUrl: vImg || mImg,
+                                        notes: model.notes,
+                                        lang,
+                                      });
+                                    }}
+                                    title={lang === 'en' ? 'Share Product Card' : 'كارت منتج للمشاركة'}
+                                    className="min-h-[30px] px-2 rounded-lg border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 cursor-pointer hover:border-emerald-500"
+                                  >
+                                    <Share2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => {

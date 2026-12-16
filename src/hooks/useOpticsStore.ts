@@ -48,7 +48,10 @@ import {
   DEFAULT_BIRTHDAY_WA_TEMPLATE,
   DEFAULT_FEEDBACK_WA_TEMPLATE,
   DEFAULT_READY_WA_TEMPLATE,
+  DEFAULT_REFERRAL_WA_TEMPLATE,
+  DEFAULT_RENEWAL_WA_TEMPLATE,
   DEFAULT_WA_TEMPLATE,
+  DEFAULT_WINBACK_WA_TEMPLATE,
   FamilyGroup,
   FamilyRelationship,
   FirestoreConnectionCheck,
@@ -129,6 +132,7 @@ import {
   sanitizeWebsiteUrl,
   STARTER_PRICE_ITEMS,
 } from '../utils/optics';
+import { deriveCustomerReferralCode } from '../utils/shopFeatures';
 import {
   createFamilyGroupState,
   deriveCustomerProfilesView,
@@ -295,6 +299,20 @@ const DEFAULT_SETTINGS: ShopSettings = {
   websiteUrl: DEFAULT_STOREFRONT_WEBSITE_URL,
   linktreeUrl: '',
   autoTransferWebOrdersToWhatsApp: true,
+  uiLanguage: 'ar',
+  examRenewalEnabled: true,
+  examRenewalMonths: 12,
+  renewalWaTemplate: DEFAULT_RENEWAL_WA_TEMPLATE,
+  winbackEnabled: true,
+  winbackInactiveMonths: 6,
+  winbackWaTemplate: DEFAULT_WINBACK_WA_TEMPLATE,
+  referralEnabled: true,
+  referralDiscountAmount: 50,
+  referralDiscountPercent: 0,
+  referralPointsReward: 100,
+  referralWaTemplate: DEFAULT_REFERRAL_WA_TEMPLATE,
+  lensSuggestionEnabled: true,
+  phoneValidationEnabled: true,
 };
 
 function readLocalCustomers(): CustomerRecord[] {
@@ -366,6 +384,34 @@ function readLocalSettings(): ShopSettings {
         typeof parsed.autoTransferWebOrdersToWhatsApp === 'boolean'
           ? parsed.autoTransferWebOrdersToWhatsApp
           : true,
+      uiLanguage: parsed.uiLanguage === 'en' ? 'en' : 'ar',
+      examRenewalEnabled:
+        typeof parsed.examRenewalEnabled === 'boolean' ? parsed.examRenewalEnabled : true,
+      examRenewalMonths: Math.min(60, Math.max(1, Number(parsed.examRenewalMonths) || 12)),
+      renewalWaTemplate: String(
+        parsed.renewalWaTemplate || DEFAULT_RENEWAL_WA_TEMPLATE
+      ).slice(0, 600),
+      winbackEnabled:
+        typeof parsed.winbackEnabled === 'boolean' ? parsed.winbackEnabled : true,
+      winbackInactiveMonths: Math.min(60, Math.max(1, Number(parsed.winbackInactiveMonths) || 6)),
+      winbackWaTemplate: String(
+        parsed.winbackWaTemplate || DEFAULT_WINBACK_WA_TEMPLATE
+      ).slice(0, 600),
+      referralEnabled:
+        typeof parsed.referralEnabled === 'boolean' ? parsed.referralEnabled : true,
+      referralDiscountAmount: Math.max(0, Number(parsed.referralDiscountAmount ?? 50) || 0),
+      referralDiscountPercent: Math.min(
+        100,
+        Math.max(0, Number(parsed.referralDiscountPercent ?? 0) || 0)
+      ),
+      referralPointsReward: Math.max(0, Number(parsed.referralPointsReward ?? 100) || 0),
+      referralWaTemplate: String(
+        parsed.referralWaTemplate || DEFAULT_REFERRAL_WA_TEMPLATE
+      ).slice(0, 600),
+      lensSuggestionEnabled:
+        typeof parsed.lensSuggestionEnabled === 'boolean' ? parsed.lensSuggestionEnabled : true,
+      phoneValidationEnabled:
+        typeof parsed.phoneValidationEnabled === 'boolean' ? parsed.phoneValidationEnabled : true,
     };
   } catch {
     return DEFAULT_SETTINGS;
@@ -681,6 +727,9 @@ export interface CustomerInput {
   trackingPin?: string;
   pickupDate: string;
   completeImmediately?: boolean;
+  referredByCode?: string;
+  referredByCustomerId?: string;
+  referralDiscountApplied?: number;
 }
 
 export interface PriceItemInput {
@@ -1138,6 +1187,17 @@ export function useOpticsStore() {
         const safeTrackingPin = sanitizeTrackingPin(rec.trackingPin);
         const safeShopName = shopName.slice(0, 80) || 'Mido Optics';
 
+        const safeReferralCode = rec.referralCode
+          ? String(rec.referralCode).trim().toUpperCase().slice(0, 32)
+          : '';
+        const safeReferredByCode = rec.referredByCode
+          ? String(rec.referredByCode).trim().toUpperCase().slice(0, 32)
+          : '';
+        const safeReferredByCustomerId = rec.referredByCustomerId
+          ? sanitizeId(rec.referredByCustomerId, 'cp').slice(0, 64)
+          : '';
+        const safeReferralDiscount = clampNumber(rec.referralDiscountApplied);
+
         const updatePayload = {
           name: safeName,
           phone: safePhone,
@@ -1163,6 +1223,10 @@ export function useOpticsStore() {
           status: safeStatus,
           hist: safeHist,
           ...(safeTrackingPin ? { trackingPin: safeTrackingPin } : {}),
+          ...(safeReferralCode ? { referralCode: safeReferralCode } : {}),
+          ...(safeReferredByCode ? { referredByCode: safeReferredByCode } : {}),
+          ...(safeReferredByCustomerId ? { referredByCustomerId: safeReferredByCustomerId } : {}),
+          ...(safeReferralDiscount > 0 ? { referralDiscountApplied: safeReferralDiscount } : {}),
           pickupDate: safePickupDate,
           delivered: safeDelivered,
           updatedAt: serverTimestamp(),
@@ -1197,6 +1261,10 @@ export function useOpticsStore() {
           hist: safeHist,
           tok: targetTok,
           ...(safeTrackingPin ? { trackingPin: safeTrackingPin } : {}),
+          ...(safeReferralCode ? { referralCode: safeReferralCode } : {}),
+          ...(safeReferredByCode ? { referredByCode: safeReferredByCode } : {}),
+          ...(safeReferredByCustomerId ? { referredByCustomerId: safeReferredByCustomerId } : {}),
+          ...(safeReferralDiscount > 0 ? { referralDiscountApplied: safeReferralDiscount } : {}),
           pickupDate: safePickupDate,
           delivered: safeDelivered,
           createdAt: serverTimestamp(),
@@ -1501,6 +1569,17 @@ export function useOpticsStore() {
       const safeNotes = String(profile.notes ?? '').trim().slice(0, 400);
       const safeCreatedAtMs = Math.max(0, Math.trunc(profile.createdAtMs || Date.now()));
       const safeUpdatedAtMs = Math.max(0, Math.trunc(profile.updatedAtMs || Date.now()));
+      const safeReferralCode = profile.referralCode
+        ? String(profile.referralCode).trim().toUpperCase().slice(0, 32)
+        : '';
+      const safeReferralPoints =
+        typeof profile.referralPoints === 'number' && Number.isFinite(profile.referralPoints)
+          ? Math.max(0, Math.trunc(profile.referralPoints))
+          : undefined;
+      const safeReferralCount =
+        typeof profile.referralCount === 'number' && Number.isFinite(profile.referralCount)
+          ? Math.max(0, Math.trunc(profile.referralCount))
+          : undefined;
 
       try {
         if (existsOnServer) {
@@ -1512,6 +1591,9 @@ export function useOpticsStore() {
             familyRole: safeFamilyRole,
             defaultRx: safeDefaultRx,
             notes: safeNotes,
+            ...(safeReferralCode ? { referralCode: safeReferralCode } : {}),
+            ...(safeReferralPoints !== undefined ? { referralPoints: safeReferralPoints } : {}),
+            ...(safeReferralCount !== undefined ? { referralCount: safeReferralCount } : {}),
             updatedAtMs: safeUpdatedAtMs,
             updatedAt: serverTimestamp(),
           });
@@ -1526,6 +1608,9 @@ export function useOpticsStore() {
             familyRole: safeFamilyRole,
             defaultRx: safeDefaultRx,
             notes: safeNotes,
+            ...(safeReferralCode ? { referralCode: safeReferralCode } : {}),
+            ...(safeReferralPoints !== undefined ? { referralPoints: safeReferralPoints } : {}),
+            ...(safeReferralCount !== undefined ? { referralCount: safeReferralCount } : {}),
             createdAtMs: safeCreatedAtMs,
             updatedAtMs: safeUpdatedAtMs,
             createdAt: serverTimestamp(),
@@ -2698,6 +2783,7 @@ export function useOpticsStore() {
           const d = snap.data();
           settingsCreatedAtRef.current = d.createdAt ?? null;
           const savedUrl = sanitizeWebsiteUrl(d.websiteUrl);
+          const currentLocal = settingsRef.current;
           setSettings({
             shopName: String(d.shopName || 'Mido Optics').slice(0, 80),
             autoWhatsApp: typeof d.autoWhatsApp === 'boolean' ? d.autoWhatsApp : true,
@@ -2717,6 +2803,59 @@ export function useOpticsStore() {
               typeof d.autoTransferWebOrdersToWhatsApp === 'boolean'
                 ? d.autoTransferWebOrdersToWhatsApp
                 : true,
+            uiLanguage:
+              d.uiLanguage === 'en' || d.uiLanguage === 'ar'
+                ? d.uiLanguage
+                : currentLocal.uiLanguage || 'ar',
+            examRenewalEnabled:
+              typeof d.examRenewalEnabled === 'boolean'
+                ? d.examRenewalEnabled
+                : currentLocal.examRenewalEnabled ?? true,
+            examRenewalMonths:
+              typeof d.examRenewalMonths === 'number'
+                ? Math.min(60, Math.max(1, d.examRenewalMonths))
+                : currentLocal.examRenewalMonths ?? 12,
+            renewalWaTemplate: String(
+              d.renewalWaTemplate || currentLocal.renewalWaTemplate || DEFAULT_RENEWAL_WA_TEMPLATE
+            ).slice(0, 600),
+            winbackEnabled:
+              typeof d.winbackEnabled === 'boolean'
+                ? d.winbackEnabled
+                : currentLocal.winbackEnabled ?? true,
+            winbackInactiveMonths:
+              typeof d.winbackInactiveMonths === 'number'
+                ? Math.min(60, Math.max(1, d.winbackInactiveMonths))
+                : currentLocal.winbackInactiveMonths ?? 6,
+            winbackWaTemplate: String(
+              d.winbackWaTemplate || currentLocal.winbackWaTemplate || DEFAULT_WINBACK_WA_TEMPLATE
+            ).slice(0, 600),
+            referralEnabled:
+              typeof d.referralEnabled === 'boolean'
+                ? d.referralEnabled
+                : currentLocal.referralEnabled ?? true,
+            referralDiscountAmount:
+              typeof d.referralDiscountAmount === 'number'
+                ? Math.max(0, d.referralDiscountAmount)
+                : currentLocal.referralDiscountAmount ?? 50,
+            referralDiscountPercent:
+              typeof d.referralDiscountPercent === 'number'
+                ? Math.min(100, Math.max(0, d.referralDiscountPercent))
+                : currentLocal.referralDiscountPercent ?? 0,
+            referralPointsReward:
+              typeof d.referralPointsReward === 'number'
+                ? Math.max(0, d.referralPointsReward)
+                : currentLocal.referralPointsReward ?? 100,
+            referralWaTemplate: String(
+              d.referralWaTemplate || currentLocal.referralWaTemplate || DEFAULT_REFERRAL_WA_TEMPLATE
+            ).slice(0, 600),
+            lensSuggestionEnabled:
+              typeof d.lensSuggestionEnabled === 'boolean'
+                ? d.lensSuggestionEnabled
+                : currentLocal.lensSuggestionEnabled ?? true,
+            phoneValidationEnabled:
+              typeof d.phoneValidationEnabled === 'boolean'
+                ? d.phoneValidationEnabled
+                : currentLocal.phoneValidationEnabled ?? true,
           });
         }
       } catch (err) {
@@ -3943,6 +4082,29 @@ export function useOpticsStore() {
         queueOrSyncProfileUpsert(createdProfile);
       }
 
+      const ownedReferralCode = deriveCustomerReferralCode({
+        customerProfileId: resolvedProfileId,
+        id: existing?.id,
+        tok: existing?.tok,
+        phone: cleanPhone,
+        name: cleanName,
+        referralCode: existing?.referralCode,
+      });
+      const safeReferredByCode = String(
+        input.referredByCode ?? existing?.referredByCode ?? ''
+      )
+        .trim()
+        .toUpperCase()
+        .slice(0, 32);
+      const safeReferredByCustomerId = String(
+        input.referredByCustomerId ?? existing?.referredByCustomerId ?? ''
+      )
+        .trim()
+        .slice(0, 64);
+      const safeReferralDiscountApplied = clampNumber(
+        input.referralDiscountApplied ?? existing?.referralDiscountApplied ?? 0
+      );
+
       const baseRecord: CustomerRecord = existing
         ? {
             ...existing,
@@ -3969,6 +4131,12 @@ export function useOpticsStore() {
             usageType: cleanUsage,
             trackingPin: preservedOrNewPin,
             pickupDate: sanitizePickupDate(input.pickupDate),
+            referralCode: ownedReferralCode,
+            ...(safeReferredByCode ? { referredByCode: safeReferredByCode } : {}),
+            ...(safeReferredByCustomerId ? { referredByCustomerId: safeReferredByCustomerId } : {}),
+            ...(safeReferralDiscountApplied > 0
+              ? { referralDiscountApplied: safeReferralDiscountApplied }
+              : {}),
           }
         : {
             id: input.id ? sanitizeId(input.id, 'cust').slice(0, 64) : generateCustomerId(),
@@ -4001,6 +4169,12 @@ export function useOpticsStore() {
             trackingPin: preservedOrNewPin,
             pickupDate: sanitizePickupDate(input.pickupDate),
             delivered: false,
+            referralCode: ownedReferralCode,
+            ...(safeReferredByCode ? { referredByCode: safeReferredByCode } : {}),
+            ...(safeReferredByCustomerId ? { referredByCustomerId: safeReferredByCustomerId } : {}),
+            ...(safeReferralDiscountApplied > 0
+              ? { referralDiscountApplied: safeReferralDiscountApplied }
+              : {}),
           };
 
       const record: CustomerRecord = input.completeImmediately
@@ -4032,6 +4206,40 @@ export function useOpticsStore() {
         }
         return [record, ...mapped];
       });
+
+      // Reward referrer profile points on newly created referred order
+      if (isNew && (safeReferredByCustomerId || safeReferredByCode)) {
+        const ptsReward = Math.max(0, Number(settingsRef.current.referralPointsReward ?? 100) || 100);
+        const targetReferrer = customerProfiles.find(
+          (p) =>
+            p.id === safeReferredByCustomerId ||
+            (safeReferredByCode &&
+              deriveCustomerReferralCode({
+                customerProfileId: p.id,
+                phone: p.phone,
+                name: p.name,
+                referralCode: p.referralCode,
+              }) === safeReferredByCode)
+        );
+        if (targetReferrer && !targetReferrer.isVirtual) {
+          const rewardedProfile: CustomerProfile = {
+            ...targetReferrer,
+            referralCode: deriveCustomerReferralCode({
+              customerProfileId: targetReferrer.id,
+              phone: targetReferrer.phone,
+              name: targetReferrer.name,
+              referralCode: targetReferrer.referralCode,
+            }),
+            referralPoints: (Number(targetReferrer.referralPoints) || 0) + ptsReward,
+            referralCount: (Number(targetReferrer.referralCount) || 0) + 1,
+            updatedAtMs: nowMs,
+          };
+          setPersistedProfiles((prev) =>
+            prev.map((p) => (p.id === rewardedProfile.id ? rewardedProfile : p))
+          );
+          queueOrSyncProfileUpsert(rewardedProfile);
+        }
+      }
 
       for (const patched of legacyPatchesToSync) {
         queueOrSyncUpsert(patched);
@@ -4514,6 +4722,59 @@ export function useOpticsStore() {
           typeof patch.autoTransferWebOrdersToWhatsApp === 'boolean'
             ? patch.autoTransferWebOrdersToWhatsApp
             : settings.autoTransferWebOrdersToWhatsApp ?? true,
+        uiLanguage:
+          patch.uiLanguage === 'en' || patch.uiLanguage === 'ar'
+            ? patch.uiLanguage
+            : settings.uiLanguage || 'ar',
+        examRenewalEnabled:
+          typeof patch.examRenewalEnabled === 'boolean'
+            ? patch.examRenewalEnabled
+            : settings.examRenewalEnabled ?? true,
+        examRenewalMonths: Math.min(
+          60,
+          Math.max(1, Number(patch.examRenewalMonths ?? settings.examRenewalMonths ?? 12) || 12)
+        ),
+        renewalWaTemplate: String(
+          patch.renewalWaTemplate ?? settings.renewalWaTemplate ?? DEFAULT_RENEWAL_WA_TEMPLATE
+        ).slice(0, 600),
+        winbackEnabled:
+          typeof patch.winbackEnabled === 'boolean'
+            ? patch.winbackEnabled
+            : settings.winbackEnabled ?? true,
+        winbackInactiveMonths: Math.min(
+          60,
+          Math.max(1, Number(patch.winbackInactiveMonths ?? settings.winbackInactiveMonths ?? 6) || 6)
+        ),
+        winbackWaTemplate: String(
+          patch.winbackWaTemplate ?? settings.winbackWaTemplate ?? DEFAULT_WINBACK_WA_TEMPLATE
+        ).slice(0, 600),
+        referralEnabled:
+          typeof patch.referralEnabled === 'boolean'
+            ? patch.referralEnabled
+            : settings.referralEnabled ?? true,
+        referralDiscountAmount: Math.max(
+          0,
+          Number(patch.referralDiscountAmount ?? settings.referralDiscountAmount ?? 50) || 0
+        ),
+        referralDiscountPercent: Math.min(
+          100,
+          Math.max(0, Number(patch.referralDiscountPercent ?? settings.referralDiscountPercent ?? 0) || 0)
+        ),
+        referralPointsReward: Math.max(
+          0,
+          Number(patch.referralPointsReward ?? settings.referralPointsReward ?? 100) || 0
+        ),
+        referralWaTemplate: String(
+          patch.referralWaTemplate ?? settings.referralWaTemplate ?? DEFAULT_REFERRAL_WA_TEMPLATE
+        ).slice(0, 600),
+        lensSuggestionEnabled:
+          typeof patch.lensSuggestionEnabled === 'boolean'
+            ? patch.lensSuggestionEnabled
+            : settings.lensSuggestionEnabled ?? true,
+        phoneValidationEnabled:
+          typeof patch.phoneValidationEnabled === 'boolean'
+            ? patch.phoneValidationEnabled
+            : settings.phoneValidationEnabled ?? true,
       };
       settingsRef.current = next;
       setSettings(next);
@@ -4528,36 +4789,53 @@ export function useOpticsStore() {
           return;
         }
         const settingsRefDoc = doc(db, 'settings', user.uid);
-        try {
-          const payload = {
-            ownerId: user.uid,
-            shopName: next.shopName,
-            autoWhatsApp: next.autoWhatsApp,
-            waTemplate: next.waTemplate,
-            readyWaTemplate: next.readyWaTemplate || DEFAULT_READY_WA_TEMPLATE,
-            feedbackWaTemplate: next.feedbackWaTemplate || DEFAULT_FEEDBACK_WA_TEMPLATE,
-            birthdayWaTemplate: next.birthdayWaTemplate || DEFAULT_BIRTHDAY_WA_TEMPLATE,
-            publicBaseUrl: next.publicBaseUrl,
-            trackingPortalUrl: next.trackingPortalUrl || '',
-            websiteUrl: next.websiteUrl || '',
-            linktreeUrl: next.linktreeUrl || '',
-            autoTransferWebOrdersToWhatsApp: Boolean(next.autoTransferWebOrdersToWhatsApp),
-            updatedAt: serverTimestamp(),
-          };
+        const corePayload = {
+          ownerId: user.uid,
+          shopName: next.shopName,
+          autoWhatsApp: next.autoWhatsApp,
+          waTemplate: next.waTemplate,
+          readyWaTemplate: next.readyWaTemplate || DEFAULT_READY_WA_TEMPLATE,
+          feedbackWaTemplate: next.feedbackWaTemplate || DEFAULT_FEEDBACK_WA_TEMPLATE,
+          birthdayWaTemplate: next.birthdayWaTemplate || DEFAULT_BIRTHDAY_WA_TEMPLATE,
+          publicBaseUrl: next.publicBaseUrl,
+          trackingPortalUrl: next.trackingPortalUrl || '',
+          websiteUrl: next.websiteUrl || '',
+          linktreeUrl: next.linktreeUrl || '',
+          autoTransferWebOrdersToWhatsApp: Boolean(next.autoTransferWebOrdersToWhatsApp),
+          updatedAt: serverTimestamp(),
+        };
+        const extendedPayload = {
+          ...corePayload,
+          uiLanguage: next.uiLanguage || 'ar',
+          examRenewalEnabled: Boolean(next.examRenewalEnabled ?? true),
+          examRenewalMonths: Number(next.examRenewalMonths ?? 12),
+          renewalWaTemplate: next.renewalWaTemplate || DEFAULT_RENEWAL_WA_TEMPLATE,
+          winbackEnabled: Boolean(next.winbackEnabled ?? true),
+          winbackInactiveMonths: Number(next.winbackInactiveMonths ?? 6),
+          winbackWaTemplate: next.winbackWaTemplate || DEFAULT_WINBACK_WA_TEMPLATE,
+          referralEnabled: Boolean(next.referralEnabled ?? true),
+          referralDiscountAmount: Number(next.referralDiscountAmount ?? 50),
+          referralDiscountPercent: Number(next.referralDiscountPercent ?? 0),
+          referralPointsReward: Number(next.referralPointsReward ?? 100),
+          referralWaTemplate: next.referralWaTemplate || DEFAULT_REFERRAL_WA_TEMPLATE,
+          lensSuggestionEnabled: Boolean(next.lensSuggestionEnabled ?? true),
+          phoneValidationEnabled: Boolean(next.phoneValidationEnabled ?? true),
+        };
+        const writeSettingsPayload = async (payloadToWrite: Record<string, unknown>) => {
           if (settingsExistsOnServerRef.current === true && settingsCreatedAtRef.current != null) {
             await setDoc(
               settingsRefDoc,
               {
-                ...payload,
+                ...payloadToWrite,
                 createdAt: settingsCreatedAtRef.current,
               },
               { merge: false }
             );
           } else if (settingsExistsOnServerRef.current === true) {
-            await updateDoc(settingsRefDoc, payload);
+            await updateDoc(settingsRefDoc, payloadToWrite);
           } else if (settingsExistsOnServerRef.current === false) {
             await setDoc(settingsRefDoc, {
-              ...payload,
+              ...payloadToWrite,
               createdAt: serverTimestamp(),
             });
             settingsExistsOnServerRef.current = true;
@@ -4569,17 +4847,29 @@ export function useOpticsStore() {
               await setDoc(
                 settingsRefDoc,
                 {
-                  ...payload,
+                  ...payloadToWrite,
                   createdAt: snap.data().createdAt,
                 },
                 { merge: false }
               );
             } else {
               await setDoc(settingsRefDoc, {
-                ...payload,
+                ...payloadToWrite,
                 createdAt: serverTimestamp(),
               });
               settingsExistsOnServerRef.current = true;
+            }
+          }
+        };
+        try {
+          try {
+            await writeSettingsPayload(extendedPayload);
+          } catch (extErr) {
+            // If older Firestore security rules are still deployed, fallback to writing core settings cleanly
+            if (isFirestorePermissionDeniedError(extErr)) {
+              await writeSettingsPayload(corePayload);
+            } else {
+              throw extErr;
             }
           }
           markSyncSuccess();

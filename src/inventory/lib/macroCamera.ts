@@ -269,3 +269,78 @@ export function buildMacroFocusConstraints(
     advanced: [advancedEntry as MediaTrackConstraintSet],
   };
 }
+
+/**
+ * Percentile contrast stretching for RGBA video frame ImageData.
+ * Converts washed-out thermal ink, shadows, or indoor glare into crisp high-contrast grayscale
+ * so both native BarcodeDetector and jsQR lock onto QR finder patterns significantly faster.
+ */
+export function enhanceQrImageDataContrast(data: Uint8ClampedArray): boolean {
+  const pixelCount = Math.floor(data.length / 4);
+  if (pixelCount <= 0) return false;
+
+  const hist = new Uint32Array(256);
+  const stride = pixelCount > 40000 ? 4 : 1;
+  let sampled = 0;
+
+  for (let p = 0; p < pixelCount; p += stride) {
+    const idx = p * 4;
+    const lum = (data[idx] * 77 + data[idx + 1] * 150 + data[idx + 2] * 29) >> 8;
+    hist[lum] += 1;
+    sampled += 1;
+  }
+
+  if (sampled === 0) return false;
+
+  const lowTarget = Math.max(1, Math.floor(sampled * 0.02));
+  const highTarget = Math.max(lowTarget + 1, Math.floor(sampled * 0.96));
+
+  let acc = 0;
+  let low = 0;
+  for (let i = 0; i < 256; i++) {
+    acc += hist[i];
+    if (acc >= lowTarget) {
+      low = i;
+      break;
+    }
+  }
+
+  acc = 0;
+  let high = 255;
+  for (let i = 0; i < 256; i++) {
+    acc += hist[i];
+    if (acc >= highTarget) {
+      high = i;
+      break;
+    }
+  }
+
+  const range = high - low;
+  if (range < 12) return false;
+
+  const lut = new Uint8ClampedArray(256);
+  const invRange = 255 / range;
+  for (let i = 0; i < 256; i++) {
+    let v = (i - low) * invRange;
+    if (v <= 0) {
+      lut[i] = 0;
+    } else if (v >= 255) {
+      lut[i] = 255;
+    } else {
+      // Gentle S-curve midpoint push for crisper dark modules & bright quiet zones
+      const norm = v / 255;
+      v = norm < 0.5 ? 2 * norm * norm * 255 : (1 - 2 * (1 - norm) * (1 - norm)) * 255;
+      lut[i] = Math.min(255, Math.max(0, Math.round(v)));
+    }
+  }
+
+  for (let i = 0; i < data.length; i += 4) {
+    const lum = (data[i] * 77 + data[i + 1] * 150 + data[i + 2] * 29) >> 8;
+    const out = lut[lum];
+    data[i] = out;
+    data[i + 1] = out;
+    data[i + 2] = out;
+  }
+
+  return true;
+}

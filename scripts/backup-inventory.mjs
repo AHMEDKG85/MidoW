@@ -23,19 +23,37 @@ const PROJECT_ID =
 const DATABASE_ID =
   process.env.MIDO_FIRESTORE_DATABASE_ID || appletConfig.firestoreDatabaseId || 'mido-optics-db2';
 
-const COLLECTIONS = [
+const CORE_COLLECTIONS = [
   'inv_branches',
   'inv_branchStock',
   'inv_categories',
   'inv_models',
   'inv_variants',
   'inv_images',
-  'inv_movements',
   'inv_saleLinks',
-  'inv_purchases',
   'inv_counts',
   'inv_settings',
 ];
+
+const HEAVY_HISTORY_COLLECTIONS = [
+  'inv_movements',
+  'inv_purchases',
+];
+
+function resolveBackupMode(now = new Date()) {
+  if (process.argv.includes('--full')) return 'full';
+  if (process.argv.includes('--daily')) return 'daily';
+
+  const envMode = String(process.env.BACKUP_MODE || 'auto').trim().toLowerCase();
+  if (envMode === 'full') return 'full';
+  if (envMode === 'daily' || envMode === 'light') return 'daily';
+
+  // Auto mode: full backup on Sunday (UTC day 0) or manual workflow_dispatch; daily backup otherwise.
+  if (process.env.GITHUB_EVENT_NAME === 'workflow_dispatch' || now.getUTCDay() === 0) {
+    return 'full';
+  }
+  return 'daily';
+}
 
 function base64Url(input) {
   return Buffer.from(input)
@@ -106,27 +124,36 @@ async function main() {
     console.error('Missing FIREBASE_SERVICE_ACCOUNT_JSON environment variable.');
     process.exit(1);
   }
+  const now = new Date();
+  const backupMode = resolveBackupMode(now);
+  const includeHistory = backupMode === 'full';
+  const collectionsToBackup = includeHistory
+    ? [...CORE_COLLECTIONS, ...HEAVY_HISTORY_COLLECTIONS]
+    : [...CORE_COLLECTIONS];
+
   const serviceAccount = JSON.parse(rawCreds);
   const token = await getAccessToken(serviceAccount);
 
   const snapshot = {
-    version: 1,
+    version: 2,
+    backupMode,
     projectId: PROJECT_ID,
     databaseId: DATABASE_ID,
-    exportedAtIso: new Date().toISOString(),
+    exportedAtIso: now.toISOString(),
+    skippedCollections: includeHistory ? [] : [...HEAVY_HISTORY_COLLECTIONS],
     collections: {},
   };
 
-  for (const col of COLLECTIONS) {
+  for (const col of collectionsToBackup) {
     snapshot.collections[col] = await fetchCollection(col, token);
   }
 
   const outDir = path.resolve(process.cwd(), process.env.BACKUP_OUTPUT_DIR || '.backups');
   fs.mkdirSync(outDir, { recursive: true });
-  const filename = `mido-inventory-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  const filename = `mido-inventory-backup-${backupMode}-${now.toISOString().slice(0, 10)}.json`;
   const outPath = path.join(outDir, filename);
   fs.writeFileSync(outPath, JSON.stringify(snapshot, null, 2), 'utf8');
-  console.log(`Inventory backup written to ${outPath}`);
+  console.log(`Inventory ${backupMode} backup written to ${outPath} (${collectionsToBackup.length} collections)`);
 }
 
 main().catch((err) => {

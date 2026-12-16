@@ -18,18 +18,30 @@ import { buildSafeFirestoreLocalCache } from './firestoreCache';
 
 const app = initializeApp(firebaseConfig);
 
+const configuredDatabaseId =
+  firebaseConfig.firestoreDatabaseId && firebaseConfig.firestoreDatabaseId !== '(default)'
+    ? firebaseConfig.firestoreDatabaseId
+    : undefined;
+
 let firestoreInstance: Firestore;
 try {
-  firestoreInstance = initializeFirestore(
-    app,
-    {
-      experimentalForceLongPolling: true,
-      localCache: buildSafeFirestoreLocalCache(),
-    },
-    firebaseConfig.firestoreDatabaseId
-  );
+  firestoreInstance = configuredDatabaseId
+    ? initializeFirestore(
+        app,
+        {
+          experimentalForceLongPolling: true,
+          localCache: buildSafeFirestoreLocalCache(),
+        },
+        configuredDatabaseId
+      )
+    : initializeFirestore(app, {
+        experimentalForceLongPolling: true,
+        localCache: buildSafeFirestoreLocalCache(),
+      });
 } catch {
-  firestoreInstance = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  firestoreInstance = configuredDatabaseId
+    ? getFirestore(app, configuredDatabaseId)
+    : getFirestore(app);
 }
 
 export const db = firestoreInstance;
@@ -207,6 +219,23 @@ export function isFirestoreUnavailableError(error: unknown): boolean {
   );
 }
 
+export function isFirestoreServiceDeniedError(error: unknown): boolean {
+  if (!error) return false;
+  const obj = typeof error === 'object' ? (error as { code?: unknown; message?: unknown }) : {};
+  const msg = (
+    error instanceof Error
+      ? error.message
+      : typeof obj.message === 'string'
+      ? obj.message
+      : String(error)
+  ).toLowerCase();
+  return (
+    msg.includes('permission denied on the service') ||
+    msg.includes('cloud firestore api has not been used') ||
+    msg.includes('firestore.googleapis.com')
+  );
+}
+
 export interface ConnectionTestResult {
   status: 'connected' | 'offline' | 'error';
   checkedAt: number;
@@ -247,6 +276,14 @@ export async function testConnection(): Promise<ConnectionTestResult> {
         checkedAt: Date.now(),
         latencyMs: Math.max(0, Date.now() - startedAt),
         message: 'تم تجاوز الحصة اليومية المجانية لقراءات Firestore مؤقتاً؛ البيانات محفوظة محلياً.',
+      };
+    }
+    if (isFirestoreServiceDeniedError(error)) {
+      return {
+        status: 'error',
+        checkedAt: Date.now(),
+        latencyMs: Math.max(0, Date.now() - startedAt),
+        message: `خدمة Cloud Firestore غير مفعّلة أو قاعدة البيانات غير مُنشأة في مشروع Firebase (${firebaseConfig.projectId}). افتح Firebase Console > Firestore Database وأنشئ قاعدة البيانات وفعّل Cloud Firestore API ثم انشر firestore.rules.`,
       };
     }
     if (isFirestoreUnavailableError(error)) {

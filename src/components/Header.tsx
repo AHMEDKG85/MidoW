@@ -19,13 +19,18 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { AppPage, NavPage } from '../types/optics';
+import { AppPage, NavPage, UiLanguage } from '../types/optics';
+import { NAV_TRANSLATIONS, t } from '../utils/i18n';
 
 interface HeaderProps {
   activePage: AppPage;
   onNavigate: (page: NavPage) => void;
   onAddCustomer: (triggerEl?: HTMLElement | null) => void;
   onAddRepair?: () => void;
+  onOpenQuickSearch?: () => void;
+  onOpenQrDeliver?: () => void;
+  lang?: UiLanguage;
+  onToggleLang?: () => void;
   shopName: string;
   syncIssuesCount?: number;
   unreadReviewsCount?: number;
@@ -138,11 +143,32 @@ export const Header: React.FC<HeaderProps> = ({
   onNavigate,
   onAddCustomer,
   onAddRepair,
+  onOpenQuickSearch,
+  onOpenQrDeliver,
+  lang = 'ar',
+  onToggleLang,
   shopName,
   syncIssuesCount = 0,
   unreadReviewsCount = 0,
   inventoryLowStockCount = 0,
 }) => {
+  const navLabels = NAV_TRANSLATIONS[lang];
+  const localizedAllNavItems = React.useMemo(
+    () =>
+      ALL_NAV_ITEMS.map((item) => {
+        const tr = navLabels[item.id];
+        return tr
+          ? {
+              ...item,
+              label: tr.label,
+              shortLabel: tr.shortLabel,
+              subtitle: tr.subtitle,
+            }
+          : item;
+      }),
+    [navLabels]
+  );
+
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuClosing, setMenuClosing] = useState(false);
   const closeTimerRef = useRef<number | null>(null);
@@ -166,11 +192,14 @@ export const Header: React.FC<HeaderProps> = ({
   };
   const pageAction =
     activePage === 'customers'
-      ? { label: 'إضافة عميل', run: (el: HTMLElement) => onAddCustomer(el) }
+      ? { label: t(lang, 'addCustomer'), run: (el: HTMLElement) => onAddCustomer(el) }
       : activePage === 'repairs' && onAddRepair
-      ? { label: 'إضافة تصليح', run: () => onAddRepair() }
+      ? { label: t(lang, 'addRepair'), run: () => onAddRepair() }
       : activePage === 'prices'
-      ? { label: 'إضافة صنف', run: () => window.dispatchEvent(new Event('mido:add-price-item')) }
+      ? {
+          label: lang === 'en' ? 'Add Item' : 'إضافة صنف',
+          run: () => window.dispatchEvent(new Event('mido:add-price-item')),
+        }
       : null;
   const hasPageAction = Boolean(pageAction);
   const brandRef = useRef<HTMLAnchorElement | null>(null);
@@ -268,8 +297,8 @@ export const Header: React.FC<HeaderProps> = ({
     };
   }, []);
 
-  const barItems = barIds.flatMap((id) => ALL_NAV_ITEMS.filter((item) => item.id === id));
-  const menuItems = ALL_NAV_ITEMS.filter((item) => !barIds.includes(item.id));
+  const barItems = barIds.flatMap((id) => localizedAllNavItems.filter((item) => item.id === id));
+  const menuItems = localizedAllNavItems.filter((item) => !barIds.includes(item.id));
   const activeMenuItem = menuItems.find((item) => item.id === activePage) ?? null;
   const slotCount = barItems.length + 1;
   const thumbIndex = menuOpen || activeMenuItem ? barItems.length : barIds.indexOf(activePage as NavPage);
@@ -509,7 +538,7 @@ export const Header: React.FC<HeaderProps> = ({
               index={thumbIndex}
             />
             <nav
-              aria-label="التنقل الرئيسي"
+              aria-label={lang === 'en' ? 'Primary navigation' : 'التنقل الرئيسي'}
               className="hidden md:contents text-xs font-semibold"
             >
               {barItems.map((item) => {
@@ -542,7 +571,7 @@ export const Header: React.FC<HeaderProps> = ({
                     )}
                     {showLowStockBadge && (
                       <span
-                        title="تنبيهات انخفاض المخزون"
+                        title={lang === 'en' ? 'Low stock alerts' : 'تنبيهات انخفاض المخزون'}
                         className="min-w-[18px] h-[18px] px-1 rounded-md bg-amber-600 text-white text-[10px] font-extrabold inline-flex items-center justify-center tabular-nums"
                       >
                         {lowStockBadge > 99 ? '99+' : lowStockBadge}
@@ -559,7 +588,7 @@ export const Header: React.FC<HeaderProps> = ({
                 ref={desktopMenuBtnRef}
                 type="button"
                 onClick={toggleMenu}
-                aria-label="القائمة"
+                aria-label={t(lang, 'more')}
                 aria-expanded={menuOpen}
                 aria-haspopup="menu"
                 className={`lg-top-item max-md:!hidden min-h-[40px] px-2.5 sm:px-3.5 py-2 rounded-xl border text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
@@ -574,7 +603,7 @@ export const Header: React.FC<HeaderProps> = ({
                   <Menu className="w-4 h-4 md:w-5 md:h-5 shrink-0" />
                 )}
                 <span className="hidden sm:inline">
-                  {activeMenuItem ? activeMenuItem.shortLabel : 'القائمة'}
+                  {activeMenuItem ? activeMenuItem.shortLabel : t(lang, 'more')}
                 </span>
                 {unreadReviewsCount > 0 && !barIds.includes('reviews') && (
                   <span className="min-w-[18px] h-[18px] px-1 rounded-md bg-amber-600 text-white text-[10px] font-extrabold inline-flex items-center justify-center tabular-nums">
@@ -592,15 +621,15 @@ export const Header: React.FC<HeaderProps> = ({
                 <div
                   ref={menuRef}
                   role="menu"
-                  aria-label="قائمة الصفحات"
+                  aria-label={t(lang, 'allNavTitle')}
                   className={`lg-menu ${menuClosing ? 'is-closing' : ''} fixed inset-x-3 bottom-[calc(86px+env(safe-area-inset-bottom,0px))] top-auto max-h-[min(68vh,500px)] sm:right-auto sm:w-[340px] md:inset-x-auto md:bottom-auto md:absolute md:left-0 md:top-[calc(100%+0.65rem)] md:w-80 md:max-h-[75vh] overflow-y-auto p-2.5 z-50 space-y-1`}
                 >
                   <div className="px-3 py-1.5 text-[11px] font-bold text-slate-500 dark:text-slate-400 flex items-center justify-between">
-                    <span>أقسام النظام</span>
+                    <span>{t(lang, 'allNavTitle')}</span>
                     <button
                       type="button"
                       onClick={closeMenu}
-                      aria-label="إغلاق القائمة"
+                      aria-label={t(lang, 'close')}
                       className="text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-100 p-1 rounded-full cursor-pointer"
                     >
                       <X className="w-3.5 h-3.5" />
@@ -685,15 +714,15 @@ export const Header: React.FC<HeaderProps> = ({
             }
           >
             {pageAction && (
-            <button
-              key={pageAction.label}
-              type="button"
-              onClick={(e) => pageAction.run(e.currentTarget)}
-              className="lg-reveal-inline lg-gold-glass min-h-[40px] px-3.5 sm:px-4 py-2 rounded-full bg-gradient-to-br from-[#d9b65c] to-[#a8832f] hover:from-[#e3c26e] hover:to-[#977427] text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 shadow-sm transition-all active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              <span>{pageAction.label}</span>
-            </button>
+              <button
+                key={pageAction.label}
+                type="button"
+                onClick={(e) => pageAction.run(e.currentTarget)}
+                className="lg-reveal-inline lg-gold-glass min-h-[40px] px-3.5 sm:px-4 py-2 rounded-full bg-gradient-to-br from-[#d9b65c] to-[#a8832f] hover:from-[#e3c26e] hover:to-[#977427] text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 shadow-sm transition-all active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>{pageAction.label}</span>
+              </button>
             )}
           </div>
         </div>
@@ -701,7 +730,7 @@ export const Header: React.FC<HeaderProps> = ({
 
       {/* Mobile Fixed Bottom Thumb-Zone Tab Bar (< md) */}
       <nav
-        aria-label="التنقل السريع"
+        aria-label={lang === 'en' ? 'Quick navigation' : 'التنقل السريع'}
         className="lg-tabbar md:hidden print:hidden fixed z-40"
       >
         <div
@@ -749,7 +778,7 @@ export const Header: React.FC<HeaderProps> = ({
             ref={mobileMoreBtnRef}
             type="button"
             onClick={toggleMenu}
-            aria-label="المزيد من الصفحات"
+            aria-label={t(lang, 'more')}
             aria-expanded={menuOpen}
             className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[44px] px-1 rounded-full transition-colors cursor-pointer ${
               activeMenuItem || menuOpen
@@ -770,7 +799,7 @@ export const Header: React.FC<HeaderProps> = ({
               )}
             </span>
             <span className="text-[10px] leading-tight whitespace-nowrap">
-              {activeMenuItem ? activeMenuItem.shortLabel : 'القائمة'}
+              {activeMenuItem ? activeMenuItem.shortLabel : t(lang, 'more')}
             </span>
           </button>
         </div>

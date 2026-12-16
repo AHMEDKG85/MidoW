@@ -47,6 +47,7 @@ import {
   buildMacroFocusConstraints,
   buildMacroVideoConstraints,
   computeRecommendedMacroZoom,
+  enhanceQrImageDataContrast,
   extractMacroCapabilities,
   pickPreferredMacroCamera,
   rankCamerasForMacro,
@@ -269,11 +270,15 @@ test('label PDF layout presets, copy expansion, and A4 grid placement calculatio
   assert.deepEqual(getLabelPresetDimensions('thermal_50x30'), { widthMm: 50, heightMm: 30 });
   assert.deepEqual(getLabelPresetDimensions('thermal_40x20'), { widthMm: 40, heightMm: 20 });
 
-  for (const [width, height] of [[472, 236], [590, 354], [700, 420]]) {
+  for (const [width, height] of [[472, 236], [590, 354], [1000, 600]]) {
     const label = computeQrLabelLayout(width, height);
-    assert.ok(Math.abs(label.qrX * 2 + label.qrSize - width) <= 1);
-    assert.ok(label.qrY < label.brandY);
-    assert.ok(label.brandY < label.priceY);
+    // QR sits on the left side and fills ~90% of label height (capped at 56% width)
+    assert.ok(label.qrX < label.textX);
+    assert.ok(label.qrX + label.qrSize < label.textX);
+    assert.ok(label.qrSize >= Math.round(height * 0.85));
+    assert.ok(label.textCenterX > label.qrX + label.qrSize);
+    assert.ok(label.brandY < label.colorY);
+    assert.ok(label.colorY < label.priceY);
     assert.ok(label.priceY < label.codeY);
     assert.ok(label.qrSize >= 96);
   }
@@ -287,6 +292,7 @@ test('label PDF layout presets, copy expansion, and A4 grid placement calculatio
   const printableVariants = variantsToPrintableLabels(variants);
   assert.equal(printableVariants[0].barcode, 'MO00000001');
   assert.equal(printableVariants[0].brand, 'MIDO');
+  assert.equal(printableVariants[0].colorName, 'Black');
   assert.equal(printableVariants[0].price, 950);
 
   const a4 = computeA4GridLayout(30, 50, 30);
@@ -1142,6 +1148,23 @@ test('macroCamera prefers dedicated macro lenses, respects saved lens, and confi
   assert.deepEqual(autoFocus, {
     advanced: [{ focusMode: 'continuous' }],
   });
+
+  // Low-contrast thermal frame stretching expands washed-out grays cleanly toward black & white
+  const lowContrast = new Uint8ClampedArray(100 * 4);
+  for (let p = 0; p < 100; p++) {
+    const val = p < 50 ? 95 : 165;
+    lowContrast[p * 4] = val;
+    lowContrast[p * 4 + 1] = val;
+    lowContrast[p * 4 + 2] = val;
+    lowContrast[p * 4 + 3] = 255;
+  }
+  assert.equal(enhanceQrImageDataContrast(lowContrast), true);
+  assert.ok(lowContrast[0] <= 10);
+  assert.ok(lowContrast[60 * 4] >= 245);
+
+  // Uniform blank frames skip contrast amplification cleanly
+  const flatFrame = new Uint8ClampedArray(20 * 4).fill(128);
+  assert.equal(enhanceQrImageDataContrast(flatFrame), false);
 });
 
 

@@ -239,7 +239,12 @@ function readLocalState(): LocalInventoryState {
   }
 }
 
-export function useInventoryStore(source: InvSource) {
+export interface UseInventoryStoreOptions {
+  loadHeavyHistory?: boolean;
+}
+
+export function useInventoryStore(source: InvSource, options?: UseInventoryStoreOptions) {
+  const loadHeavyHistory = options?.loadHeavyHistory ?? true;
   const [user, setUser] = useState<User | null>(() => auth.currentUser);
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
@@ -277,6 +282,7 @@ export function useInventoryStore(source: InvSource) {
   const quotaPausedRef = useRef<boolean>(false);
   const invSettingsExistOnServerRef = useRef<boolean | null>(null);
   const activeCloudUnsubsRef = useRef<Array<() => void>>([]);
+  const heavyHistoryLoadedForUidRef = useRef<string | null>(null);
 
   const isCloudActive = Boolean(user && user.emailVerified);
   const ownerId = user?.uid || 'local';
@@ -436,64 +442,6 @@ export function useInventoryStore(source: InvSource) {
       }
     };
 
-    const loadOneTimeCollection = async <T extends { createdAtMs?: number; startedAtMs?: number }>(
-      colName: 'movements' | 'purchases' | 'counts' | 'backups',
-      orderField: 'createdAtMs' | 'startedAtMs',
-      maxRows: number,
-      setter: (rows: T[]) => void,
-      useCacheOnly = false
-    ) => {
-      if (cancelled || quotaPausedRef.current) return;
-      const orderedQ = query(invCol(colName), where('ownerId', '==', uid), orderBy(orderField, 'desc'), limit(maxRows));
-      if (useCacheOnly) {
-        try {
-          const cachedSnap = await getDocsFromCache(orderedQ);
-          if (!cancelled && !cachedSnap.empty) {
-            setter(cachedSnap.docs.map((d) => d.data() as T));
-            return;
-          }
-        } catch {
-          // try unordered cache fallback
-        }
-        try {
-          const cachedFallback = await getDocsFromCache(
-            query(invCol(colName), where('ownerId', '==', uid), limit(maxRows))
-          );
-          if (!cancelled && !cachedFallback.empty) {
-            const items = cachedFallback.docs.map((d) => d.data() as T);
-            items.sort((a, b) => ((b[orderField] as number) || 0) - ((a[orderField] as number) || 0));
-            setter(items);
-          }
-        } catch {
-          // keep initial/cached state without spending server reads
-        }
-        return;
-      }
-      try {
-        const snap = await getDocs(orderedQ);
-        if (!cancelled) setter(snap.docs.map((d) => d.data() as T));
-      } catch (err) {
-        const code = typeof (err as { code?: unknown })?.code === 'string'
-          ? String((err as { code?: string }).code).toLowerCase()
-          : '';
-        const msg = err instanceof Error ? err.message : '';
-        if (code === 'failed-precondition' || /requires an index/i.test(msg)) {
-          if (cancelled || quotaPausedRef.current) return;
-          try {
-            const fallbackSnap = await getDocs(query(invCol(colName), where('ownerId', '==', uid), limit(maxRows)));
-            if (cancelled) return;
-            const items = fallbackSnap.docs.map((d) => d.data() as T);
-            items.sort((a, b) => ((b[orderField] as number) || 0) - ((a[orderField] as number) || 0));
-            setter(items);
-          } catch (fallbackErr) {
-            handleErr(colName)(fallbackErr);
-          }
-          return;
-        }
-        handleErr(colName)(err);
-      }
-    };
-
     const bootstrapCloud = async () => {
       if (quotaPausedRef.current || isFirestoreQuotaCooldownActive()) {
         quotaPausedRef.current = true;
@@ -575,7 +523,7 @@ export function useInventoryStore(source: InvSource) {
         )
       );
 
-      // 3. One-time reads for low-churn & heavy collections (cache-first within 20-minute TTL to preserve free daily read quota)
+      // 3. One-time reads for low-churn & heavy collections (cache-first within 6-hour TTL to preserve free daily read quota)
       const fetchSecondaryFromServer = shouldFetchSecondaryFromServer(readSecondarySyncAt());
       const useSecondaryCacheOnly = !fetchSecondaryFromServer;
 
@@ -679,10 +627,6 @@ export function useInventoryStore(source: InvSource) {
       await Promise.allSettled([
         loadBranchesOnce(),
         loadCategoriesOnce(),
-        loadOneTimeCollection<InvMovement>('movements', 'createdAtMs', 40, setCloudMovements, useSecondaryCacheOnly),
-        loadOneTimeCollection<InvPurchase>('purchases', 'createdAtMs', 20, setCloudPurchases, useSecondaryCacheOnly),
-        loadOneTimeCollection<InvCountSession>('counts', 'startedAtMs', 20, setCloudCounts, useSecondaryCacheOnly),
-        loadOneTimeCollection<InvBackupRecord>('backups', 'createdAtMs', 3, setCloudBackups, useSecondaryCacheOnly),
       ]);
 
       if (!cancelled && !quotaPausedRef.current) {
@@ -701,6 +645,82 @@ export function useInventoryStore(source: InvSource) {
       activeCloudUnsubsRef.current = [];
     };
   }, [commitLocalState, isCloudActive, userUid]);
+
+  // Deferred fetch of heavy audit/purchase/count/backup collections ONLY when Inventory/Catalog is needed
+  useEffect(() => {
+    if (
+      !loadHeavyHistory ||
+      !isCloudActive ||
+      !userUid ||
+      quotaPausedRef.current ||
+      isFirestoreQuotaCooldownActive() ||
+      heavyHistoryLoadedForUidRef.current === userUid
+    ) {
+      return;
+    }
+    heavyHistoryLoadedForUidRef.current = userUid;
+    let cancelled = false;
+    const uid = userUid;
+
+    const readSecondarySyncAt = (): number => {
+      try {
+        const raw = localStorage.getItem(`${INV_SECONDARY_SYNC_KEY_PREFIX}${uid}`);
+        const num = raw ? Number(raw) : 0;
+        return Number.isFinite(num) ? num : 0;
+      } catch {
+        return 0;
+      }
+    };
+    const fetchSecondaryFromServer = shouldFetchSecondaryFromServer(readSecondarySyncAt());
+    const useCacheOnly = !fetchSecondaryFromServer;
+
+    const fetchHeavy = async <T extends { createdAtMs?: number; startedAtMs?: number }>(
+      colName: 'movements' | 'purchases' | 'counts' | 'backups',
+      orderField: 'createdAtMs' | 'startedAtMs',
+      maxRows: number,
+      setter: (rows: T[]) => void
+    ) => {
+      if (cancelled || quotaPausedRef.current) return;
+      const orderedQ = query(invCol(colName), where('ownerId', '==', uid), orderBy(orderField, 'desc'), limit(maxRows));
+      if (useCacheOnly) {
+        try {
+          const cachedSnap = await getDocsFromCache(orderedQ);
+          if (!cancelled && !cachedSnap.empty) {
+            setter(cachedSnap.docs.map((d) => d.data() as T));
+            return;
+          }
+        } catch {
+          // ignore cache miss
+        }
+      }
+      try {
+        const snap = await getDocs(orderedQ);
+        if (!cancelled) setter(snap.docs.map((d) => d.data() as T));
+      } catch {
+        try {
+          const fallbackSnap = await getDocs(query(invCol(colName), where('ownerId', '==', uid), limit(maxRows)));
+          if (!cancelled) {
+            const items = fallbackSnap.docs.map((d) => d.data() as T);
+            items.sort((a, b) => ((b[orderField] as number) || 0) - ((a[orderField] as number) || 0));
+            setter(items);
+          }
+        } catch {
+          // keep local/cached fallback silently
+        }
+      }
+    };
+
+    void Promise.allSettled([
+      fetchHeavy<InvMovement>('movements', 'createdAtMs', 40, setCloudMovements),
+      fetchHeavy<InvPurchase>('purchases', 'createdAtMs', 20, setCloudPurchases),
+      fetchHeavy<InvCountSession>('counts', 'startedAtMs', 20, setCloudCounts),
+      fetchHeavy<InvBackupRecord>('backups', 'createdAtMs', 3, setCloudBackups),
+    ]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [loadHeavyHistory, isCloudActive, userUid]);
 
   // Active counting session items listener when cloud-active
   useEffect(() => {

@@ -282,7 +282,14 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
         try {
           const parsed = JSON.parse(displayMsg) as { error?: string; operationType?: string; path?: string };
           if (parsed.error) {
-            displayMsg = `${parsed.error} (${parsed.operationType || 'write'} · ${parsed.path || 'firestore'})`;
+            if (parsed.error.toLowerCase().includes('permission denied on the service')) {
+              displayMsg =
+                lang === 'en'
+                  ? `Firestore API / database is not enabled yet on this Firebase project (${parsed.path || 'firestore'}).`
+                  : `خدمة Cloud Firestore غير مفعّلة أو قاعدة البيانات لم تُنشأ بعد في مشروع Firebase الحالي (${parsed.path || 'firestore'}).`;
+            } else {
+              displayMsg = `${parsed.error} (${parsed.operationType || 'write'} · ${parsed.path || 'firestore'})`;
+            }
           }
         } catch {
           // keep original message

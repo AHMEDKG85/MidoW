@@ -253,12 +253,29 @@ export const LabelsView: React.FC<LabelsViewProps> = ({
                 </div>
               </div>
 
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <BarcodePreviewCanvas value={v.barcode} height={64} />
-                  <div className="min-w-0 text-[11px]">
-                    <p className="font-extrabold text-[#8f6c1e] truncate">{v.brand || 'MIDO'}</p>
-                    <p className="font-bold text-slate-800 dark:text-slate-100">{v.price.toLocaleString()} EGP</p>
+              <div className="flex items-center justify-between gap-2.5">
+                <div
+                  dir="ltr"
+                  className="flex items-center gap-2.5 min-w-0 flex-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-white px-2.5 py-2 text-left shadow-xs"
+                >
+                  <BarcodePreviewCanvas
+                    value={v.barcode}
+                    height={84}
+                    className="shrink-0 border-0 rounded-md"
+                  />
+                  <div className="min-w-0 flex-1 border-l border-slate-200 pl-2.5 space-y-0.5">
+                    <p className="text-[11px] font-extrabold text-[#785610] truncate">
+                      {v.brand || 'MIDO'}
+                    </p>
+                    <p className="text-[11px] font-bold text-slate-800 truncate">
+                      {v.colorName}
+                    </p>
+                    <p className="text-xs font-black text-slate-950 font-mono-num">
+                      {v.price.toLocaleString()} EGP
+                    </p>
+                    <p className="text-[10px] font-semibold text-slate-500 font-mono-num truncate">
+                      {v.barcode}
+                    </p>
                   </div>
                 </div>
                 <button
@@ -272,7 +289,7 @@ export const LabelsView: React.FC<LabelsViewProps> = ({
                       showPrice: true,
                     })
                   }
-                  className="min-h-[34px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-[11px] font-bold text-[#8f6c1e] dark:text-[#e8cf8b] inline-flex items-center gap-1 cursor-pointer shrink-0"
+                  className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-[11px] font-bold text-[#8f6c1e] dark:text-[#e8cf8b] inline-flex items-center gap-1 cursor-pointer shrink-0"
                 >
                   <Printer className="w-3.5 h-3.5" />
                   <span>PDF</span>

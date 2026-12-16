@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
+import jsQR from 'jsqr';
 import {
   Camera,
   Crosshair,
@@ -17,6 +18,7 @@ import {
   CameraLensInfo,
   clampNumber,
   computeRecommendedMacroZoom,
+  enhanceQrImageDataContrast,
   extractMacroCapabilities,
   MACRO_CAMERA_STORAGE_KEYS,
   MacroTrackCapabilities,
@@ -94,19 +96,20 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
     readSavedBool(MACRO_CAMERA_STORAGE_KEYS.macroMode, true)
   );
   const macroModeRef = useRef(macroMode);
+  const [scanAllFormats, setScanAllFormats] = useState<boolean>(false);
+  const [focusPulse, setFocusPulse] = useState<boolean>(false);
 
   const [cameraLenses, setCameraLenses] = useState<CameraLensInfo[]>([]);
   const [selectedCameraId, setSelectedCameraId] = useState<string | null>(() =>
     readSavedString(MACRO_CAMERA_STORAGE_KEYS.preferredCameraId)
   );
   const [activeCameraId, setActiveCameraId] = useState<string | null>(null);
-  const autoSwitchedMacroRef = useRef(false);
 
   const [trackCaps, setTrackCaps] = useState<MacroTrackCapabilities>(() =>
     extractMacroCapabilities(null)
   );
   const [zoomValue, setZoomValue] = useState<number>(1);
-  const [digitalZoom, setDigitalZoom] = useState<number>(1.5);
+  const [digitalZoom, setDigitalZoom] = useState<number>(1.35);
   const digitalZoomRef = useRef(digitalZoom);
 
   const [torchOn, setTorchOn] = useState<boolean>(false);
@@ -134,10 +137,10 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
     if (!clean) return;
     const now = Date.now();
     const prev = lastEmitRef.current;
-    // Prevent simultaneous double-triggers from Html5Qrcode + high-res BarcodeDetector pass
+    // Prevent simultaneous double-triggers from Html5Qrcode + jsQR + BarcodeDetector
     // while still supporting continuous scanning in CountingView.
     if (prev.code === clean && now - prev.at < 1400) return;
-    if (now - prev.at < 600) return;
+    if (now - prev.at < 550) return;
     lastEmitRef.current = { code: clean, at: now };
     onDetectedRef.current(clean);
   };
@@ -194,6 +197,10 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   ) => {
     const scanner = scannerRef.current;
     if (!scanner || !scanner.isScanning) return;
+    if (mode === 'refocus') {
+      setFocusPulse(true);
+      window.setTimeout(() => setFocusPulse(false), 550);
+    }
     const constraints = buildMacroFocusConstraints(trackCaps, {
       mode,
       focusDistance: distance,
@@ -207,7 +214,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
           if (backToAuto && scannerRef.current === scanner && scanner.isScanning) {
             void scanner.applyVideoConstraints(backToAuto).catch(() => undefined);
           }
-        }, 450);
+        }, 420);
       }
     } catch {
       // Ignore unsupported focus constraints on certain drivers.
@@ -227,7 +234,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
         void applyHardwareZoom(rec);
       }
     } else {
-      setDigitalZoom(next ? 1.5 : 1);
+      setDigitalZoom(next ? 1.35 : 1);
     }
     if (next && trackCaps.supportsContinuousFocus && !manualFocusEnabled) {
       void applyFocusUpdate('auto');
@@ -235,7 +242,6 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   };
 
   const handleSelectLens = (lensId: string) => {
-    autoSwitchedMacroRef.current = true;
     writeStorage(MACRO_CAMERA_STORAGE_KEYS.preferredCameraId, lensId);
     writeStorage(MACRO_CAMERA_STORAGE_KEYS.preferredZoom, null);
     setSelectedCameraId(lensId);
@@ -243,28 +249,35 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) {
-      autoSwitchedMacroRef.current = false;
       return;
     }
 
     let cancelled = false;
     let detectorIntervalId: number | null = null;
+    let initialRefocusTimerId: number | null = null;
+    const formats = scanAllFormats
+      ? [
+          Html5QrcodeSupportedFormats.QR_CODE,
+          Html5QrcodeSupportedFormats.CODE_128,
+          Html5QrcodeSupportedFormats.CODE_39,
+          Html5QrcodeSupportedFormats.EAN_13,
+          Html5QrcodeSupportedFormats.EAN_8,
+          Html5QrcodeSupportedFormats.UPC_A,
+          Html5QrcodeSupportedFormats.UPC_E,
+          Html5QrcodeSupportedFormats.ITF,
+        ]
+      : [
+          Html5QrcodeSupportedFormats.QR_CODE,
+          Html5QrcodeSupportedFormats.CODE_128,
+        ];
+
     const html5Qr = new Html5Qrcode(`qr-reader-${regionId}`, {
       verbose: false,
       useBarCodeDetectorIfSupported: true,
       experimentalFeatures: {
         useBarCodeDetectorIfSupported: true,
       },
-      formatsToSupport: [
-        Html5QrcodeSupportedFormats.QR_CODE,
-        Html5QrcodeSupportedFormats.CODE_128,
-        Html5QrcodeSupportedFormats.CODE_39,
-        Html5QrcodeSupportedFormats.EAN_13,
-        Html5QrcodeSupportedFormats.EAN_8,
-        Html5QrcodeSupportedFormats.UPC_A,
-        Html5QrcodeSupportedFormats.UPC_E,
-        Html5QrcodeSupportedFormats.ITF,
-      ],
+      formatsToSupport: formats,
     });
     scannerRef.current = html5Qr;
     setCameraError(null);
@@ -273,28 +286,28 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
     setManualFocusEnabled(false);
 
     const scanConfig = {
-      fps: 20,
+      fps: scanAllFormats ? 15 : 22,
       disableFlip: true,
       qrbox: (viewfinderWidth: number, viewfinderHeight: number) => {
-        const minSide = Math.max(180, Math.min(viewfinderWidth, viewfinderHeight));
-        const ratio = macroModeRef.current ? 0.62 : 0.74;
-        const edge = Math.max(150, Math.min(300, Math.round(minSide * ratio)));
+        const minSide = Math.max(200, Math.min(viewfinderWidth, viewfinderHeight));
+        const edge = Math.max(180, Math.min(360, Math.round(minSide * 0.84)));
         return { width: edge, height: edge };
       },
     };
 
     const startWithFallback = async () => {
       let initialCameraId = selectedCameraId;
-      let discoveredDevices: Array<{ id: string; label: string }> = [];
 
       try {
-        discoveredDevices = await Html5Qrcode.getCameras();
+        const discoveredDevices = await Html5Qrcode.getCameras();
         if (!cancelled && discoveredDevices.length > 0) {
           const ranked = rankCamerasForMacro(discoveredDevices);
           setCameraLenses(ranked);
+          // Default to the sharp Main Autofocus Rear camera (preferMacro: false) so users are NOT
+          // forced onto low-res fixed-focus 2MP Android macro sensors; they can still pick Macro manually.
           if (!initialCameraId) {
             const preferred = pickPreferredMacroCamera(discoveredDevices, {
-              preferMacro: macroModeRef.current,
+              preferMacro: false,
             });
             if (preferred && preferred.isRear) {
               initialCameraId = preferred.id;
@@ -330,7 +343,6 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
       } catch (firstErr) {
         if (cancelled) return;
         const msg = firstErr instanceof Error ? firstErr.message : String(firstErr);
-        // Retry without ideal 1080p constraints or stale saved camera ID if hardware rejected them.
         if (initialCameraId && /Overconstrained|NotFound|Requested device/i.test(msg)) {
           initialCameraId = null;
           writeStorage(MACRO_CAMERA_STORAGE_KEYS.preferredCameraId, null);
@@ -357,28 +369,19 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
           // ignore
         }
 
-        // Re-enumerate cameras AFTER permission is granted so full lens labels (including Macro) appear.
+        // Re-enumerate cameras AFTER permission is granted so full lens labels appear.
         let rankedLenses: CameraLensInfo[] = [];
         try {
           const devices = await Html5Qrcode.getCameras();
           if (!cancelled && devices.length > 0) {
             rankedLenses = rankCamerasForMacro(devices);
             setCameraLenses(rankedLenses);
-
-            if (macroModeRef.current && !selectedCameraId && !autoSwitchedMacroRef.current) {
-              const dedicatedMacro = rankedLenses.find((cam) => cam.isDedicatedMacro);
-              if (dedicatedMacro && dedicatedMacro.id !== runningDeviceId) {
-                autoSwitchedMacroRef.current = true;
-                setSelectedCameraId(dedicatedMacro.id);
-                return;
-              }
-            }
           }
         } catch {
           // ignore enumeration errors
         }
 
-        // Extract hardware zoom / torch / macro focus capabilities and apply defaults.
+        // Extract hardware zoom / torch / autofocus capabilities and apply clean defaults.
         try {
           const rawCaps = html5Qr.getRunningTrackCapabilities();
           const parsedCaps = extractMacroCapabilities(rawCaps);
@@ -389,6 +392,27 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
             const focusConstraints = buildMacroFocusConstraints(parsedCaps, { mode: 'auto' });
             if (focusConstraints) {
               await html5Qr.applyVideoConstraints(focusConstraints).catch(() => undefined);
+            }
+
+            // Gentle refocus pulse after stream settles so close-up autofocus snaps rapidly.
+            if (parsedCaps.supportsSingleShotFocus && parsedCaps.supportsContinuousFocus) {
+              initialRefocusTimerId = window.setTimeout(() => {
+                if (cancelled || !html5Qr.isScanning) return;
+                const pulse = buildMacroFocusConstraints(parsedCaps, { mode: 'refocus' });
+                if (pulse) {
+                  void html5Qr
+                    .applyVideoConstraints(pulse)
+                    .then(() => {
+                      const backAuto = buildMacroFocusConstraints(parsedCaps, { mode: 'auto' });
+                      if (backAuto && !cancelled && html5Qr.isScanning) {
+                        window.setTimeout(() => {
+                          void html5Qr.applyVideoConstraints(backAuto).catch(() => undefined);
+                        }, 380);
+                      }
+                    })
+                    .catch(() => undefined);
+                }
+              }, 600);
             }
 
             const currentLens = rankedLenses.find(
@@ -421,48 +445,85 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
           // ignore capability extraction errors
         }
 
-        // Engine 2: Native High-Res Center-Crop Macro BarcodeDetector Boost
-        // Html5Qrcode downsamples frames to CSS pixels (~220px). Running native BarcodeDetector
-        // directly on the full-resolution center crop dramatically boosts tiny macro QR reads.
+        // Engine 2 + Engine 3: Direct High-Res Multi-Pass Frame Pipeline (jsQR + Native BarcodeDetector)
+        // Alternates wide frame (catches off-center left QRs), center macro crop, and adaptive
+        // contrast-stretched pass (fixes thermal ink contrast, glare, and indoor lighting).
         const NativeDetector = (
           window as unknown as { BarcodeDetector?: NativeBarcodeDetectorCtor }
         ).BarcodeDetector;
+        let nativeDetector: NativeBarcodeDetector | null = null;
         if (NativeDetector) {
           try {
-            const detector = new NativeDetector({
-              formats: ['qr_code', 'code_128', 'ean_13', 'ean_8', 'upc_a', 'upc_e'],
+            nativeDetector = new NativeDetector({
+              formats: scanAllFormats
+                ? ['qr_code', 'code_128', 'code_39', 'ean_13', 'ean_8', 'upc_a', 'upc_e']
+                : ['qr_code', 'code_128'],
             });
-            const cropCanvas = document.createElement('canvas');
-            const cropCtx = cropCanvas.getContext('2d', { willReadFrequently: true });
-            let busy = false;
+          } catch {
+            nativeDetector = null;
+          }
+        }
 
-            detectorIntervalId = window.setInterval(() => {
-              if (cancelled || busy || !cropCtx) return;
-              const host = document.getElementById(`qr-reader-${regionId}`);
-              const video = host?.querySelector('video');
-              if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
-                return;
-              }
+        const cropCanvas = document.createElement('canvas');
+        const cropCtx = cropCanvas.getContext('2d', { willReadFrequently: true });
+        let busy = false;
+        let tick = 0;
 
-              busy = true;
-              const vw = video.videoWidth;
-              const vh = video.videoHeight;
-              const minDim = Math.min(vw, vh);
-              const zoomDivisor = macroModeRef.current ? Math.max(1, digitalZoomRef.current) : 1;
-              const cropRatio = (macroModeRef.current ? 0.62 : 0.78) / Math.min(2, zoomDivisor);
-              const cropSize = Math.max(180, Math.round(minDim * cropRatio));
-              const sx = Math.max(0, Math.round((vw - cropSize) / 2));
-              const sy = Math.max(0, Math.round((vh - cropSize) / 2));
-              const targetSize = Math.min(960, cropSize);
+        detectorIntervalId = window.setInterval(() => {
+          if (cancelled || busy || !cropCtx) return;
+          const host = document.getElementById(`qr-reader-${regionId}`);
+          const video = host?.querySelector('video');
+          if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
+            return;
+          }
 
-              if (cropCanvas.width !== targetSize || cropCanvas.height !== targetSize) {
-                cropCanvas.width = targetSize;
-                cropCanvas.height = targetSize;
-              }
-              cropCtx.imageSmoothingEnabled = false;
-              cropCtx.drawImage(video, sx, sy, cropSize, cropSize, 0, 0, targetSize, targetSize);
+          busy = true;
+          try {
+            const vw = video.videoWidth;
+            const vh = video.videoHeight;
+            const minDim = Math.min(vw, vh);
+            const zoomDivisor = macroModeRef.current
+              ? Math.max(1, Math.min(1.6, digitalZoomRef.current))
+              : 1;
 
-              void detector
+            const pass = tick % 3;
+            tick += 1;
+
+            // Pass 0: Wide 88% crop (catches left-aligned QR without dead-center aim)
+            // Pass 1: Tighter 62% center crop (higher detail per QR module)
+            // Pass 2: 74% crop + adaptive contrast stretch (handles glare & faint thermal ink)
+            const baseRatio = pass === 0 ? 0.88 : pass === 1 ? 0.62 : 0.74;
+            const cropRatio = Math.max(0.45, Math.min(0.95, baseRatio / (pass === 0 ? 1 : zoomDivisor)));
+            const cropSize = Math.max(200, Math.round(minDim * cropRatio));
+            const sx = Math.max(0, Math.round((vw - cropSize) / 2));
+            const sy = Math.max(0, Math.round((vh - cropSize) / 2));
+            const targetSize = Math.min(pass === 2 ? 560 : nativeDetector ? 840 : 560, cropSize);
+
+            if (cropCanvas.width !== targetSize || cropCanvas.height !== targetSize) {
+              cropCanvas.width = targetSize;
+              cropCanvas.height = targetSize;
+            }
+            cropCtx.imageSmoothingEnabled = pass === 0;
+            cropCtx.drawImage(video, sx, sy, cropSize, cropSize, 0, 0, targetSize, targetSize);
+
+            const imageData = cropCtx.getImageData(0, 0, targetSize, targetSize);
+            if (pass === 2) {
+              enhanceQrImageDataContrast(imageData.data);
+              cropCtx.putImageData(imageData, 0, 0);
+            }
+
+            // jsQR works on every device/browser (including iOS Safari & weak ZXing frames)
+            const jsQrHit = jsQR(imageData.data, targetSize, targetSize, {
+              inversionAttempts: 'attemptBoth',
+            });
+            if (jsQrHit?.data && jsQrHit.data.trim()) {
+              emitDecodedCode(jsQrHit.data);
+              busy = false;
+              return;
+            }
+
+            if (nativeDetector) {
+              void nativeDetector
                 .detect(cropCanvas)
                 .then((codes) => {
                   if (cancelled || !Array.isArray(codes) || codes.length === 0) return;
@@ -475,11 +536,13 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
                 .finally(() => {
                   busy = false;
                 });
-            }, 140);
+            } else {
+              busy = false;
+            }
           } catch {
-            // Native BarcodeDetector unavailable for requested formats; Html5Qrcode continues normally.
+            busy = false;
           }
-        }
+        }, 110);
       })
       .catch((err: unknown) => {
         if (cancelled) return;
@@ -496,6 +559,9 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
       if (detectorIntervalId !== null) {
         window.clearInterval(detectorIntervalId);
       }
+      if (initialRefocusTimerId !== null) {
+        window.clearTimeout(initialRefocusTimerId);
+      }
       setCameraActive(false);
       if (scannerRef.current === html5Qr) scannerRef.current = null;
 
@@ -509,7 +575,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
         }
       })();
     };
-  }, [isOpen, regionId, selectedCameraId]);
+  }, [isOpen, regionId, selectedCameraId, scanAllFormats]);
 
   const zoomPresets = useMemo(() => {
     if (trackCaps.supportsZoom) {
@@ -518,7 +584,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
       );
       return base.length >= 2 ? base : [trackCaps.minZoom, Math.min(trackCaps.maxZoom, 2)];
     }
-    return [1, 1.5, 2];
+    return [1, 1.35, 1.8];
   }, [trackCaps]);
 
   const activeLensInfo = useMemo(
@@ -568,28 +634,53 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
         </div>
 
         <div className="p-4 space-y-3">
-          {/* Quick Macro / Flash / Refocus Controls */}
+          {/* Quick Macro / Speed / Flash / Refocus Controls */}
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={handleToggleMacroMode}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
-                macroMode
-                  ? 'bg-amber-500/15 border-amber-400/70 text-amber-800 dark:text-amber-200'
-                  : 'bg-slate-100 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
-              }`}
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>
-                {lang === 'en'
-                  ? macroMode
-                    ? 'Macro Preferred: ON'
-                    : 'Macro Preferred: OFF'
-                  : macroMode
-                    ? 'تفضيل الماكرو: مفعّل'
-                    : 'تفضيل الماكرو: متوقف'}
-              </span>
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleToggleMacroMode}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                  macroMode
+                    ? 'bg-amber-500/15 border-amber-400/70 text-amber-800 dark:text-amber-200'
+                    : 'bg-slate-100 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>
+                  {lang === 'en'
+                    ? macroMode
+                      ? 'Macro Zoom: ON'
+                      : 'Macro Zoom: OFF'
+                    : macroMode
+                      ? 'تقريب ذكي: مفعّل'
+                      : 'تقريب ذكي: متوقف'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setScanAllFormats((prev) => !prev)}
+                title={
+                  lang === 'en'
+                    ? 'Fast QR + Code128 vs All 1D Barcodes'
+                    : 'تبديل بين مسح QR السريع أو كل أنواع الباركود'
+                }
+                className={`inline-flex items-center px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition cursor-pointer ${
+                  scanAllFormats
+                    ? 'bg-slate-900 text-white border-slate-900 dark:bg-slate-100 dark:text-slate-900'
+                    : 'bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-300'
+                }`}
+              >
+                {scanAllFormats
+                  ? lang === 'en'
+                    ? 'All 1D+QR'
+                    : 'كل الأكواد'
+                  : lang === 'en'
+                    ? 'Fast QR'
+                    : 'QR سريع'}
+              </button>
+            </div>
 
             <div className="flex items-center gap-1.5">
               {cameraActive &&
@@ -647,8 +738,13 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
             </div>
           )}
 
-          {/* Viewfinder */}
-          <div className="relative w-full min-h-[220px] rounded-2xl overflow-hidden bg-slate-900 border border-slate-200 dark:border-slate-700">
+          {/* Viewfinder (tap anywhere to refocus) */}
+          <div
+            onClick={() => {
+              if (cameraActive) void applyFocusUpdate('refocus');
+            }}
+            className="relative w-full min-h-[240px] rounded-2xl overflow-hidden bg-slate-900 border border-slate-200 dark:border-slate-700 cursor-pointer"
+          >
             <div
               id={`qr-reader-${regionId}`}
               style={
@@ -660,14 +756,20 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
                     }
                   : undefined
               }
-              className="w-full min-h-[220px]"
+              className="w-full min-h-[240px]"
             />
 
             {!cameraActive && !cameraError && (
               <div className="absolute inset-0 grid place-items-center text-xs text-slate-300 pointer-events-none">
                 <span>
-                  {lang === 'en' ? 'Starting macro camera...' : 'جاري تشغيل كاميرا الماكرو...'}
+                  {lang === 'en' ? 'Starting camera...' : 'جاري تشغيل الكاميرا...'}
                 </span>
+              </div>
+            )}
+
+            {focusPulse && (
+              <div className="absolute inset-0 grid place-items-center pointer-events-none">
+                <div className="w-20 h-20 rounded-2xl border-2 border-amber-400 animate-ping opacity-80" />
               </div>
             )}
 
@@ -797,8 +899,8 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
           {cameraActive && (
             <p className="text-[11px] text-slate-500 dark:text-slate-400 text-center">
               {lang === 'en'
-                ? 'Hold the QR code 5–12 cm inside the frame. Use Lens chips or Torch if needed.'
-                : 'قرّب كود الـ QR داخل المربع على بُعد 5–12 سم، ويمكنك تبديل العدسة أو تشغيل الفلاش.'}
+                ? 'Hold QR 8–15 cm inside the frame. Tap camera to refocus, or switch Lens / Flash.'
+                : 'ضع كود الـ QR داخل الإطار على بُعد 8–15 سم. اضغط على الكاميرا للتركيز أو شغّل الفلاش.'}
             </p>
           )}
 

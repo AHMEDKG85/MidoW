@@ -10,6 +10,7 @@ import {
   Copy,
   Edit3,
   ExternalLink,
+  Gift,
   Glasses,
   MessageCircle,
   MessageSquare,
@@ -41,6 +42,7 @@ import {
 import { formatFamilyRelationshipLabel, hasRxTupleValues } from '../utils/family';
 import { formatMissingLensOrderSummary, LensMissingOrder } from '../utils/lensOrders';
 import { deriveTrackingCode, sanitizeTrackingPin } from '../utils/trackingSync';
+import { deriveCustomerReferralCode, renderReferralInviteWhatsApp } from '../utils/shopFeatures';
 import { EyeLensStatusBadge } from './EyeLensStatusBadge';
 
 interface OrderDetailModalProps {
@@ -908,6 +910,54 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
               )}
             </div>
           )}
+
+          {/* Bring a Friend Referral Card */}
+          {settings.referralEnabled !== false && (() => {
+            const refCode = deriveCustomerReferralCode(customer);
+            const invite = renderReferralInviteWhatsApp({
+              name: customer.name,
+              phone: customer.phone,
+              code: refCode,
+              settings,
+            });
+            return (
+              <div className="rounded-2xl border border-[#c9a24b]/50 bg-[#fbf6ea] dark:bg-[#1a2936] p-3.5 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold text-[#8f6c1e] dark:text-[#e8cf8b] inline-flex items-center gap-1.5">
+                    <Gift className="w-4 h-4" />
+                    <span>كود "هات صاحبك" للعميل</span>
+                  </span>
+                  <span dir="ltr" className="font-mono-num text-xs font-extrabold px-2.5 py-0.5 rounded-lg bg-white dark:bg-[#0d1722] border border-[#c9a24b]/40">
+                    {refCode}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(refCode).catch(() => {});
+                      onToast(`تم نسخ كود الإحالة: ${refCode}`);
+                    }}
+                    className="min-h-[36px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Copy className="w-3.5 h-3.5 text-[#c9a24b]" />
+                    <span>نسخ الكود</span>
+                  </button>
+                  {invite.waUrl && (
+                    <a
+                      href={invite.waUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex-1 min-h-[36px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      <span>إرسال كود الإحالة على واتساب</span>
+                    </a>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
 
           {/* QR & WhatsApp Link Section */}
           <div className="rounded-2xl bg-[#f3f9fd] dark:bg-[#1b3042]/70 border border-slate-200 dark:border-slate-700 p-4 text-center space-y-3">

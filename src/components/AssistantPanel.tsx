@@ -6,15 +6,20 @@ import {
   FileText,
   Globe,
   Link2,
+  Loader2,
   MessageCircle,
+  Mic,
   Navigation,
   Plus,
   Search,
   Send,
   Sparkles,
+  Square,
   Tag,
   Trash2,
   UserPlus,
+  Volume2,
+  VolumeX,
   Wrench,
   X,
   Zap,
@@ -103,8 +108,9 @@ const SUGGESTIONS = [
   'ابحث على النت عن أحدث أسعار واتجاهات سوق النظارات في مصر وأديني أدلة',
   'حلل السوق وأداء المحل من بيانات النت والمبيعات واديني نصايح لكسب زباين أكتر',
   'مقارنة بالأدلة بين عدسات Blue Cut و Photochromic وأفضل ترشيح للزباين',
+  'Analyze monthly sales and suggest ways to get more customers',
+  'Open inventory and check low stock',
   'افتح صفحة طلبات وواتساب الزباين',
-  'افتح صفحة الإحصائيات وقارن مبيعات الشهر',
 ];
 
 const PAGE_ARABIC_LABELS: Partial<Record<NavPage, string>> = {
@@ -184,6 +190,12 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [recording, setRecording] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [transcribing, setTranscribing] = useState(false);
+  const [autoSpeakVoiceReplies, setAutoSpeakVoiceReplies] = useState(true);
+  const [speakingMsgKey, setSpeakingMsgKey] = useState<string | null>(null);
+  const [loadingSpeechMsgKey, setLoadingSpeechMsgKey] = useState<string | null>(null);
 
   const {
     messages,
@@ -204,6 +216,15 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
   const closeTimerRef = useRef<number | null>(null);
   const syncedUserIdRef = useRef<string | null>(effectiveUserId);
   const wasOpenRef = useRef(false);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const recordTimerRef = useRef<number | null>(null);
+  const recordCancelledRef = useRef(false);
+  const activeAudioRef = useRef<HTMLAudioElement | null>(null);
+  const ttsAbortRef = useRef<AbortController | null>(null);
+  const autoSpeakRef = useRef(autoSpeakVoiceReplies);
+  autoSpeakRef.current = autoSpeakVoiceReplies;
 
   const panelRendered = open || closing;
 
@@ -322,11 +343,50 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
     return () => document.removeEventListener('keydown', onKey);
   }, [open, closing]);
 
+  const stopActiveSpeech = () => {
+    ttsAbortRef.current?.abort();
+    ttsAbortRef.current = null;
+    if (activeAudioRef.current) {
+      activeAudioRef.current.pause();
+      activeAudioRef.current.src = '';
+      activeAudioRef.current = null;
+    }
+    setSpeakingMsgKey(null);
+    setLoadingSpeechMsgKey(null);
+  };
+
+  const cleanupRecorderResources = () => {
+    if (recordTimerRef.current !== null) {
+      window.clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+    if (mediaStreamRef.current) {
+      for (const track of mediaStreamRef.current.getTracks()) {
+        track.stop();
+      }
+      mediaStreamRef.current = null;
+    }
+    mediaRecorderRef.current = null;
+    audioChunksRef.current = [];
+    setRecording(false);
+    setRecordingSeconds(0);
+  };
+
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
       genieAnimRef.current?.cancel();
       if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current);
+      recordCancelledRef.current = true;
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {
+          // ignore
+        }
+      }
+      cleanupRecorderResources();
+      stopActiveSpeech();
     };
   }, []);
 
@@ -555,9 +615,67 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
     return '';
   };
 
-  const send = async (raw: string) => {
+  const speakAssistantReply = async (msgKey: string, text: string) => {
+    if (!text.trim()) return;
+    if (speakingMsgKey === msgKey || loadingSpeechMsgKey === msgKey) {
+      stopActiveSpeech();
+      return;
+    }
+    stopActiveSpeech();
+    setLoadingSpeechMsgKey(msgKey);
+    const controller = new AbortController();
+    ttsAbortRef.current = controller;
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      const idToken = await auth.currentUser?.getIdToken();
+      if (idToken) headers.Authorization = `Bearer ${idToken}`;
+
+      const res = await fetch('/api/assistant/tts', {
+        method: 'POST',
+        headers,
+        signal: controller.signal,
+        body: JSON.stringify({ text }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        audioBase64?: string;
+        mimeType?: string;
+        error?: string;
+      } | null;
+
+      if (!res.ok || !data?.ok || !data.audioBase64) {
+        throw new Error(data?.error || 'تعذر تشغيل الصوت حالياً.');
+      }
+
+      const audio = new Audio(`data:${data.mimeType || 'audio/wav'};base64,${data.audioBase64}`);
+      activeAudioRef.current = audio;
+      setLoadingSpeechMsgKey(null);
+      setSpeakingMsgKey(msgKey);
+      audio.onended = () => {
+        if (activeAudioRef.current === audio) {
+          activeAudioRef.current = null;
+          setSpeakingMsgKey(null);
+        }
+      };
+      audio.onerror = () => {
+        if (activeAudioRef.current === audio) {
+          activeAudioRef.current = null;
+          setSpeakingMsgKey(null);
+        }
+      };
+      await audio.play();
+    } catch (err) {
+      if ((err as Error).name === 'AbortError') return;
+      setLoadingSpeechMsgKey(null);
+      setSpeakingMsgKey(null);
+      onToast(err instanceof Error ? err.message : 'تعذر تشغيل الرد الصوتي.');
+    }
+  };
+
+  const send = async (raw: string, opts: { fromVoice?: boolean } = {}) => {
     const text = raw.trim();
     if (!text || loading) return;
+    stopActiveSpeech();
     const userMessage: PersistedChatMessage = {
       id: createAssistantMessageId(),
       role: 'user',
@@ -647,11 +765,144 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
       for (const { act, key } of autoActions) {
         await executeSuggestedAction(key, act, { isAuto: true });
       }
+
+      if (opts.fromVoice && autoSpeakRef.current) {
+        void speakAssistantReply(`msg:${assistantMsgId}`, data.reply);
+      }
     } catch (err) {
       if ((err as Error).name === 'AbortError') return;
       setError(err instanceof Error ? err.message : 'حصل خطأ غير متوقع.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const blobToBase64 = (blob: Blob): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        const result = typeof reader.result === 'string' ? reader.result : '';
+        const commaIdx = result.indexOf(',');
+        resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+      };
+      reader.onerror = () => reject(new Error('تعذر قراءة التسجيل الصوتي'));
+      reader.readAsDataURL(blob);
+    });
+
+  const handleRecordedAudio = async (blob: Blob, mimeType: string) => {
+    if (blob.size < 400) {
+      setError('التسجيل الصوتي قصير جداً، اضغط على المايك واتكلم بوضوح.');
+      return;
+    }
+    setTranscribing(true);
+    setError('');
+    try {
+      const audioBase64 = await blobToBase64(blob);
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      const idToken = await auth.currentUser?.getIdToken();
+      if (idToken) headers.Authorization = `Bearer ${idToken}`;
+
+      const res = await fetch('/api/assistant/transcribe', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ audioBase64, mimeType }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        transcript?: string;
+        error?: string;
+      } | null;
+
+      if (!res.ok || !data?.ok || !data.transcript?.trim()) {
+        throw new Error(data?.error || 'تعذر فهم الصوت، جرّب تاني أو اكتب رسالتك.');
+      }
+      await send(data.transcript.trim(), { fromVoice: true });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذر تحويل الصوت لنص.');
+    } finally {
+      setTranscribing(false);
+    }
+  };
+
+  const startVoiceRecording = async () => {
+    if (loading || transcribing || recording) return;
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === 'undefined'
+    ) {
+      setError('التسجيل الصوتي غير مدعوم في هذا المتصفح، يمكنك الكتابة بالعربي أو English.');
+      return;
+    }
+    stopActiveSpeech();
+    setError('');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true },
+      });
+      mediaStreamRef.current = stream;
+
+      const candidates = [
+        'audio/webm;codecs=opus',
+        'audio/webm',
+        'audio/mp4',
+        'audio/ogg;codecs=opus',
+      ];
+      const chosenMime = candidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+      const recorder = chosenMime
+        ? new MediaRecorder(stream, { mimeType: chosenMime })
+        : new MediaRecorder(stream);
+
+      audioChunksRef.current = [];
+      recordCancelledRef.current = false;
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          audioChunksRef.current.push(ev.data);
+        }
+      };
+
+      recorder.onstop = () => {
+        const cancelled = recordCancelledRef.current;
+        const mime = recorder.mimeType || chosenMime || 'audio/webm';
+        const chunks = [...audioChunksRef.current];
+        cleanupRecorderResources();
+        if (!cancelled && chunks.length > 0) {
+          const blob = new Blob(chunks, { type: mime });
+          void handleRecordedAudio(blob, mime);
+        }
+      };
+
+      recorder.start(250);
+      setRecording(true);
+      setRecordingSeconds(0);
+      recordTimerRef.current = window.setInterval(() => {
+        setRecordingSeconds((sec) => {
+          const next = sec + 1;
+          if (next >= 60 && mediaRecorderRef.current?.state === 'recording') {
+            mediaRecorderRef.current.stop();
+          }
+          return next;
+        });
+      }, 1000);
+    } catch {
+      cleanupRecorderResources();
+      setError('يرجى السماح بالوصول إلى الميكروفون للتحدث مع Ai.');
+    }
+  };
+
+  const stopVoiceRecording = (cancel = false) => {
+    recordCancelledRef.current = cancel;
+    const rec = mediaRecorderRef.current;
+    if (rec && rec.state !== 'inactive') {
+      try {
+        rec.stop();
+      } catch {
+        cleanupRecorderResources();
+      }
+    } else {
+      cleanupRecorderResources();
     }
   };
 
@@ -813,15 +1064,44 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
                 <div className="min-w-0">
                   <h2 className="text-sm font-extrabold leading-tight truncate">Ai</h2>
                   <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
-                    بحث مباشر على النت بالأدلة + تحليل السوق وتنفيذ الأوامر
+                    عربي &amp; English · صوت وكتابة + بحث وتنفيذ الأوامر
                   </p>
                 </div>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !autoSpeakVoiceReplies;
+                    setAutoSpeakVoiceReplies(next);
+                    if (!next) stopActiveSpeech();
+                    onToast(
+                      next
+                        ? 'تم تفعيل الرد الصوتي التلقائي عند الكلام بالمايك'
+                        : 'تم كتم الرد الصوتي التلقائي',
+                    );
+                  }}
+                  aria-label={autoSpeakVoiceReplies ? 'كتم الرد الصوتي التلقائي' : 'تفعيل الرد الصوتي التلقائي'}
+                  title={autoSpeakVoiceReplies ? 'الرد الصوتي التلقائي مفعّل' : 'الرد الصوتي التلقائي مكتوم'}
+                  className={`w-9 h-9 rounded-full border grid place-items-center cursor-pointer transition-colors ${
+                    autoSpeakVoiceReplies
+                      ? 'border-[#c9a24b]/60 bg-[#f9f3e3] dark:bg-[#262116] text-[#8f6c1e] dark:text-[#e8cf8b]'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  {autoSpeakVoiceReplies ? (
+                    <Volume2 className="w-4 h-4" />
+                  ) : (
+                    <VolumeX className="w-4 h-4" />
+                  )}
+                </button>
                 {messages.length > 0 && (
                   <button
                     type="button"
-                    onClick={clear}
+                    onClick={() => {
+                      stopActiveSpeech();
+                      clear();
+                    }}
                     aria-label="مسح المحادثة"
                     className="w-9 h-9 rounded-full border border-slate-200 dark:border-slate-700 grid place-items-center text-slate-600 dark:text-slate-300 cursor-pointer"
                   >
@@ -895,10 +1175,10 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
                 <div className="space-y-3">
                   <div className="space-y-1.5 text-sm text-slate-700 dark:text-slate-200 leading-relaxed" dir="auto">
                     <p>
-                      أهلاً! أنا Ai — أبحث لك مباشرةً على الإنترنت وأجيبلك أفضل النتائج والأدلة والمصادر في أي موضوع، وأحلّل السوق من بيانات الويب وأرقام المحل، وكمان أفتح صفحات البرنامج وواتساب الزباين وأنفّذ الأوامر:
+                      أهلاً! أنا Ai — تقدر تتكلم معايا بالصوت (من زر المايك) أو تكتب بالعربي أو الإنجليزي، وأنا هفهمك وأبحث لك على الإنترنت بالأدلة وأحلّل السوق وأنفّذ أوامر المحل فوراً:
                     </p>
                     <p className="text-xs text-slate-500 dark:text-slate-300">
-                      جرّب: «ابحث عن أسعار وعدسات الحماية من الضوء الأزرق في مصر بالأدلة» أو «حلل السوق واقترحلي عروض» أو «افتح صفحة المخزون / واتساب أحمد».
+                      Try Arabic or English: «افتح صفحة المخزون» / «Open inventory» / «Compare Blue Cut vs Photochromic lenses» / «ابعت واتساب لأحمد».
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2">
@@ -934,19 +1214,44 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
                   >
                     {m.text}
                     {m.role === 'assistant' && (
-                      <button
-                        type="button"
-                        onClick={() => void copy(m.text, `msg:${msgToken}`)}
-                        aria-label="نسخ الرد"
-                        className="mt-2 flex items-center gap-1 text-[11px] font-semibold text-[#8f6c1e] dark:text-[#e8cf8b] cursor-pointer"
-                      >
-                        {copiedKey === `msg:${msgToken}` ? (
-                          <Check className="w-3.5 h-3.5" />
-                        ) : (
-                          <Copy className="w-3.5 h-3.5" />
-                        )}
-                        <span>{copiedKey === `msg:${msgToken}` ? 'تم النسخ' : 'نسخ الرد'}</span>
-                      </button>
+                      <div className="mt-2 flex flex-wrap items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => void copy(m.text, `msg:${msgToken}`)}
+                          aria-label="نسخ الرد"
+                          className="flex items-center gap-1 text-[11px] font-semibold text-[#8f6c1e] dark:text-[#e8cf8b] cursor-pointer"
+                        >
+                          {copiedKey === `msg:${msgToken}` ? (
+                            <Check className="w-3.5 h-3.5" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                          <span>{copiedKey === `msg:${msgToken}` ? 'تم النسخ' : 'نسخ الرد'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void speakAssistantReply(`msg:${msgToken}`, m.text)}
+                          aria-label={
+                            speakingMsgKey === `msg:${msgToken}` ? 'إيقاف الصوت' : 'استماع للرد'
+                          }
+                          className="flex items-center gap-1 text-[11px] font-semibold text-sky-700 dark:text-sky-300 cursor-pointer"
+                        >
+                          {loadingSpeechMsgKey === `msg:${msgToken}` ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : speakingMsgKey === `msg:${msgToken}` ? (
+                            <Square className="w-3 h-3 fill-current" />
+                          ) : (
+                            <Volume2 className="w-3.5 h-3.5" />
+                          )}
+                          <span>
+                            {loadingSpeechMsgKey === `msg:${msgToken}`
+                              ? 'جاري التحميل...'
+                              : speakingMsgKey === `msg:${msgToken}`
+                                ? 'إيقاف الصوت'
+                                : 'استماع'}
+                          </span>
+                        </button>
+                      </div>
                     )}
                   </div>
 
@@ -1231,35 +1536,89 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
               }}
               className="flex items-end gap-2 px-3 py-3 border-t border-slate-200/70 dark:border-slate-700/60"
             >
-              <textarea
-                ref={inputRef}
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (
-                    e.key === 'Enter' &&
-                    !e.shiftKey &&
-                    window.matchMedia('(min-width: 768px)').matches
-                  ) {
-                    e.preventDefault();
-                    void send(input);
-                  }
-                }}
-                rows={1}
-                dir="auto"
-                maxLength={2000}
-                placeholder="اسأل Ai"
-                aria-label="رسالتك إلى Ai"
-                className="flex-1 min-h-[44px] max-h-32 resize-none px-4 py-2.5 leading-snug rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] text-sm focus:outline-none focus:border-[#c9a24b]"
-              />
-              <button
-                type="submit"
-                disabled={loading || !input.trim()}
-                aria-label="إرسال"
-                className="lg-gold-glass w-11 h-11 rounded-full bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white grid place-items-center shrink-0 disabled:opacity-50 cursor-pointer"
-              >
-                <Send className="w-5 h-5 -scale-x-100" />
-              </button>
+              {recording ? (
+                <div className="flex-1 min-h-[44px] px-3.5 py-2 rounded-2xl border border-rose-300 dark:border-rose-700 bg-rose-50/90 dark:bg-rose-950/40 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="w-2.5 h-2.5 rounded-full bg-rose-600 animate-pulse shrink-0" />
+                    <span className="text-xs font-bold text-rose-800 dark:text-rose-200 truncate">
+                      جاري التسجيل... اتكلم بالعربي أو English
+                    </span>
+                    <span className="font-mono-num text-xs font-extrabold text-rose-700 dark:text-rose-300 shrink-0">
+                      0:{String(recordingSeconds).padStart(2, '0')}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => stopVoiceRecording(true)}
+                      aria-label="إلغاء التسجيل"
+                      className="w-8 h-8 rounded-full border border-rose-200 dark:border-rose-800 bg-white dark:bg-[#15232f] text-slate-600 dark:text-slate-300 grid place-items-center cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => stopVoiceRecording(false)}
+                      aria-label="إرسال التسجيل الصوتي"
+                      className="h-8 px-3 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      <span>إرسال</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <textarea
+                    ref={inputRef}
+                    value={input}
+                    onChange={(e) => setInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (
+                        e.key === 'Enter' &&
+                        !e.shiftKey &&
+                        window.matchMedia('(min-width: 768px)').matches
+                      ) {
+                        e.preventDefault();
+                        void send(input);
+                      }
+                    }}
+                    rows={1}
+                    dir="auto"
+                    maxLength={2000}
+                    disabled={transcribing}
+                    placeholder={
+                      transcribing
+                        ? 'جاري فهم صوتك...'
+                        : 'اسأل أو اتكلم بالعربي أو English...'
+                    }
+                    aria-label="رسالتك إلى Ai"
+                    className="flex-1 min-h-[44px] max-h-32 resize-none px-4 py-2.5 leading-snug rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] text-sm focus:outline-none focus:border-[#c9a24b] disabled:opacity-60"
+                  />
+                  <button
+                    type="button"
+                    disabled={loading || transcribing}
+                    onClick={() => void startVoiceRecording()}
+                    aria-label="التحدث بالمايك بالعربي أو الإنجليزي"
+                    title="اتكلم بالمايك (عربي / English)"
+                    className="w-11 h-11 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 hover:border-[#c9a24b] hover:text-[#8f6c1e] dark:hover:text-[#e8cf8b] grid place-items-center shrink-0 disabled:opacity-50 cursor-pointer transition-colors"
+                  >
+                    {transcribing ? (
+                      <Loader2 className="w-5 h-5 animate-spin text-[#c9a24b]" />
+                    ) : (
+                      <Mic className="w-5 h-5" />
+                    )}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={loading || transcribing || !input.trim()}
+                    aria-label="إرسال"
+                    className="lg-gold-glass w-11 h-11 rounded-full bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white grid place-items-center shrink-0 disabled:opacity-50 cursor-pointer"
+                  >
+                    <Send className="w-5 h-5 -scale-x-100" />
+                  </button>
+                </>
+              )}
             </form>
           </article>
         </div>

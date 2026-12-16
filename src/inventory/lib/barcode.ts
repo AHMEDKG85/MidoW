@@ -79,13 +79,18 @@ export function renderCode128DataUrl(
 export function renderQrCodeToCanvas(
   canvas: HTMLCanvasElement,
   value: string,
-  options?: { size?: number; margin?: number }
+  options?: { size?: number; margin?: number; errorCorrectionLevel?: 'L' | 'M' | 'Q' | 'H' }
 ): void {
   const clean = String(value || '').trim();
   if (!clean) throw new Error('A product code is required to generate its QR code');
 
-  const qr = QRCode.create(clean, { errorCorrectionLevel: 'M' });
-  const quietZone = Math.max(2, Math.trunc(options?.margin ?? 4));
+  // Keep modules as large and easy to focus on as possible:
+  // 'M' fits up to 20 alphanumeric chars in a crisp 21x21 Version-1 grid;
+  // for longer codes, step to 'L' to avoid jumping to dense higher-version grids.
+  const ecl = options?.errorCorrectionLevel ?? (clean.length <= 16 ? 'M' : 'L');
+  const qr = QRCode.create(clean, { errorCorrectionLevel: ecl });
+  // ISO/IEC 18004 recommends 4 modules of white quiet zone so camera finders lock reliably.
+  const quietZone = Math.max(3, Math.trunc(options?.margin ?? 4));
   const size = Math.max(64, Math.trunc(options?.size ?? 160));
   const moduleCount = qr.modules.size + quietZone * 2;
   const scale = Math.max(1, Math.floor(size / moduleCount));
@@ -97,6 +102,7 @@ export function renderQrCodeToCanvas(
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Unable to create QR canvas context');
 
+  ctx.imageSmoothingEnabled = false;
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, size, size);
   ctx.fillStyle = '#000000';

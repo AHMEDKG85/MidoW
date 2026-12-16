@@ -35,6 +35,7 @@ service cloud.firestore {
             'framePrice', 'lensPrice', 'total', 'paid', 'photo', 'r', 'l',
             'readingR', 'readingL', 'glassesItems', 'customerProfileId', 'familyId', 'familyRole',
             'add', 'ipd', 'birthday', 'usageType', 'status', 'hist', 'tok', 'trackingPin', 'pickupDate', 'delivered',
+            'referralCode', 'referredByCode', 'referredByCustomerId', 'referralDiscountApplied',
             'createdAt', 'updatedAt'
           ])
         && request.resource.data.id == customerId
@@ -48,6 +49,10 @@ service cloud.firestore {
         && request.resource.data.status is int && request.resource.data.status >= 0 && request.resource.data.status <= 4
         && request.resource.data.tok is string && request.resource.data.tok.size() >= 8 && request.resource.data.tok.size() <= 32
         && request.resource.data.delivered is bool
+        && (!('referralCode' in request.resource.data) || (request.resource.data.referralCode is string && request.resource.data.referralCode.size() <= 32))
+        && (!('referredByCode' in request.resource.data) || (request.resource.data.referredByCode is string && request.resource.data.referredByCode.size() <= 32))
+        && (!('referredByCustomerId' in request.resource.data) || (request.resource.data.referredByCustomerId is string && request.resource.data.referredByCustomerId.size() <= 64))
+        && (!('referralDiscountApplied' in request.resource.data) || (request.resource.data.referralDiscountApplied is number && request.resource.data.referralDiscountApplied >= 0 && request.resource.data.referralDiscountApplied <= 1000000))
         && request.resource.data.updatedAt == request.time
         && ((resource == null && request.resource.data.createdAt == request.time)
           || (resource != null && resource.data.ownerId == request.auth.uid && request.resource.data.tok == resource.data.tok && request.resource.data.createdAt == resource.data.createdAt));
@@ -59,10 +64,17 @@ service cloud.firestore {
       allow delete: if isShopAdmin() && isValidId(profileId) && (resource == null || resource.data.ownerId == request.auth.uid);
       allow create, update: if isShopAdmin()
         && isValidId(profileId) && profileId.size() <= 64
-        && request.resource.data.keys().hasOnly(['id', 'ownerId', 'name', 'phone', 'birthday', 'familyId', 'familyRole', 'defaultRx', 'notes', 'createdAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'])
+        && request.resource.data.keys().hasOnly([
+            'id', 'ownerId', 'name', 'phone', 'birthday', 'familyId', 'familyRole',
+            'defaultRx', 'notes', 'referralCode', 'referralPoints', 'referralCount',
+            'createdAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'
+          ])
         && request.resource.data.id == profileId
         && request.resource.data.ownerId == request.auth.uid
         && request.resource.data.name is string && request.resource.data.name.size() >= 1 && request.resource.data.name.size() <= 120
+        && (!('referralCode' in request.resource.data) || (request.resource.data.referralCode is string && request.resource.data.referralCode.size() <= 32))
+        && (!('referralPoints' in request.resource.data) || (request.resource.data.referralPoints is number && request.resource.data.referralPoints >= 0 && request.resource.data.referralPoints <= 10000000))
+        && (!('referralCount' in request.resource.data) || (request.resource.data.referralCount is number && request.resource.data.referralCount >= 0 && request.resource.data.referralCount <= 100000))
         && request.resource.data.updatedAt == request.time
         && ((resource == null && request.resource.data.createdAt == request.time)
           || (resource != null && resource.data.ownerId == request.auth.uid && request.resource.data.createdAt == resource.data.createdAt));
@@ -145,10 +157,34 @@ service cloud.firestore {
       allow list, delete: if false;
       allow create, update: if isShopAdmin()
         && isValidId(userId) && userId == request.auth.uid
-        && request.resource.data.keys().hasOnly(['ownerId', 'shopName', 'autoWhatsApp', 'waTemplate', 'readyWaTemplate', 'feedbackWaTemplate', 'birthdayWaTemplate', 'publicBaseUrl', 'trackingPortalUrl', 'websiteUrl', 'linktreeUrl', 'autoTransferWebOrdersToWhatsApp', 'createdAt', 'updatedAt'])
+        && request.resource.data.keys().hasOnly([
+            'ownerId', 'shopName', 'autoWhatsApp', 'waTemplate', 'readyWaTemplate',
+            'feedbackWaTemplate', 'birthdayWaTemplate', 'publicBaseUrl', 'trackingPortalUrl',
+            'websiteUrl', 'linktreeUrl', 'autoTransferWebOrdersToWhatsApp',
+            'uiLanguage', 'examRenewalEnabled', 'examRenewalMonths', 'renewalWaTemplate',
+            'winbackEnabled', 'winbackInactiveMonths', 'winbackWaTemplate',
+            'referralEnabled', 'referralDiscountAmount', 'referralDiscountPercent',
+            'referralPointsReward', 'referralWaTemplate',
+            'lensSuggestionEnabled', 'phoneValidationEnabled',
+            'createdAt', 'updatedAt'
+          ])
         && request.resource.data.ownerId == userId
         && request.resource.data.shopName is string && request.resource.data.shopName.size() >= 1 && request.resource.data.shopName.size() <= 80
         && (!('linktreeUrl' in request.resource.data) || (request.resource.data.linktreeUrl is string && request.resource.data.linktreeUrl.size() <= 200))
+        && (!('uiLanguage' in request.resource.data) || request.resource.data.uiLanguage in ['ar', 'en'])
+        && (!('examRenewalEnabled' in request.resource.data) || request.resource.data.examRenewalEnabled is bool)
+        && (!('examRenewalMonths' in request.resource.data) || (request.resource.data.examRenewalMonths is number && request.resource.data.examRenewalMonths >= 1 && request.resource.data.examRenewalMonths <= 60))
+        && (!('renewalWaTemplate' in request.resource.data) || (request.resource.data.renewalWaTemplate is string && request.resource.data.renewalWaTemplate.size() <= 600))
+        && (!('winbackEnabled' in request.resource.data) || request.resource.data.winbackEnabled is bool)
+        && (!('winbackInactiveMonths' in request.resource.data) || (request.resource.data.winbackInactiveMonths is number && request.resource.data.winbackInactiveMonths >= 1 && request.resource.data.winbackInactiveMonths <= 60))
+        && (!('winbackWaTemplate' in request.resource.data) || (request.resource.data.winbackWaTemplate is string && request.resource.data.winbackWaTemplate.size() <= 600))
+        && (!('referralEnabled' in request.resource.data) || request.resource.data.referralEnabled is bool)
+        && (!('referralDiscountAmount' in request.resource.data) || (request.resource.data.referralDiscountAmount is number && request.resource.data.referralDiscountAmount >= 0 && request.resource.data.referralDiscountAmount <= 100000))
+        && (!('referralDiscountPercent' in request.resource.data) || (request.resource.data.referralDiscountPercent is number && request.resource.data.referralDiscountPercent >= 0 && request.resource.data.referralDiscountPercent <= 100))
+        && (!('referralPointsReward' in request.resource.data) || (request.resource.data.referralPointsReward is number && request.resource.data.referralPointsReward >= 0 && request.resource.data.referralPointsReward <= 100000))
+        && (!('referralWaTemplate' in request.resource.data) || (request.resource.data.referralWaTemplate is string && request.resource.data.referralWaTemplate.size() <= 600))
+        && (!('lensSuggestionEnabled' in request.resource.data) || request.resource.data.lensSuggestionEnabled is bool)
+        && (!('phoneValidationEnabled' in request.resource.data) || request.resource.data.phoneValidationEnabled is bool)
         && request.resource.data.updatedAt == request.time
         && ((resource == null && request.resource.data.createdAt == request.time)
           || (resource != null && request.resource.data.createdAt == resource.data.createdAt));

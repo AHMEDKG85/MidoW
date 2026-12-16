@@ -140,26 +140,46 @@ export interface QrLabelLayout {
   qrSize: number;
   qrX: number;
   qrY: number;
+  textX: number;
+  textCenterX: number;
+  textWidth: number;
   brandY: number;
+  colorY: number;
   priceY: number;
   codeY: number;
 }
 
-/** Centered QR-first layout used by every downloaded PDF label size. */
+/**
+ * Horizontal left-QR label layout:
+ * - Large, high-contrast QR on the LEFT spanning up to 90% of label height
+ * - Brand, color, selling price, and reference code stacked cleanly on the RIGHT
+ */
 export function computeQrLabelLayout(widthPx: number, heightPx: number): QrLabelLayout {
-  const qrSize = Math.max(
-    96,
-    Math.min(Math.round(heightPx * 0.54), Math.round(widthPx * 0.52))
-  );
-  const qrY = Math.round(heightPx * 0.035);
-  const brandY = qrY + qrSize + Math.round(heightPx * 0.04);
+  const padX = Math.max(8, Math.round(widthPx * 0.03));
+  const padY = Math.max(6, Math.round(heightPx * 0.05));
+  const qrMaxH = Math.max(96, heightPx - padY * 2);
+  const qrMaxW = Math.max(96, Math.round(widthPx * 0.56));
+  const qrSize = Math.max(96, Math.min(qrMaxH, qrMaxW));
+  const qrX = padX;
+  const qrY = Math.round((heightPx - qrSize) / 2);
+
+  const gap = Math.max(8, Math.round(widthPx * 0.025));
+  const textX = qrX + qrSize + gap;
+  const rightPad = Math.max(8, Math.round(widthPx * 0.035));
+  const textWidth = Math.max(64, widthPx - textX - rightPad);
+  const textCenterX = textX + Math.round(textWidth / 2);
+
   return {
     qrSize,
-    qrX: Math.round((widthPx - qrSize) / 2),
+    qrX,
     qrY,
-    brandY,
-    priceY: brandY + Math.round(heightPx * 0.12),
-    codeY: heightPx - Math.round(heightPx * 0.045),
+    textX,
+    textCenterX,
+    textWidth,
+    brandY: Math.round(heightPx * 0.22),
+    colorY: Math.round(heightPx * 0.45),
+    priceY: Math.round(heightPx * 0.69),
+    codeY: Math.round(heightPx * 0.88),
   };
 }
 
@@ -169,9 +189,9 @@ function renderLabelBitmapDataUrl(
   heightMm: number,
   showPrice = true
 ): string {
-  const pxPerMm = 11.811; // ~300 DPI
-  const widthPx = Math.max(240, Math.round(widthMm * pxPerMm));
-  const heightPx = Math.max(140, Math.round(heightMm * pxPerMm));
+  const pxPerMm = 20; // ~508 DPI for razor-sharp thermal and A4 QR modules
+  const widthPx = Math.max(400, Math.round(widthMm * pxPerMm));
+  const heightPx = Math.max(240, Math.round(heightMm * pxPerMm));
   const canvas = document.createElement('canvas');
   canvas.width = widthPx;
   canvas.height = heightPx;
@@ -180,56 +200,85 @@ function renderLabelBitmapDataUrl(
 
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, widthPx, heightPx);
-  ctx.strokeStyle = '#cbd5e1';
+  ctx.strokeStyle = '#e2e8f0';
   ctx.lineWidth = Math.max(1, Math.round(widthPx / 500));
-  ctx.strokeRect(2, 2, widthPx - 4, heightPx - 4);
+  ctx.strokeRect(1, 1, widthPx - 2, heightPx - 2);
 
-  const pad = Math.round(widthPx * 0.045);
-  const qrCanvas = document.createElement('canvas');
-  // Keep the same centered, vertical composition across thermal and A4 PDFs.
-  // The QR remains large enough to scan while leaving room for the product text.
   const layout = computeQrLabelLayout(widthPx, heightPx);
-  renderQrCodeToCanvas(qrCanvas, item.barcode, { size: layout.qrSize, margin: 2 });
+  const qrCanvas = document.createElement('canvas');
+  // Full 4-module white quiet zone + larger physical size makes phone camera detection effortless.
+  renderQrCodeToCanvas(qrCanvas, item.barcode, { size: layout.qrSize, margin: 4 });
 
   const brand = (item.brand || 'MIDO').trim() || 'MIDO';
-  const priceText = typeof item.price === 'number' && item.price >= 0
-    ? `${item.price.toLocaleString('en-US')} EGP`
-    : '';
+  const colorText = (item.colorName || '').trim();
+  const priceText =
+    typeof item.price === 'number' && item.price >= 0
+      ? `${item.price.toLocaleString('en-US')} EGP`
+      : '';
   const codeText = String(item.barcode || '').trim();
 
   ctx.imageSmoothingEnabled = false;
-  ctx.textBaseline = 'middle';
-  ctx.textAlign = 'center';
-  ctx.fillStyle = '#000000';
-
   ctx.drawImage(qrCanvas, layout.qrX, layout.qrY, layout.qrSize, layout.qrSize);
 
-  const brandY = layout.brandY;
-  ctx.fillStyle = '#8f6c1e';
+  // Subtle vertical separator strictly outside the QR quiet zone
+  const dividerX = Math.round((layout.qrX + layout.qrSize + layout.textX) / 2);
+  ctx.strokeStyle = '#e2e8f0';
+  ctx.lineWidth = Math.max(1, Math.round(widthPx / 600));
+  ctx.beginPath();
+  ctx.moveTo(dividerX, Math.round(heightPx * 0.1));
+  ctx.lineTo(dividerX, Math.round(heightPx * 0.9));
+  ctx.stroke();
+
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'center';
+
+  // 1) Brand (darker bronze-gold for strong contrast on thermal & color printers)
+  ctx.fillStyle = '#785610';
   fitCanvasText(
     ctx,
     brand,
-    widthPx - pad * 2,
-    Math.round(heightPx * 0.115),
-    Math.max(10, Math.round(heightPx * 0.06))
+    layout.textWidth,
+    Math.round(heightPx * 0.145),
+    Math.max(12, Math.round(heightPx * 0.072)),
+    800
   );
-  ctx.fillText(brand, widthPx / 2, brandY, widthPx - pad * 2);
+  ctx.fillText(brand, layout.textCenterX, layout.brandY, layout.textWidth);
 
-  if (showPrice && priceText) {
+  // 2) Color
+  if (colorText) {
     ctx.fillStyle = '#0f172a';
     fitCanvasText(
       ctx,
-      priceText,
-      widthPx - pad * 2,
-      Math.round(heightPx * 0.11),
-      Math.max(10, Math.round(heightPx * 0.058))
+      colorText,
+      layout.textWidth,
+      Math.round(heightPx * 0.125),
+      Math.max(11, Math.round(heightPx * 0.068)),
+      700
     );
-    ctx.fillText(priceText, widthPx / 2, layout.priceY, widthPx - pad * 2);
+    ctx.fillText(colorText, layout.textCenterX, layout.colorY, layout.textWidth);
   }
 
-  ctx.fillStyle = '#334155';
-  ctx.font = `600 ${Math.max(9, Math.round(heightPx * 0.045))}px monospace`;
-  ctx.fillText(codeText, widthPx / 2, layout.codeY, widthPx - pad * 2);
+  // 3) Selling Price
+  if (showPrice && priceText) {
+    ctx.fillStyle = '#000000';
+    fitCanvasText(
+      ctx,
+      priceText,
+      layout.textWidth,
+      Math.round(heightPx * 0.15),
+      Math.max(12, Math.round(heightPx * 0.075)),
+      800
+    );
+    ctx.fillText(priceText, layout.textCenterX, layout.priceY, layout.textWidth);
+  }
+
+  // 4) Fallback code reference
+  if (codeText) {
+    ctx.fillStyle = '#334155';
+    const codeFontSize = Math.max(10, Math.round(heightPx * 0.072));
+    ctx.font = `600 ${codeFontSize}px monospace`;
+    ctx.fillText(codeText, layout.textCenterX, layout.codeY, layout.textWidth);
+  }
 
   return canvas.toDataURL('image/png');
 }

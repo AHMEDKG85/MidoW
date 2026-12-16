@@ -51,6 +51,10 @@ test('isFirestorePermissionDeniedError recognizes FirebaseError code and message
     isFirestorePermissionDeniedError(new Error('Missing or insufficient permissions.')),
     true
   );
+  assert.equal(
+    isFirestorePermissionDeniedError(new Error('Permission denied on the service.')),
+    true
+  );
   assert.equal(isFirestorePermissionDeniedError(new Error('Client is offline')), false);
 });
 
@@ -471,8 +475,10 @@ test('deleteOwnedEntitySafely treats already-missing doc as resolved and falls b
 
 test('shouldFetchSecondaryFromServer respects TTL window unless forced', () => {
   const now = 1_000_000_000;
+  assert.equal(SECONDARY_SYNC_TTL_MS, 6 * 60 * 60 * 1000);
   assert.equal(shouldFetchSecondaryFromServer(null, { nowMs: now }), true);
   assert.equal(shouldFetchSecondaryFromServer(now - 60_000, { nowMs: now }), false);
+  assert.equal(shouldFetchSecondaryFromServer(now - 5 * 60 * 60 * 1000, { nowMs: now }), false);
   assert.equal(shouldFetchSecondaryFromServer(now - SECONDARY_SYNC_TTL_MS - 1, { nowMs: now }), true);
   assert.equal(shouldFetchSecondaryFromServer(now - 10_000, { nowMs: now, force: true }), true);
 });

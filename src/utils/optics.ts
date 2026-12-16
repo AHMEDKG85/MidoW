@@ -807,6 +807,12 @@ export function normalizeCustomerRecord(raw: unknown): CustomerRecord | null {
       : {}),
     pickupDate: sanitizePickupDate(obj.pickupDate),
     delivered: Boolean(obj.delivered),
+    ...(obj.referralCode ? { referralCode: String(obj.referralCode).trim().toUpperCase().slice(0, 32) } : {}),
+    ...(obj.referredByCode ? { referredByCode: String(obj.referredByCode).trim().toUpperCase().slice(0, 32) } : {}),
+    ...(obj.referredByCustomerId ? { referredByCustomerId: sanitizeId(obj.referredByCustomerId, 'cp').slice(0, 64) } : {}),
+    ...(Number.isFinite(Number(obj.referralDiscountApplied)) && Number(obj.referralDiscountApplied) > 0
+      ? { referralDiscountApplied: clampNumber(obj.referralDiscountApplied) }
+      : {}),
   };
 }
 

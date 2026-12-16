@@ -5,6 +5,7 @@ import {
   Pencil,
   Plus,
   Search,
+  Share2,
   Sparkles,
   Tag,
   Trash2,
@@ -15,13 +16,18 @@ import {
   PRICE_CATEGORY_LABELS,
   PriceItem,
   PriceItemCategory,
+  UiLanguage,
 } from '../types/optics';
 import { compressFramePhotoFile } from '../utils/image';
 import { filterPriceItems, formatArabicDateTime } from '../utils/optics';
+import type { ProductShareCardInput } from '../utils/productShareCard';
 import { LiquidThumb } from './LiquidThumb';
 
 interface PriceListPageProps {
   items: PriceItem[];
+  shopName?: string;
+  lang?: UiLanguage;
+  onShareProductCard?: (input: ProductShareCardInput) => void;
   onSaveItem: (input: PriceItemInput) => { item: PriceItem; isNew: boolean };
   onDeleteItem: (priceId: string) => void;
   onLoadStarterPrices: () => number;
@@ -37,6 +43,9 @@ const CATEGORY_TABS: Array<{ id: PriceItemCategory | 'all'; label: string }> = [
 
 export const PriceListPage: React.FC<PriceListPageProps> = ({
   items,
+  shopName = 'Mido Optics',
+  lang = 'ar',
+  onShareProductCard,
   onSaveItem,
   onDeleteItem,
   onLoadStarterPrices,
@@ -647,6 +656,27 @@ export const PriceListPage: React.FC<PriceListPageProps> = ({
                       </td>
                       <td className="py-3 px-4">
                         <div className="flex items-center justify-center gap-1.5">
+                          {onShareProductCard && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onShareProductCard({
+                                  shopName: shopName || 'Mido Optics',
+                                  title: item.name,
+                                  colorOrCategory: PRICE_CATEGORY_LABELS[item.category],
+                                  price: item.price,
+                                  imageUrl: item.photo || undefined,
+                                  notes: item.notes || undefined,
+                                  lang,
+                                })
+                              }
+                              aria-label={lang === 'en' ? `Share card for ${item.name}` : `كارت مشاركة لـ ${item.name}`}
+                              title={lang === 'en' ? 'Share Card' : 'كارت للمشاركة'}
+                              className="min-h-[36px] min-w-[36px] rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 hover:bg-emerald-600 hover:text-white text-emerald-700 dark:text-emerald-300 grid place-items-center shadow-xs transition-all active:scale-[0.97] cursor-pointer"
+                            >
+                              <Share2 className="w-4 h-4" />
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => startEdit(item)}
@@ -654,7 +684,7 @@ export const PriceListPage: React.FC<PriceListPageProps> = ({
                             className="min-h-[36px] px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#192b3b] hover:border-[#c9a24b] text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 shadow-xs transition-all active:scale-[0.97] whitespace-nowrap cursor-pointer"
                           >
                             <Pencil className="w-3.5 h-3.5 text-[#c9a24b]" />
-                            <span>تعديل</span>
+                            <span>{lang === 'en' ? 'Edit' : 'تعديل'}</span>
                           </button>
                           <button
                             type="button"
@@ -854,6 +884,26 @@ export const PriceListPage: React.FC<PriceListPageProps> = ({
                   )}
 
                   <div className="flex items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                    {onShareProductCard && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onShareProductCard({
+                            shopName: shopName || 'Mido Optics',
+                            title: item.name,
+                            colorOrCategory: PRICE_CATEGORY_LABELS[item.category],
+                            price: item.price,
+                            imageUrl: item.photo || undefined,
+                            notes: item.notes || undefined,
+                            lang,
+                          })
+                        }
+                        aria-label={lang === 'en' ? `Share card for ${item.name}` : `كارت مشاركة لـ ${item.name}`}
+                        className="min-h-[44px] min-w-[44px] rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 grid place-items-center cursor-pointer"
+                      >
+                        <Share2 className="w-4 h-4" />
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => startEdit(item)}
@@ -861,7 +911,7 @@ export const PriceListPage: React.FC<PriceListPageProps> = ({
                       className="flex-1 min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <Pencil className="w-4 h-4 text-[#c9a24b]" />
-                      <span>تعديل السعر</span>
+                      <span>{lang === 'en' ? 'Edit Price' : 'تعديل السعر'}</span>
                     </button>
                     <button
                       type="button"

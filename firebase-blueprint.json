@@ -152,6 +152,25 @@
           "pattern": "^([A-Za-z0-9]{4,12})?$",
           "description": "Optional per-order customer verification PIN for the standalone tracking portal."
         },
+        "referralCode": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Shareable referral code belonging to this customer."
+        },
+        "referredByCode": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Referral code applied when creating this order."
+        },
+        "referredByCustomerId": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Referrer customer or profile document ID."
+        },
+        "referralDiscountApplied": {
+          "type": "number",
+          "description": "Friend referral discount applied to total in EGP."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -409,6 +428,66 @@
         "autoTransferWebOrdersToWhatsApp": {
           "type": "boolean",
           "description": "Whether incoming website orders automatically transfer to the WhatsApp follow-up customer queue."
+        },
+        "uiLanguage": {
+          "type": "string",
+          "enum": ["ar", "en"],
+          "description": "Operations UI language (Arabic RTL or English LTR)."
+        },
+        "examRenewalEnabled": {
+          "type": "boolean",
+          "description": "Enable eye exam renewal reminders."
+        },
+        "examRenewalMonths": {
+          "type": "number",
+          "description": "Months after delivered exam before prompting eye exam renewal."
+        },
+        "renewalWaTemplate": {
+          "type": "string",
+          "maxLength": 600,
+          "description": "WhatsApp message template for eye exam renewal reminders."
+        },
+        "winbackEnabled": {
+          "type": "boolean",
+          "description": "Enable customer win-back campaigns."
+        },
+        "winbackInactiveMonths": {
+          "type": "number",
+          "description": "Months of inactivity before listing customer for win-back campaign."
+        },
+        "winbackWaTemplate": {
+          "type": "string",
+          "maxLength": 600,
+          "description": "WhatsApp message template for customer win-back campaigns."
+        },
+        "referralEnabled": {
+          "type": "boolean",
+          "description": "Enable Bring-a-Friend referral program."
+        },
+        "referralDiscountAmount": {
+          "type": "number",
+          "description": "Fixed EGP discount for referred friend."
+        },
+        "referralDiscountPercent": {
+          "type": "number",
+          "description": "Percentage discount for referred friend."
+        },
+        "referralPointsReward": {
+          "type": "number",
+          "description": "Points credited to referrer when a friend completes a purchase."
+        },
+        "referralWaTemplate": {
+          "type": "string",
+          "maxLength": 600,
+          "description": "WhatsApp template for sharing referral code."
+        },
+        "lensSuggestionEnabled": {
+          "type": "boolean",
+          "description": "Enable automatic Rx lens index & coating recommendations."
+        },
+        "phoneValidationEnabled": {
+          "type": "boolean",
+          "description": "Enable live phone validation & duplicate detection warnings."
         },
         "createdAt": {
           "type": "string",
@@ -1320,6 +1399,9 @@
         "familyRole": { "type": "string", "enum": ["father", "mother", "brother", "sister", "son", ""] },
         "defaultRx": { "type": "object" },
         "notes": { "type": "string", "maxLength": 400 },
+        "referralCode": { "type": "string", "maxLength": 32 },
+        "referralPoints": { "type": "number" },
+        "referralCount": { "type": "number" },
         "createdAtMs": { "type": "number" },
         "updatedAtMs": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" },

@@ -1,13 +1,19 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { animateGenieMenu } from './lensEffect';
-import { Calendar, Check, Phone, User, UserCheck, Wrench, X } from 'lucide-react';
+import { AlertTriangle, Calendar, Check, CheckCircle2, Phone, User, UserCheck, Wrench, X } from 'lucide-react';
 import { RepairInput } from '../hooks/useOpticsStore';
-import { RepairRecord } from '../types/optics';
+import { CustomerProfile, CustomerRecord, RepairRecord, UiLanguage } from '../types/optics';
 import { calculateRemaining, formatArabicDateTime } from '../utils/optics';
+import { validateAndCheckPhoneDuplicate } from '../utils/shopFeatures';
 
 interface RepairFormModalProps {
   isOpen: boolean;
   editingRepair: RepairRecord | null;
+  lang?: UiLanguage;
+  phoneValidationEnabled?: boolean;
+  customers?: CustomerRecord[];
+  repairs?: RepairRecord[];
+  profiles?: CustomerProfile[];
   onClose: () => void;
   onSave: (input: RepairInput) => void;
   onToast: (msg: string) => void;
@@ -25,10 +31,16 @@ const WELDING_SUGGESTIONS = [
 export const RepairFormModal: React.FC<RepairFormModalProps> = ({
   isOpen,
   editingRepair,
+  lang = 'ar',
+  phoneValidationEnabled = true,
+  customers = [],
+  repairs = [],
+  profiles = [],
   onClose,
   onSave,
   onToast,
 }) => {
+  const isEn = lang === 'en';
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [glassesType, setGlassesType] = useState('');
@@ -176,6 +188,17 @@ export const RepairFormModal: React.FC<RepairFormModalProps> = ({
     return () => window.clearInterval(timer);
   }, [isOpen, editingRepair]);
 
+  const phoneCheck = useMemo(() => {
+    if (!phoneValidationEnabled || !phone.trim()) return null;
+    return validateAndCheckPhoneDuplicate({
+      phone,
+      customers,
+      profiles,
+      repairs,
+      excludeRepairId: editingRepair?.id,
+    });
+  }, [phoneValidationEnabled, phone, customers, profiles, repairs, editingRepair?.id]);
+
   if (!isOpen && !isClosing) return null;
 
   const rest = calculateRemaining(Number(cost) || 0, Number(paid) || 0);
@@ -272,8 +295,33 @@ export const RepairFormModal: React.FC<RepairFormModalProps> = ({
                 dir="ltr"
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
-                className="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-sm text-right font-mono-num focus:outline-none focus:border-[#c9a24b]"
+                className={`w-full min-h-[42px] px-3 rounded-xl border bg-white dark:bg-[#0d1722] text-sm text-right font-mono-num focus:outline-none ${
+                  phoneCheck && !phoneCheck.isFormatValid
+                    ? 'border-rose-400 focus:border-rose-500'
+                    : phoneCheck?.hasDuplicate
+                    ? 'border-amber-400 focus:border-amber-500'
+                    : 'border-slate-200 dark:border-slate-700 focus:border-[#c9a24b]'
+                }`}
               />
+              {phoneCheck && !phoneCheck.isFormatValid && (
+                <p className="mt-1 text-[11px] font-bold text-rose-600 dark:text-rose-400 flex items-center gap-1">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  <span>{isEn ? phoneCheck.messageEn : phoneCheck.messageAr}</span>
+                </p>
+              )}
+              {phoneCheck && phoneCheck.isFormatValid && !phoneCheck.hasDuplicate && (
+                <p className="mt-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>{isEn ? phoneCheck.messageEn : phoneCheck.messageAr}</span>
+                </p>
+              )}
+              {phoneCheck && phoneCheck.hasDuplicate && (
+                <div className="mt-1 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/35 px-2.5 py-1.5 text-[11px] text-amber-800 dark:text-amber-200 flex items-center justify-between gap-2">
+                  <span className="font-bold">
+                    {isEn ? phoneCheck.duplicateMessageEn : phoneCheck.duplicateMessageAr}
+                  </span>
+                </div>
+              )}
             </div>
 
             <div>

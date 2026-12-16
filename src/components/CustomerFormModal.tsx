@@ -5,12 +5,15 @@ import {
   Calendar,
   Camera,
   Check,
+  CheckCircle2,
   Crown,
+  Gift,
   Glasses,
   Minus,
   Package,
   Phone,
   Plus,
+  Sparkles,
   Tag,
   Trash2,
   User,
@@ -25,6 +28,8 @@ import {
   InvoiceGlassesItem,
   LensInventorySnapshot,
   PriceItem,
+  RepairRecord,
+  ShopSettings,
   USAGE_TYPE_LABELS,
   UsageType,
 } from '../types/optics';
@@ -59,6 +64,12 @@ import {
 } from '../utils/family';
 import { validateFrameLinesAvailability } from '../utils/invoiceCompletion';
 import { playOkSound, unlockOkSound } from '../utils/soundEffects';
+import {
+  calculateReferralDiscount,
+  findReferrerByCode,
+  suggestLensForPrescription,
+  validateAndCheckPhoneDuplicate,
+} from '../utils/shopFeatures';
 import { EyeLensStatusBadge } from './EyeLensStatusBadge';
 
 interface GlassesDraftItem {
@@ -132,6 +143,8 @@ interface CustomerFormModalProps {
   customerProfiles?: CustomerProfile[];
   families?: FamilyGroup[];
   allCustomers?: CustomerRecord[];
+  repairs?: RepairRecord[];
+  settings?: ShopSettings;
   preselectedProfile?: CustomerProfile | null;
   lensInventory: LensInventorySnapshot | null;
   priceItems: PriceItem[];
@@ -160,6 +173,8 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
   customerProfiles = [],
   families = [],
   allCustomers = [],
+  repairs = [],
+  settings,
   preselectedProfile = null,
   lensInventory,
   priceItems,
@@ -203,6 +218,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
   );
   const [scannerTargetIdx, setScannerTargetIdx] = useState<number | null>(null);
   const [servicesExtraTotal, setServicesExtraTotal] = useState(0);
+  const [referralCodeInput, setReferralCodeInput] = useState('');
   const [completeImmediately, setCompleteImmediately] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const submittingRef = useRef(false);
@@ -239,6 +255,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
       setSelectedFamilyRole(editingCustomer.familyRole || '');
       setName(editingCustomer.name);
       setPhone(editingCustomer.phone);
+      setReferralCodeInput(editingCustomer.referredByCode || '');
       setTotal(String(editingCustomer.total));
       setPaid(String(editingCustomer.paid));
       setPhoto(editingCustomer.photo || '');
@@ -303,6 +320,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
     }
 
     setServicesExtraTotal(0);
+    setReferralCodeInput('');
 
     // Creating new invoice
     if (preselectedProfile) {
@@ -606,18 +624,73 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
     };
   }, []);
 
+  const phoneCheck = useMemo(() => {
+    if (settings?.phoneValidationEnabled === false || !phone.trim()) return null;
+    return validateAndCheckPhoneDuplicate({
+      phone,
+      customers: allCustomers,
+      profiles: customerProfiles,
+      repairs,
+      excludeCustomerId: editingCustomer?.id,
+    });
+  }, [
+    settings?.phoneValidationEnabled,
+    phone,
+    allCustomers,
+    customerProfiles,
+    repairs,
+    editingCustomer?.id,
+  ]);
+
+  const referralLookup = useMemo(() => {
+    if (settings?.referralEnabled === false || !referralCodeInput.trim()) {
+      return { match: null, isSelfReferral: false };
+    }
+    return findReferrerByCode({
+      codeInput: referralCodeInput,
+      customers: allCustomers,
+      profiles: customerProfiles,
+      excludeCustomerId: editingCustomer?.id,
+      excludeProfileId: selectedProfileId || editingCustomer?.customerProfileId,
+      excludePhone: phone,
+    });
+  }, [
+    settings?.referralEnabled,
+    referralCodeInput,
+    allCustomers,
+    customerProfiles,
+    editingCustomer?.id,
+    editingCustomer?.customerProfileId,
+    selectedProfileId,
+    phone,
+  ]);
+  const referralMatch = referralLookup.match;
+
   if (!isOpen && !isClosing) return null;
+
+  const grossDraftsTotal = sumDraftsTotal(glassesDrafts, servicesExtraTotal);
+  const activeReferralDiscount = referralMatch
+    ? calculateReferralDiscount({
+        subtotal: grossDraftsTotal,
+        settings,
+      })
+    : 0;
 
   const rest = calculateRemaining(Number(total) || 0, Number(paid) || 0);
 
-  const syncTotalFromDrafts = (nextDrafts: GlassesDraftItem[], extraServices = servicesExtraTotal) => {
+  const syncTotalFromDrafts = (
+    nextDrafts: GlassesDraftItem[],
+    extraServices = servicesExtraTotal,
+    discountOverride = activeReferralDiscount
+  ) => {
     const hasAnyPrice =
       extraServices > 0 ||
       nextDrafts.some((d) => d.framePrice.trim() !== '' || d.lensPrice.trim() !== '');
     if (!hasAnyPrice) {
       setTotal('');
     } else {
-      setTotal(String(sumDraftsTotal(nextDrafts, extraServices)));
+      const gross = sumDraftsTotal(nextDrafts, extraServices);
+      setTotal(String(Math.max(0, Math.round((gross - Math.max(0, discountOverride)) * 100) / 100)));
     }
   };
 
@@ -1046,6 +1119,19 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
           ...(editingCustomer?.trackingPin ? { trackingPin: editingCustomer.trackingPin } : {}),
           pickupDate: editingCustomer?.pickupDate || '',
           completeImmediately: Boolean(completeImmediately && !editingCustomer?.delivered),
+          ...(referralMatch && referralCodeInput.trim()
+            ? {
+                referredByCode: referralMatch.code,
+                referredByCustomerId: referralMatch.referrerCustomerId,
+                referralDiscountApplied: activeReferralDiscount,
+              }
+            : editingCustomer?.referredByCode
+            ? {
+                referredByCode: editingCustomer.referredByCode,
+                referredByCustomerId: editingCustomer.referredByCustomerId,
+                referralDiscountApplied: editingCustomer.referralDiscountApplied || 0,
+              }
+            : {}),
         },
         saleLines,
         selectedBranchId
@@ -1281,8 +1367,42 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                 dir="ltr"
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
-                className="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-sm text-right font-mono-num focus:outline-none focus:border-[#c9a24b]"
+                className={`w-full min-h-[42px] px-3 rounded-xl border bg-white dark:bg-[#0d1722] text-sm text-right font-mono-num focus:outline-none ${
+                  phoneCheck && !phoneCheck.isFormatValid
+                    ? 'border-rose-400 focus:border-rose-500'
+                    : phoneCheck?.hasDuplicate
+                    ? 'border-amber-400 focus:border-amber-500'
+                    : 'border-slate-200 dark:border-slate-700 focus:border-[#c9a24b]'
+                }`}
               />
+              {phoneCheck && !phoneCheck.isFormatValid && (
+                <p className="mt-1 text-[11px] font-bold text-rose-600 dark:text-rose-400 flex items-center gap-1">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  <span>{phoneCheck.messageAr}</span>
+                </p>
+              )}
+              {phoneCheck && phoneCheck.isFormatValid && !phoneCheck.hasDuplicate && (
+                <p className="mt-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>{phoneCheck.messageAr}</span>
+                </p>
+              )}
+              {phoneCheck && phoneCheck.hasDuplicate && (
+                <div className="mt-1 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/35 px-2.5 py-1.5 text-[11px] text-amber-800 dark:text-amber-200 flex items-center justify-between gap-2">
+                  <span className="font-bold">
+                    {phoneCheck.duplicateMessageAr}
+                  </span>
+                  {phoneCheck.duplicates[0]?.profileId && onOpenProfileModal && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenProfileModal(phoneCheck.duplicates[0].profileId!)}
+                      className="font-extrabold underline text-[#8f6c1e] dark:text-[#e8cf8b] cursor-pointer whitespace-nowrap"
+                    >
+                      فتح الملف
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 
@@ -1487,6 +1607,65 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                       </div>
                     </div>
                   </div>
+
+                  {/* Smart Automatic Rx Lens Suggestion */}
+                  {settings?.lensSuggestionEnabled !== false && (() => {
+                    const suggestion = suggestLensForPrescription({
+                      r: [item.rs || '-', item.rc || '-', item.ra || '-'],
+                      l: [item.ls || '-', item.lc || '-', item.la || '-'],
+                      usageType: item.usageType,
+                      add: item.add,
+                      priceItems,
+                      lensInventory,
+                    });
+                    if (!suggestion.hasPrescription) return null;
+                    return (
+                      <div className="rounded-xl border border-sky-200 dark:border-sky-800/70 bg-sky-50/75 dark:bg-sky-950/30 p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <p className="font-extrabold text-sky-900 dark:text-sky-200 flex items-center gap-1.5 flex-wrap">
+                            <Sparkles className="w-3.5 h-3.5 text-[#c9a24b] shrink-0" />
+                            <span>مقترح العدسة: {suggestion.recommendedLabelAr}</span>
+                            <span
+                              dir="ltr"
+                              className="font-mono-num text-[10px] px-1.5 py-0.5 rounded bg-white/85 dark:bg-slate-900/60 border border-sky-200 dark:border-sky-800"
+                            >
+                              Index {suggestion.indexValue}
+                            </span>
+                            {suggestion.needsLabOrderCheck && (
+                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300 font-bold">
+                                معمل خاص / CYL عالي
+                              </span>
+                            )}
+                          </p>
+                          <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                            {suggestion.coatingAr} — {suggestion.reasonAr}
+                            {suggestion.matchedSheetName ? ` · مخزن العدسات: ${suggestion.matchedSheetName}` : ''}
+                            {suggestion.matchedPriceItem
+                              ? ` · مطابقة السعر: ${suggestion.matchedPriceItem.name} (${suggestion.matchedPriceItem.price} ج.م)`
+                              : ''}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const suggestedLabel =
+                              suggestion.matchedPriceItem?.name ||
+                              suggestion.recommendedLabelAr;
+                            updateDraftAt(idx, {
+                              lens: suggestedLabel.slice(0, 120),
+                              ...(suggestion.matchedPriceItem && !item.lensPrice.trim()
+                                ? { lensPrice: String(suggestion.matchedPriceItem.price) }
+                                : {}),
+                            });
+                            onToast(`تم تطبيق مقترح العدسة: ${suggestedLabel}`);
+                          }}
+                          className="min-h-[32px] px-2.5 rounded-lg bg-[#1b3042] hover:bg-[#15232f] text-[#e8cf8b] text-[11px] font-bold cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          تطبيق المقترح
+                        </button>
+                      </div>
+                    );
+                  })()}
 
                   {/* Per-Glasses Inventory Frame Linking (supports all glasses items in invoice) */}
                   <div className="lg-field-card rounded-xl border border-[#c9a24b]/50 bg-[#fbf6ea] dark:bg-[#1a2936] p-2.5 space-y-2">
@@ -1967,6 +2146,73 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
               >
                 فتح قائمة الأسعار
               </button>
+            </div>
+          )}
+
+          {/* Bring a Friend ("هات صاحبك") Referral Code */}
+          {settings?.referralEnabled !== false && (
+            <div className="rounded-xl border border-[#c9a24b]/45 bg-[#fbf6ea] dark:bg-[#1a2936] p-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label
+                  htmlFor="cust-referral-code"
+                  className="text-xs font-extrabold text-[#8f6c1e] dark:text-[#e8cf8b] flex items-center gap-1.5"
+                >
+                  <Gift className="w-3.5 h-3.5" />
+                  <span>كود إحالة «هات صاحبك» (اختياري)</span>
+                </label>
+                {referralMatch && (
+                  <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                    صاحب الكود: {referralMatch.referrerName} · خصم {activeReferralDiscount} ج.م
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  id="cust-referral-code"
+                  type="text"
+                  dir="ltr"
+                  value={referralCodeInput}
+                  onChange={(e) => {
+                    const nextVal = e.target.value.toUpperCase();
+                    setReferralCodeInput(nextVal);
+                    const lookup = findReferrerByCode({
+                      codeInput: nextVal,
+                      customers: allCustomers,
+                      profiles: customerProfiles,
+                      excludeCustomerId: editingCustomer?.id,
+                      excludeProfileId: selectedProfileId || editingCustomer?.customerProfileId,
+                      excludePhone: phone,
+                    });
+                    const nextDisc = lookup.match
+                      ? calculateReferralDiscount({
+                          subtotal: grossDraftsTotal,
+                          settings,
+                        })
+                      : 0;
+                    if (!editingCustomer && (grossDraftsTotal > 0 || total.trim() !== '')) {
+                      syncTotalFromDrafts(glassesDrafts, servicesExtraTotal, nextDisc);
+                    }
+                  }}
+                  placeholder="FR-XXXXX"
+                  className="flex-1 min-w-[180px] min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-xs font-mono-num uppercase focus:outline-none focus:border-[#c9a24b]"
+                />
+                {referralMatch && (
+                  <button
+                    type="button"
+                    onClick={() => syncTotalFromDrafts(glassesDrafts, servicesExtraTotal, activeReferralDiscount)}
+                    className="min-h-[38px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer whitespace-nowrap"
+                  >
+                    تطبيق خصم ({activeReferralDiscount} ج.م)
+                  </button>
+                )}
+              </div>
+              {referralCodeInput.trim().length >= 3 && !referralMatch && (
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {referralLookup.isSelfReferral
+                    ? 'لا يمكن استخدام كود العميل لنفسه — أدخل كود صديق آخر.'
+                    : 'لم يتم العثور على عميل بهذا الكود.'}
+                </p>
+              )}
             </div>
           )}
 

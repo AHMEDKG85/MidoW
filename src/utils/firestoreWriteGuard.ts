@@ -10,7 +10,11 @@ export interface DocSnapshotLike {
 export function isFirestorePermissionDeniedError(err: unknown): boolean {
   if (!err || typeof err !== 'object') {
     const text = String(err ?? '').toLowerCase();
-    return text.includes('permission-denied') || text.includes('insufficient permissions');
+    return (
+      text.includes('permission-denied') ||
+      text.includes('insufficient permissions') ||
+      text.includes('permission denied on the service')
+    );
   }
   const rec = err as { code?: unknown; message?: unknown };
   const code = String(rec.code ?? '').toLowerCase();
@@ -19,7 +23,8 @@ export function isFirestorePermissionDeniedError(err: unknown): boolean {
     code === 'permission-denied' ||
     code.endsWith('/permission-denied') ||
     msg.includes('permission-denied') ||
-    msg.includes('missing or insufficient permissions')
+    msg.includes('missing or insufficient permissions') ||
+    msg.includes('permission denied on the service')
   );
 }
 
@@ -450,7 +455,7 @@ export function prepareImportedCustomerForOwner(
   };
 }
 
-export const SECONDARY_SYNC_TTL_MS = 20 * 60 * 1000;
+export const SECONDARY_SYNC_TTL_MS = 6 * 60 * 60 * 1000;
 
 export function shouldFetchSecondaryFromServer(
   lastSyncMs: number | null | undefined,

@@ -106,6 +106,14 @@ export function normalizeCustomerProfile(raw: unknown): CustomerProfile | null {
   const familyRole = normalizeFamilyRelationship(obj.familyRole);
   const notes = String(obj.notes ?? '').trim().slice(0, 400);
 
+  const referralCode = String(obj.referralCode ?? '').trim().toUpperCase().slice(0, 32);
+  const referralPoints = Number.isFinite(Number(obj.referralPoints)) && Number(obj.referralPoints) >= 0
+    ? Math.trunc(Number(obj.referralPoints))
+    : undefined;
+  const referralCount = Number.isFinite(Number(obj.referralCount)) && Number(obj.referralCount) >= 0
+    ? Math.trunc(Number(obj.referralCount))
+    : undefined;
+
   return {
     id: sanitizeId(obj.id, 'cp'),
     ownerId: obj.ownerId ? String(obj.ownerId).slice(0, 128) : undefined,
@@ -116,6 +124,9 @@ export function normalizeCustomerProfile(raw: unknown): CustomerProfile | null {
     familyRole,
     defaultRx: sanitizeProfileDefaultRx(obj.defaultRx),
     ...(notes ? { notes } : {}),
+    ...(referralCode ? { referralCode } : {}),
+    ...(referralPoints !== undefined ? { referralPoints } : {}),
+    ...(referralCount !== undefined ? { referralCount } : {}),
     createdAtMs,
     updatedAtMs,
     isVirtual: Boolean(obj.isVirtual),

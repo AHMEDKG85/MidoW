@@ -6,10 +6,22 @@ import {
   extractGroundingEvidence,
   parseStructuredAssistantOutput,
   runAssistant,
+  shouldPreferSearchModel,
+  synthesizeAssistantSpeech,
+  transcribeAssistantAudio,
 } from './assistantService.ts';
 
 test('assistant: النموذج الافتراضي هو gemini-3.5-flash-lite', () => {
   assert.equal(DEFAULT_GEMINI_MODEL, 'gemini-3.5-flash-lite');
+});
+
+test('assistant: يميّز الأوامر السريعة والبحث بالعربي والإنجليزي', () => {
+  assert.equal(shouldPreferSearchModel('افتح صفحة المخزون'), false);
+  assert.equal(shouldPreferSearchModel('open inventory'), false);
+  assert.equal(shouldPreferSearchModel('add customer Ahmed frame 1200'), false);
+  assert.equal(shouldPreferSearchModel('search blue cut lens prices in Egypt'), true);
+  assert.equal(shouldPreferSearchModel('analyze monthly sales and suggest offers'), true);
+  assert.equal(shouldPreferSearchModel('حلل السوق وأداء المحل'), true);
 });
 
 test('assistant: يستخرج المصادر واستعلامات البحث الموثقة من خطوات Google Search', () => {
@@ -262,3 +274,36 @@ test('assistant: حد المعدل بعد 20 رسالة في الدقيقة', as
   assert.equal(last, 429);
   delete process.env.GEMINI_API_KEY;
 });
+
+test('assistant: التحقق من مدخلات تحويل الصوت والنطق الصوتي', async () => {
+  const saved = {
+    a: process.env.GEMINI_API_KEY,
+    b: process.env.GOOGLE_API_KEY,
+    c: process.env.API_KEY,
+    d: process.env.GOOGLE_GENERATIVE_AI_API_KEY,
+  };
+  delete process.env.GEMINI_API_KEY;
+  delete process.env.GOOGLE_API_KEY;
+  delete process.env.API_KEY;
+  delete process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+
+  const missingKeyAudio = await transcribeAssistantAudio({ audioBase64: 'AAAA' }, 'voice-1');
+  assert.equal(missingKeyAudio.status, 503);
+
+  const missingKeyTts = await synthesizeAssistantSpeech({ text: 'Hello' }, 'tts-1');
+  assert.equal(missingKeyTts.status, 503);
+
+  process.env.GEMINI_API_KEY = 'test-key';
+  const badAudio = await transcribeAssistantAudio({ audioBase64: '' }, 'voice-2');
+  assert.equal(badAudio.status, 400);
+
+  const badTts = await synthesizeAssistantSpeech({ text: '   ' }, 'tts-2');
+  assert.equal(badTts.status, 400);
+
+  delete process.env.GEMINI_API_KEY;
+  if (saved.a) process.env.GEMINI_API_KEY = saved.a;
+  if (saved.b) process.env.GOOGLE_API_KEY = saved.b;
+  if (saved.c) process.env.API_KEY = saved.c;
+  if (saved.d) process.env.GOOGLE_GENERATIVE_AI_API_KEY = saved.d;
+});
+

@@ -1,13 +1,18 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { animateGenieMenu } from './lensEffect';
 import {
+  AlertTriangle,
   Check,
+  CheckCircle2,
+  Copy,
   Crown,
   Edit3,
   Eye,
   FileText,
+  Gift,
   Glasses,
   Link2,
+  MessageCircle,
   Phone,
   Plus,
   Printer,
@@ -25,8 +30,15 @@ import {
   FAMILY_RELATIONSHIP_LABELS,
   FamilyGroup,
   FamilyRelationship,
+  ShopSettings,
   USAGE_TYPE_LABELS,
+  UiLanguage,
 } from '../types/optics';
+import {
+  deriveCustomerReferralCode,
+  renderReferralInviteWhatsApp,
+  validateAndCheckPhoneDuplicate,
+} from '../utils/shopFeatures';
 import {
   calculateRemaining,
   formatArabicBirthday,
@@ -59,6 +71,8 @@ interface CustomerProfileModalProps {
   profiles: CustomerProfile[];
   families: FamilyGroup[];
   customers: CustomerRecord[];
+  settings?: ShopSettings;
+  lang?: UiLanguage;
   onClose: () => void;
   onSelectProfileId?: (profileId: string) => void;
   onUpdateProfileDetails: (
@@ -104,6 +118,8 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
   profiles,
   families,
   customers,
+  settings,
+  lang = 'ar',
   onClose,
   onSelectProfileId,
   onUpdateProfileDetails,
@@ -626,6 +642,36 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                         onChange={(e) => setEditPhone(e.target.value)}
                         className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] text-sm text-right font-mono-num focus:outline-none focus:border-[#c9a24b]"
                       />
+                      {settings?.phoneValidationEnabled !== false && editPhone.trim() && (() => {
+                        const check = validateAndCheckPhoneDuplicate({
+                          phone: editPhone,
+                          customers,
+                          profiles,
+                          excludeProfileId: activeProfile.id,
+                        });
+                        if (!check.isFormatValid) {
+                          return (
+                            <p className="mt-1 text-[11px] font-bold text-rose-600 dark:text-rose-400 flex items-center gap-1">
+                              <AlertTriangle className="w-3 h-3 shrink-0" />
+                              <span>{lang === 'en' ? check.messageEn : check.messageAr}</span>
+                            </p>
+                          );
+                        }
+                        if (check.hasDuplicate) {
+                          return (
+                            <p className="mt-1 text-[11px] font-bold text-amber-700 dark:text-amber-300 flex items-center gap-1">
+                              <AlertTriangle className="w-3 h-3 shrink-0" />
+                              <span>{lang === 'en' ? check.duplicateMessageEn : check.duplicateMessageAr}</span>
+                            </p>
+                          );
+                        }
+                        return (
+                          <p className="mt-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
+                            <CheckCircle2 className="w-3 h-3 shrink-0" />
+                            <span>{lang === 'en' ? check.messageEn : check.messageAr}</span>
+                          </p>
+                        );
+                      })()}
                     </div>
                     <div>
                       <label
@@ -759,6 +805,68 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                       </div>
                     </div>
                   </div>
+
+                  {/* Bring a Friend ("هات صاحبك") Referral Card */}
+                  {settings?.referralEnabled !== false && (() => {
+                    const refCode = activeProfile.referralCode || deriveCustomerReferralCode(activeProfile);
+                    const invite = renderReferralInviteWhatsApp({
+                      name: activeProfile.name,
+                      phone: activeProfile.phone,
+                      code: refCode,
+                      settings: settings || { shopName: 'Mido Optics' },
+                    });
+                    return (
+                      <div className="rounded-2xl border border-[#c9a24b]/50 bg-[#fbf6ea] dark:bg-[#1a2936] p-3.5 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-extrabold text-[#8f6c1e] dark:text-[#e8cf8b] inline-flex items-center gap-1.5">
+                            <Gift className="w-4 h-4" />
+                            <span>{lang === 'en' ? 'Bring a Friend Referral' : 'برنامج «هات صاحبك»'}</span>
+                          </span>
+                          <span dir="ltr" className="font-mono-num text-xs font-extrabold px-2.5 py-0.5 rounded-lg bg-white dark:bg-[#0d1722] border border-[#c9a24b]/40">
+                            {refCode}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-600 dark:text-slate-300">
+                          <span>
+                            {lang === 'en' ? 'Friends referred:' : 'الأصدقاء المسجلون:'}{' '}
+                            <strong className="tabular-nums text-slate-900 dark:text-white">
+                              {activeProfile.referralCount || 0}
+                            </strong>
+                          </span>
+                          <span>
+                            {lang === 'en' ? 'Points:' : 'نقاط الإحالة:'}{' '}
+                            <strong className="tabular-nums text-emerald-700 dark:text-emerald-300">
+                              {activeProfile.referralPoints || 0}
+                            </strong>
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void navigator.clipboard?.writeText(refCode).catch(() => {});
+                              onToast(`تم نسخ كود الإحالة: ${refCode}`);
+                            }}
+                            className="min-h-[36px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Copy className="w-3.5 h-3.5 text-[#c9a24b]" />
+                            <span>{lang === 'en' ? 'Copy Code' : 'نسخ الكود'}</span>
+                          </button>
+                          {invite.waUrl && (
+                            <a
+                              href={invite.waUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="flex-1 min-h-[36px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5" />
+                              <span>{lang === 'en' ? 'Send on WhatsApp' : 'مشاركة على واتساب'}</span>
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
             )}

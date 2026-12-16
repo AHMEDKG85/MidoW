@@ -81,14 +81,66 @@ export interface AssistantResult {
 
 export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 export const FALLBACK_GEMINI_MODEL = 'gemini-4-hydrogen';
+export const TRANSCRIBE_GEMINI_MODEL = 'gemini-3.5-transcribe';
+export const TTS_GEMINI_MODEL = 'gemini-3.8-flash-lite-tts';
 
 const MAX_MESSAGES = 16;
 const MAX_MESSAGE_CHARS = 4000;
 const MAX_MEMORY_CHARS = 3000;
 const MAX_CONTEXT_CHARS = 24000;
+const MAX_AUDIO_BYTES = 3 * 1024 * 1024;
+const MAX_TTS_CHARS = 1200;
 const RATE_LIMIT = 20; // رسالة لكل دقيقة لكل مستخدم
 const rateBuckets = new Map<string, number[]>();
 const modelCooldownUntil = new Map<string, number>();
+
+let cachedStandardAiKey = '';
+let cachedStandardAi: GoogleGenAI | null = null;
+let cachedAudioAiKey = '';
+let cachedAudioAi: GoogleGenAI | null = null;
+
+function getStandardAiClient(apiKey: string): GoogleGenAI {
+  if (cachedStandardAi && cachedStandardAiKey === apiKey) {
+    return cachedStandardAi;
+  }
+  cachedStandardAiKey = apiKey;
+  cachedStandardAi = new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      timeout: 45000,
+      retryOptions: { attempts: 1 },
+      headers: { 'User-Agent': 'aistudio-build' },
+    },
+  });
+  return cachedStandardAi;
+}
+
+function getAudioAiClient(apiKey: string): GoogleGenAI {
+  if (cachedAudioAi && cachedAudioAiKey === apiKey) {
+    return cachedAudioAi;
+  }
+  cachedAudioAiKey = apiKey;
+  cachedAudioAi = new GoogleGenAI({
+    apiKey,
+    apiVersion: 'v1beta',
+    httpOptions: {
+      timeout: 45000,
+      retryOptions: { attempts: 1 },
+      headers: { 'User-Agent': 'aistudio-build' },
+    },
+  });
+  return cachedAudioAi;
+}
+
+function resolveGeminiApiKey(): string {
+  return String(
+    process.env.GEMINI_API_KEY ||
+      process.env.GOOGLE_API_KEY ||
+      process.env.API_KEY ||
+      process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
+      '',
+  ).trim();
+}
 
 const ALLOWED_ACTION_TYPES = new Set<AssistantActionType>([
   'create_customer',
@@ -121,10 +173,14 @@ const ALLOWED_TARGET_PAGES = new Set([
   'sync-status',
 ]);
 
-const SYSTEM_PROMPT = `You are "Ai", the smart optical business advisor, live web researcher, market analyst, and operations agent inside Mido Optics.
+const SYSTEM_PROMPT = `You are "Ai", the smart bilingual (Arabic & English) optical business advisor, live web researcher, market analyst, and operations agent inside Mido Optics.
 
-Language: Reply in the user's language (friendly Egyptian Arabic for Arabic, English for English). Be practical, organized, and actionable. Currency: ج.م / EGP.
-- For quick commands/actions (like opening pages or adding a customer): be brief and direct.
+Language & Bilingual Understanding:
+- Fully understand Egyptian Arabic, Modern Standard Arabic, English, and mixed Arabic + English (code-switching, e.g. "افتح الـ inventory" or "add customer Ahmed blue cut 1200").
+- Reply in the same language as the user's latest message: natural friendly Egyptian Arabic when spoken/written to in Arabic, or clear natural English when spoken/written to in English (unless the user explicitly asks you to switch or translate to Arabic or English).
+- Also match "suggestedActions[].label" and "whatsappDrafts[].title" to the conversation language (while customer WhatsApp messages should be in the customer's natural language, usually Egyptian Arabic unless requested in English).
+- Be practical, organized, and concise. Currency: ج.م / EGP.
+- For quick commands/actions (like opening pages or adding a customer in Arabic or English): be brief and direct.
 - For ANY question, market analysis, pricing research, competitor/brand/lens comparison, customer-acquisition strategy, or general topic outside <SHOP DATA>: ALWAYS search the web using Google Search (google_search) to gather real, up-to-date data, prices, trends, and facts, and combine them with <SHOP DATA> shop metrics when relevant!
 
 Evidence & Web Search Rules:
@@ -155,9 +211,9 @@ Execute App Actions directly via "suggestedActions":
   6. "advance_repair_stage": Update repair stage (recordId, nextStage 0..4).
   7. "deliver_repair": Mark repair as delivered (recordId).
   8. "open_order" / "open_invoice": Open customer/repair order details or invoice (recordId).
-  9. "open_whatsapp": Open a specific customer's or repair customer's WhatsApp page & prepared WhatsApp chat (when user asks e.g. "افتح واتساب أحمد", "افتح صفحة الواتساب بتاع محمد", "ابعت واتساب لكريم"). Copy exact [id:...] into recordId AND set payload.name to the customer name. Set autoExecute: true! Also populate "whatsappDrafts" if a message/summary was requested.
-  10. "open_add_customer" / "open_add_repair": Open blank creation modal.
-  11. "navigate": Open any app page immediately (set autoExecute: true when user says افتح/روح/وديني صفحة...). Exact targetPage mappings:
+  9. "open_whatsapp": Open a specific customer's or repair customer's WhatsApp page & prepared WhatsApp chat (when user asks e.g. "افتح واتساب أحمد", "ابعت واتساب لكريم", "open WhatsApp for Ahmed", "message Sara on WhatsApp"). Copy exact [id:...] into recordId AND set payload.name to the customer name. Set autoExecute: true! Also populate "whatsappDrafts" if a message/summary was requested.
+  10. "open_add_customer" / "open_add_repair": Open blank creation modal (e.g. "add customer", "new repair", "ضيف عميل").
+  11. "navigate": Open any app page immediately (set autoExecute: true when user says افتح/روح/وديني صفحة... OR open/go to/show page...). Exact targetPage mappings:
       - "customers": صفحة العملاء / الزباين / الفواتير
       - "orders": صفحة الطلبات وواتساب الزباين / صفحة متابعة وواتساب العملاء / صفحة الواتساب بتاع الزباين
       - "inventory": صفحة المخزون / المخزن / مخزون الشمبرات والعدسات / النواقص
@@ -541,12 +597,19 @@ export function extractGroundingEvidence(steps: unknown): {
   };
 }
 
-function shouldPreferSearchModel(latestUserText: string): boolean {
+export function shouldPreferSearchModel(latestUserText: string): boolean {
   const clean = latestUserText.trim();
   if (!clean) return true;
-  const looksLikeQuickCommand = /^(?:افتح|روح|وديني|ضيف|أضف|سجل|عدّل|عدل|غيّر|غير|احذف)\b/.test(clean);
+  const looksLikeQuickCommand =
+    /^(?:افتح|روح|وديني|ضيف|أضف|سجل|عدّل|عدل|غيّر|غير|احذف)(?=$|[\s،,.!؟?])/.test(clean) ||
+    /^(?:open|go\s+to|navigate(?:\s+to)?|show|add|create|register|new|edit|update|change|delete|remove|mark|deliver)\b/i.test(
+      clean,
+    );
   const hasSearchOrAnalysisCue =
     /(?:ابحث|بحث|النت|نت|انترنت|الإنترنت|سوق|السوق|اسعار|أسعار|سعر|افضل|أفضل|دليل|ادلة|أدلة|مصادر|مقارنة|تحليل|حلل|نصايح|نصائح|اقترح|توقعات|ليه|إزاي|ازاي|كام|ايه|إيه|ما هي|ما هو|[؟?])/.test(
+      clean,
+    ) ||
+    /\b(?:search|find|web|internet|online|market|price|prices|cost|best|top|evidence|source|sources|compare|comparison|vs|analyze|analyse|analysis|tips|advice|suggest|recommend|forecast|trend|trends|why|how|what|which)\b/i.test(
       clean,
     );
   return !looksLikeQuickCommand || hasSearchOrAnalysisCue;
@@ -586,13 +649,7 @@ function isStructuredToolConflictError(message: string): boolean {
 }
 
 export async function runAssistant(body: unknown, rateKey: string): Promise<AssistantResult> {
-  const apiKey = String(
-    process.env.GEMINI_API_KEY ||
-      process.env.GOOGLE_API_KEY ||
-      process.env.API_KEY ||
-      process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
-      '',
-  ).trim();
+  const apiKey = resolveGeminiApiKey();
   if (!apiKey) {
     return {
       status: 503,
@@ -614,14 +671,7 @@ export async function runAssistant(body: unknown, rateKey: string): Promise<Assi
     ? `${SYSTEM_PROMPT}\n\n<SHOP DATA>\n${context}\n</SHOP DATA>`
     : SYSTEM_PROMPT;
 
-  const ai = new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      timeout: 45000,
-      retryOptions: { attempts: 1 },
-      headers: { 'User-Agent': 'aistudio-build' },
-    },
-  });
+  const ai = getStandardAiClient(apiKey);
   const envModel = String(process.env.GEMINI_MODEL || '').trim();
   const latestUserText = messages[messages.length - 1]?.text ?? '';
   const preferSearch = !envModel && shouldPreferSearchModel(latestUserText);
@@ -751,4 +801,234 @@ export async function runAssistant(body: unknown, rateKey: string): Promise<Assi
             : 'تعذر الوصول للمساعد حالياً، جرّب تاني.',
     },
   };
+}
+
+const ALLOWED_AUDIO_MIME_TYPES = new Set([
+  'audio/webm',
+  'audio/mp4',
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/wav',
+  'audio/ogg',
+  'audio/aac',
+  'audio/flac',
+]);
+
+function normalizeAudioMimeType(raw: unknown): string {
+  const base = String(raw ?? '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+  if (ALLOWED_AUDIO_MIME_TYPES.has(base)) {
+    return base;
+  }
+  if (base === 'audio/x-m4a' || base === 'audio/m4a') return 'audio/mp4';
+  if (base === 'audio/wave' || base === 'audio/x-wav') return 'audio/wav';
+  return 'audio/webm';
+}
+
+export interface AssistantTranscribeResult {
+  status: number;
+  json: {
+    ok: boolean;
+    transcript?: string;
+    error?: string;
+  };
+}
+
+export async function transcribeAssistantAudio(
+  body: unknown,
+  rateKey: string,
+): Promise<AssistantTranscribeResult> {
+  const apiKey = resolveGeminiApiKey();
+  if (!apiKey) {
+    return {
+      status: 503,
+      json: { ok: false, error: 'خدمة المساعد الذكي غير مفعّلة على الخادم حالياً.' },
+    };
+  }
+  const obj = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+  const rawAudio = typeof obj.audioBase64 === 'string' ? obj.audioBase64.trim() : '';
+  const cleanBase64 = rawAudio.replace(/^data:[^;]+;base64,/i, '').replace(/\s+/g, '');
+  if (!cleanBase64 || cleanBase64.length < 16) {
+    return { status: 400, json: { ok: false, error: 'لم يتم تسجيل صوت واضح، جرّب تاني.' } };
+  }
+  const approxBytes = Math.floor((cleanBase64.length * 3) / 4);
+  if (approxBytes > MAX_AUDIO_BYTES) {
+    return { status: 413, json: { ok: false, error: 'التسجيل الصوتي طويل جداً، اختصر الرسالة.' } };
+  }
+  if (!checkRate(`transcribe:${rateKey}`)) {
+    return { status: 429, json: { ok: false, error: 'محاولات صوتية كتير في وقت قصير، استنى دقيقة.' } };
+  }
+
+  const mimeType = normalizeAudioMimeType(obj.mimeType);
+  const promptText =
+    'Transcribe this speech accurately in its original language (Egyptian Arabic, Arabic, English, or mixed Arabic and English). Keep numbers, phone numbers, prices, and optical terms (SPH, CYL, AXIS, ADD, IPD, Blue Cut, Photochromic) accurate. Return ONLY the exact spoken transcript with no quotes or commentary.';
+
+  const audioAi = getAudioAiClient(apiKey);
+  const standardAi = getStandardAiClient(apiKey);
+
+  try {
+    const interaction = await audioAi.interactions.create({
+      model: TRANSCRIBE_GEMINI_MODEL,
+      input: [
+        { type: 'audio', data: cleanBase64, mime_type: mimeType },
+        { type: 'text', text: promptText },
+      ],
+      store: false,
+    });
+    const transcript = (interaction.output_text ?? '').trim();
+    if (transcript) {
+      return { status: 200, json: { ok: true, transcript } };
+    }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error('[assistant:transcribe] primary failed:', message);
+    if (isInvalidKeyError(message)) {
+      return {
+        status: 403,
+        json: { ok: false, error: 'مفتاح المساعد غير صالح أو لا يملك الصلاحية المطلوبة.' },
+      };
+    }
+  }
+
+  // Fallback to standard multimodal model if specialized transcribe fails or returns empty
+  try {
+    const fallback = await standardAi.interactions.create({
+      model: FALLBACK_GEMINI_MODEL,
+      input: [
+        { type: 'audio', data: cleanBase64, mime_type: mimeType },
+        { type: 'text', text: promptText },
+      ],
+      generation_config: { thinking_level: 'low' },
+      store: false,
+    });
+    const transcript = (fallback.output_text ?? '').trim();
+    if (!transcript) {
+      return { status: 422, json: { ok: false, error: 'ما قدرتش أسمع الكلام بوضوح، جرّب تتكلم أقرب للمايك.' } };
+    }
+    return { status: 200, json: { ok: true, transcript } };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error('[assistant:transcribe] fallback failed:', message);
+    const quota = /429|quota|RESOURCE_EXHAUSTED|Rate limit/i.test(message);
+    return {
+      status: quota ? 429 : 502,
+      json: {
+        ok: false,
+        error: quota
+          ? 'خدمة الصوت وصلت للحد المسموح حالياً، جرّب بعد شوية.'
+          : 'تعذر تحويل الصوت لنص حالياً، جرّب تاني.',
+      },
+    };
+  }
+}
+
+export interface AssistantTtsResult {
+  status: number;
+  json: {
+    ok: boolean;
+    audioBase64?: string;
+    mimeType?: string;
+    error?: string;
+  };
+}
+
+function cleanTextForSpeech(raw: string): string {
+  return raw
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/[*_~`#>]+/g, ' ')
+    .replace(/https?:\/\/\S+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, MAX_TTS_CHARS);
+}
+
+export async function synthesizeAssistantSpeech(
+  body: unknown,
+  rateKey: string,
+): Promise<AssistantTtsResult> {
+  const apiKey = resolveGeminiApiKey();
+  if (!apiKey) {
+    return {
+      status: 503,
+      json: { ok: false, error: 'خدمة المساعد الذكي غير مفعّلة على الخادم حالياً.' },
+    };
+  }
+  const obj = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+  const rawText = typeof obj.text === 'string' ? obj.text : '';
+  const cleanText = cleanTextForSpeech(rawText);
+  if (!cleanText) {
+    return { status: 400, json: { ok: false, error: 'لا يوجد نص لقراءته صوتياً.' } };
+  }
+  if (!checkRate(`tts:${rateKey}`)) {
+    return { status: 429, json: { ok: false, error: 'طلبات صوت كتير في وقت قصير، استنى دقيقة.' } };
+  }
+
+  const hasArabic = /[\u0600-\u06FF]/.test(cleanText);
+  const style = hasArabic
+    ? 'Warm, friendly Egyptian Arabic optical shop advisor, natural and clear'
+    : 'Warm, friendly professional optical shop advisor, natural and clear';
+  const audioAi = getAudioAiClient(apiKey);
+
+  const runTts = (withLanguage: boolean) =>
+    audioAi.interactions.create({
+      model: TTS_GEMINI_MODEL,
+      input: [
+        {
+          type: 'text',
+          text: cleanText,
+          annotations: [{ type: 'speech_metadata', style }],
+        },
+      ],
+      response_format: { type: 'audio' },
+      generation_config: {
+        speech_config: [
+          withLanguage
+            ? { language: hasArabic ? 'ar-EG' : 'en-US', voice: 'Kore' }
+            : { voice: 'Kore' },
+        ],
+      },
+      store: false,
+    });
+
+  try {
+    let interaction;
+    try {
+      interaction = await runTts(true);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/400|INVALID_ARGUMENT|language/i.test(msg)) {
+        interaction = await runTts(false);
+      } else {
+        throw err;
+      }
+    }
+    const audio = interaction.output_audio;
+    if (!audio?.data) {
+      return { status: 502, json: { ok: false, error: 'تعذر توليد الصوت حالياً.' } };
+    }
+    return {
+      status: 200,
+      json: {
+        ok: true,
+        audioBase64: audio.data,
+        mimeType: audio.mime_type || 'audio/wav',
+      },
+    };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error('[assistant:tts] failed:', message);
+    const quota = /429|quota|RESOURCE_EXHAUSTED|Rate limit/i.test(message);
+    return {
+      status: quota ? 429 : 502,
+      json: {
+        ok: false,
+        error: quota
+          ? 'خدمة الصوت وصلت للحد المسموح حالياً.'
+          : 'تعذر تشغيل الرد الصوتي حالياً.',
+      },
+    };
+  }
 }

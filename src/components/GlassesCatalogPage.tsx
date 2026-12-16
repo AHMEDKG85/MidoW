@@ -9,6 +9,7 @@ import {
   Plus,
   QrCode,
   Search,
+  Share2,
   ShoppingBag,
   SlidersHorizontal,
   UserPlus,
@@ -20,9 +21,14 @@ import { GitHubImportView } from '../inventory/components/GitHubImportView';
 import { getBranchDisplayName } from '../inventory/lib/branches';
 import { searchInventoryVariants } from '../inventory/lib/search';
 import { ALL_BRANCHES_ID, InvModel, InvVariant } from '../inventory/types';
+import { UiLanguage } from '../types/optics';
+import type { ProductShareCardInput } from '../utils/productShareCard';
 
 interface GlassesCatalogPageProps {
   store: InventoryStore;
+  shopName?: string;
+  lang?: UiLanguage;
+  onShareProductCard?: (input: ProductShareCardInput) => void;
   onOpenInventory: () => void;
   onCreateOrderForVariant?: (variant: InvVariant) => void;
   onToast: (msg: string) => void;
@@ -30,6 +36,9 @@ interface GlassesCatalogPageProps {
 
 export const GlassesCatalogPage: React.FC<GlassesCatalogPageProps> = ({
   store,
+  shopName = 'Mido Optics',
+  lang = 'ar',
+  onShareProductCard,
   onOpenInventory,
   onCreateOrderForVariant,
   onToast,
@@ -537,16 +546,40 @@ export const GlassesCatalogPage: React.FC<GlassesCatalogPageProps> = ({
                         </p>
                       )}
 
-                      {onCreateOrderForVariant && (
-                        <button
-                          type="button"
-                          onClick={() => onCreateOrderForVariant(activeVariant)}
-                          className="w-full min-h-[38px] px-3 rounded-xl lg-gold-glass bg-gradient-to-br from-[#d9b65c] to-[#a8832f] hover:from-[#e3c26e] hover:to-[#977427] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                        >
-                          <UserPlus className="w-3.5 h-3.5" />
-                          <span>إضافة عميل بهذا الشمبر</span>
-                        </button>
-                      )}
+                      <div className="flex flex-wrap items-center gap-2">
+                        {onCreateOrderForVariant && (
+                          <button
+                            type="button"
+                            onClick={() => onCreateOrderForVariant(activeVariant)}
+                            className="flex-1 min-h-[38px] px-3 rounded-xl lg-gold-glass bg-gradient-to-br from-[#d9b65c] to-[#a8832f] hover:from-[#e3c26e] hover:to-[#977427] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <UserPlus className="w-3.5 h-3.5" />
+                            <span>{lang === 'en' ? 'New Order' : 'إضافة عميل بهذا الشمبر'}</span>
+                          </button>
+                        )}
+                        {onShareProductCard && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onShareProductCard({
+                                shopName: shopName || 'Mido Optics',
+                                title: `${model.name} (${activeVariant.colorName})`,
+                                brand: model.brand,
+                                colorOrCategory: activeVariant.colorName,
+                                price: activeVariant.price,
+                                skuOrBarcode: activeVariant.barcode || model.sku,
+                                imageUrl: imageUrl,
+                                notes: model.notes,
+                                lang,
+                              })
+                            }
+                            className="min-h-[38px] px-3 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/35 hover:bg-emerald-600 hover:text-white text-emerald-700 dark:text-emerald-300 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                          >
+                            <Share2 className="w-3.5 h-3.5" />
+                            <span>{lang === 'en' ? 'Share Card' : 'كارت للمشاركة'}</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
                   )}
                 </div>

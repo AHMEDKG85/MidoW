@@ -16,7 +16,11 @@ import {
   verifyStoreFirebaseIdToken,
   verifyTrackingOrder,
 } from './server/trackingService';
-import { runAssistant } from './server/assistantService';
+import {
+  runAssistant,
+  synthesizeAssistantSpeech,
+  transcribeAssistantAudio,
+} from './server/assistantService';
 import {
   extractCategoriesFromTypesTs,
   parseGitHubInventoryText,
@@ -941,6 +945,16 @@ async function startServer() {
     res.status(result.status).setHeader('Cache-Control', 'no-store').json(result.json);
   });
 
+  app.post('/api/assistant/transcribe', requireOperationsAdmin, async (req: Request, res: Response) => {
+    const result = await transcribeAssistantAudio(req.body, String(req.ip || 'admin'));
+    res.status(result.status).setHeader('Cache-Control', 'no-store').json(result.json);
+  });
+
+  app.post('/api/assistant/tts', requireOperationsAdmin, async (req: Request, res: Response) => {
+    const result = await synthesizeAssistantSpeech(req.body, String(req.ip || 'admin'));
+    res.status(result.status).setHeader('Cache-Control', 'no-store').json(result.json);
+  });
+
   // Safe GitHub repository inspector & eyewear inventory importer (allows only github.com public repos)
   app.post('/api/inventory/github-inspect', requireOperationsAdmin, async (req: Request, res: Response) => {
     const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
@@ -1185,6 +1199,7 @@ async function startServer() {
       server: {
         middlewareMode: true,
         ws: { server: httpServer },
+        forwardConsole: false,
         ...(hmrDisabled ? { hmr: false } : {}),
       },
       appType: 'spa',

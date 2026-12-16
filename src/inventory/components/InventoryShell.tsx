@@ -41,6 +41,7 @@ import { ProductsView } from './ProductsView';
 import { ReportsView } from './ReportsView';
 import { BackupView, SettingsView, TrashView } from './TrashBackupSettingsViews';
 import { attachLens } from '../../components/lensEffect';
+import type { ProductShareCardInput } from '../../utils/productShareCard';
 
 interface InventoryShellProps {
   store: InventoryStore;
@@ -49,6 +50,8 @@ interface InventoryShellProps {
   lensInventory?: LensInventorySnapshot | null;
   lensLedgers?: Record<string, LensOrderLedgerEntry>;
   lensMovements?: LensMovementRecord[];
+  shopName?: string;
+  onShareProductCard?: (input: ProductShareCardInput) => void;
   onConfirmHistoricalDeduction?: (
     customerId: string
   ) => Promise<{ ok: boolean; message: string }>;
@@ -62,6 +65,8 @@ export const InventoryShell: React.FC<InventoryShellProps> = ({
   lensInventory = null,
   lensLedgers = {},
   lensMovements = [],
+  shopName = 'Mido Optics',
+  onShareProductCard,
   onConfirmHistoricalDeduction,
   onToast,
 }) => {
@@ -755,6 +760,8 @@ export const InventoryShell: React.FC<InventoryShellProps> = ({
           onUpdateVariant={store.updateVariant}
           onAdjustStock={store.adjustStock}
           onTransferStock={store.transferStock}
+          shopName={shopName}
+          onShareProductCard={onShareProductCard}
           onToast={onToast}
           recentlyCreatedVariants={recentlyCreatedVariants}
           onClearRecentlyCreated={() => setRecentlyCreatedVariants([])}
