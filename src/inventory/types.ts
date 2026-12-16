@@ -21,7 +21,7 @@ export type InvRefType = 'manual' | 'sale' | 'count' | 'purchase' | 'transfer' |
 
 export type InvSaleLinkState = 'pending' | 'deducted' | 'cancelled' | 'shortfall';
 
-export type InvLabelPreset = 'thermal_50x30' | 'thermal_40x20' | 'a4_grid' | 'custom';
+export type InvLabelPreset = 'thermal_40x60' | 'thermal_50x30' | 'thermal_40x20' | 'a4_grid' | 'custom';
 
 export type InvSectionTab =
   | 'dashboard'
@@ -404,9 +404,9 @@ export const DEFAULT_INVENTORY_CATEGORIES: Array<
 
 export const DEFAULT_INV_SETTINGS: Omit<InvSettings, 'ownerId'> = {
   defaultLowStockThreshold: 3,
-  labelPreset: 'thermal_50x30',
-  labelWidthMm: 50,
-  labelHeightMm: 30,
+  labelPreset: 'thermal_40x60',
+  labelWidthMm: 40,
+  labelHeightMm: 60,
   language: 'ar',
   activeBranchId: DEFAULT_MAIN_BRANCH_ID,
 };

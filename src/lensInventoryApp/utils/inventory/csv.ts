@@ -1,5 +1,6 @@
 import type { InventoryData, MovementKind } from '../../types/inventory';
 import { DEFAULT_SHEET_THRESHOLD, getMovementKind, powerOrder, toLocalYearMonth } from './constants';
+import { triggerBlobDownload } from './download';
 import type { PurchaseOrderRow } from './reports';
 import { getOrderedSheetIds, sanitizeLowThresholds } from './sheets';
 
@@ -143,10 +144,5 @@ export function buildPurchaseOrderCsv(rowsData: PurchaseOrderRow[]): string {
 
 export function downloadCsvFile(filename: string, csvContent: string): void {
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  anchor.click();
-  URL.revokeObjectURL(url);
+  triggerBlobDownload(blob, filename);
 }

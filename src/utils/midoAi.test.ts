@@ -382,6 +382,24 @@ test('midoAiTools: ينفّذ أوامر التنقل والقراءة المب�
   assert.ok(navInv);
   assert.equal(navInv.directNavigatePage, 'inventory');
 
+  const navLensInv = tryInstantLocalAssistantCommand('افتح مخزن العدسات', {
+    customers: SAMPLE_CUSTOMERS,
+    repairs: SAMPLE_REPAIRS,
+    variants: SAMPLE_VARIANTS,
+  });
+  assert.ok(navLensInv);
+  assert.equal(navLensInv.directNavigatePage, 'lens-inventory');
+
+  const lensSummaryCmd = tryInstantLocalAssistantCommand('مخزن العدسات', {
+    customers: SAMPLE_CUSTOMERS,
+    repairs: SAMPLE_REPAIRS,
+    variants: SAMPLE_VARIANTS,
+    lensInventory: SAMPLE_LENS_INVENTORY,
+  });
+  assert.ok(lensSummaryCmd);
+  assert.equal(lensSummaryCmd.action.type, 'search_lenses');
+  assert.match(lensSummaryCmd.reply, /ملخص صفحات مخزن العدسات/);
+
   const navOrders = tryInstantLocalAssistantCommand('افتح صفحة متابعة وواتساب الزباين', {
     customers: SAMPLE_CUSTOMERS,
     repairs: SAMPLE_REPAIRS,
@@ -407,7 +425,37 @@ test('midoAiTools: ينفّذ أوامر التنقل والقراءة المب�
   assert.equal(compound, null);
 });
 
-test('assistantContext: يقلّص السياق غير المرتبط ويركّز على العميل المطلوب', () => {
+test('midoAiBi: يبحث في المفاتيح ذات الإشارة وplano ومعامل الانكسار 1.56 وتعدد الأقطاب', () => {
+  const customSnap = {
+    ...SAMPLE_LENS_INVENTORY,
+    sheetOrder: [...SAMPLE_LENS_INVENTORY.sheetOrder, 'sheet_156'],
+    sheets: {
+      ...SAMPLE_LENS_INVENTORY.sheets,
+      sheet_156: {
+        id: 'sheet_156',
+        name: '1.56 Blue Cut (-)',
+        rows: ['plano', '1.25'],
+        cols: ['plano', '0.50'],
+        q: { '-1.25|-0.50': 7, '0.00|0.00': 4 },
+      },
+    },
+    lowThresholds: { ...SAMPLE_LENS_INVENTORY.lowThresholds, sheet_156: 2 },
+  };
+
+  const idxMatches = searchLensInventoryCells(customSnap, { query: '1.56 -1.25 -0.50' });
+  assert.equal(idxMatches.length, 1);
+  assert.equal(idxMatches[0].sheetId, 'sheet_156');
+  assert.equal(idxMatches[0].qty, 7);
+
+  const planoMatches = searchLensInventoryCells(customSnap, { query: '1.56 plano' });
+  assert.equal(planoMatches.length, 1);
+  assert.equal(planoMatches[0].qty, 4);
+
+  const multiPol = searchLensInventoryCells(customSnap, { query: 'سالب -1.25 و Mix' });
+  assert.ok(multiPol.some((m) => m.polarity === 'minus'));
+});
+
+test('assistantContext: يقلّص السياق غير المرتبط ويركّز على العميل المطلوب ويكشف مخزن العدسات عند السؤال عنه', () => {
   const focused = buildAssistantContext('Mido Optics', SAMPLE_CUSTOMERS, SAMPLE_REPAIRS, {
     variants: SAMPLE_VARIANTS,
     movements: SAMPLE_MOVEMENTS,
@@ -418,6 +466,16 @@ test('assistantContext: يقلّص السياق غير المرتبط ويركّ
   assert.match(focused, /أحمد حسن/);
   assert.equal(focused.includes('كريم علي'), false);
   assert.equal(focused.includes('مخزون العدسات'), false);
+
+  const lensFocused = buildAssistantContext('Mido Optics', SAMPLE_CUSTOMERS, SAMPLE_REPAIRS, {
+    variants: SAMPLE_VARIANTS,
+    movements: SAMPLE_MOVEMENTS,
+    lensInventory: SAMPLE_LENS_INVENTORY,
+    query: 'عندنا عدسات -1.25؟',
+  });
+  assert.match(lensFocused, /مخزون العدسات/);
+  assert.match(lensFocused, /عدسات متوفرة في مخزن العدسات/);
+  assert.match(lensFocused, /1\.25/);
 
   const broad = buildAssistantContext('Mido Optics', SAMPLE_CUSTOMERS, SAMPLE_REPAIRS, {
     variants: SAMPLE_VARIANTS,

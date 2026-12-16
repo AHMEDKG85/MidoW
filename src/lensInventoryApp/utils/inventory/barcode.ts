@@ -123,6 +123,77 @@ export function getLensQrCatalogItems(
   return items;
 }
 
+export function expandLensQrItemsByQty(
+  items: LensQrCatalogItem[],
+  maxCopiesPerItem = 500,
+): LensQrCatalogItem[] {
+  const expanded: LensQrCatalogItem[] = [];
+  for (const item of items) {
+    const rawQty = Math.trunc(Number(item.qty) || 1);
+    const copies = Math.max(1, Math.min(maxCopiesPerItem, rawQty));
+    for (let i = 0; i < copies; i += 1) {
+      expanded.push(item);
+    }
+  }
+  return expanded;
+}
+
+export interface LensQrA4Placement {
+  pageIndex: number;
+  xMm: number;
+  yMm: number;
+  widthMm: number;
+  heightMm: number;
+}
+
+/**
+ * Arranges 16 QR stickers (4 columns x 4 rows) per A4 portrait page (210 x 297 mm),
+ * with each sticker sized exactly 40 mm width x 60 mm height (4 x 6 cm).
+ */
+export function computeLensQrA4GridPlacements(totalStickers: number): {
+  cols: number;
+  rows: number;
+  perPage: number;
+  cardWidthMm: number;
+  cardHeightMm: number;
+  placements: LensQrA4Placement[];
+} {
+  const cols = 4;
+  const rows = 4;
+  const perPage = cols * rows; // 16 per A4 page
+  const cardWidthMm = 40;
+  const cardHeightMm = 60;
+  const marginX = 13; // 13*2 + 4*40 + 3*8 = 210 mm
+  const marginY = 15; // 15*2 + 4*60 + 3*9 = 297 mm
+  const gapX = 8;
+  const gapY = 9;
+
+  const safeTotal = Math.max(0, Math.trunc(totalStickers));
+  const placements: LensQrA4Placement[] = [];
+  for (let i = 0; i < safeTotal; i += 1) {
+    const pageIndex = Math.floor(i / perPage);
+    const onPage = i % perPage;
+    const row = Math.floor(onPage / cols);
+    const col = onPage % cols;
+    placements.push({
+      pageIndex,
+      xMm: marginX + col * (cardWidthMm + gapX),
+      yMm: marginY + row * (cardHeightMm + gapY),
+      widthMm: cardWidthMm,
+      heightMm: cardHeightMm,
+    });
+  }
+
+  return {
+    cols,
+    rows,
+    perPage,
+    cardWidthMm,
+    cardHeightMm,
+    placements,
+  };
+}
+
 export function buildLensQRPayload(
   sheetId: SheetId,
   sph: string,

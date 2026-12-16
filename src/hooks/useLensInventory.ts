@@ -44,6 +44,7 @@ import {
 } from '../utils/lensOrders';
 
 const LENS_STORAGE_KEY = 'mido_lens_inventory_v1';
+const LENS_APP_STORAGE_KEY = 'lens_inventory_v1';
 const LENS_ORDERS_STORAGE_KEY = 'mido_lens_orders_v1';
 
 const EMPTY_LENS_ORDERS_STATE: LensOrdersState = {
@@ -52,18 +53,39 @@ const EMPTY_LENS_ORDERS_STATE: LensOrdersState = {
   movements: [],
 };
 
-function readCachedInventory(): LensInventorySnapshot | null {
+function parseSnapshotFromStorageKey(key: string): LensInventorySnapshot | null {
   try {
-    const raw = localStorage.getItem(LENS_STORAGE_KEY);
+    const raw = localStorage.getItem(key);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    return normalizeLensInventorySnapshot(
+    const snap = normalizeLensInventorySnapshot(
       parsed,
       parsed?.source === 'cloud' ? 'cloud' : 'json'
     );
+    const hasCustomSheets = snap.sheetOrder.some(
+      (id) => id !== 'minus' && id !== 'plus' && id !== 'mix'
+    );
+    const summary = summarizeLensInventory(snap);
+    const rawTs = typeof parsed?._t === 'number' ? parsed._t : 0;
+    if (key === LENS_APP_STORAGE_KEY && summary.totalUnits === 0 && !hasCustomSheets && rawTs === 0) {
+      return null;
+    }
+    return snap;
   } catch {
     return null;
   }
+}
+
+function readCachedInventory(): LensInventorySnapshot | null {
+  const mainSnap = parseSnapshotFromStorageKey(LENS_STORAGE_KEY);
+  const lensAppSnap = parseSnapshotFromStorageKey(LENS_APP_STORAGE_KEY);
+  if (!mainSnap) return lensAppSnap;
+  if (!lensAppSnap) return mainSnap;
+  const mainUnits = summarizeLensInventory(mainSnap).totalUnits;
+  const appUnits = summarizeLensInventory(lensAppSnap).totalUnits;
+  if (appUnits > 0 && mainUnits === 0) return lensAppSnap;
+  if (mainUnits > 0 && appUnits === 0) return mainSnap;
+  return lensAppSnap.updatedAt > mainSnap.updatedAt ? lensAppSnap : mainSnap;
 }
 
 function writeCachedInventory(snapshot: LensInventorySnapshot | null): void {
@@ -147,6 +169,53 @@ export function useLensInventory(shopUser: User | null = null) {
       setLensUser(user);
     });
     return unsub;
+  }, []);
+
+  // Keep bridge snapshot synchronized in real time with LensInventoryPage edits & storage updates
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onLensAppUpdated = (evt: Event) => {
+      const detail = (evt as CustomEvent<unknown>).detail;
+      if (!detail || typeof detail !== 'object') return;
+      try {
+        const cur = inventoryRef.current;
+        const normalized = normalizeLensInventorySnapshot(
+          detail,
+          cur?.source === 'cloud' ? 'cloud' : 'json'
+        );
+        const hasCustomSheets = normalized.sheetOrder.some(
+          (id) => id !== 'minus' && id !== 'plus' && id !== 'mix'
+        );
+        const summary = summarizeLensInventory(normalized);
+        const rawTs = typeof (detail as { _t?: unknown })._t === 'number'
+          ? (detail as { _t: number })._t
+          : 0;
+        if (!cur && summary.totalUnits === 0 && !hasCustomSheets && rawTs === 0) {
+          return;
+        }
+        inventoryRef.current = normalized;
+        setInventory(normalized);
+        writeCachedInventory(normalized);
+      } catch {
+        // ignore invalid snapshot event
+      }
+    };
+
+    const onStorageSync = (e: StorageEvent) => {
+      if (e.key !== LENS_APP_STORAGE_KEY && e.key !== LENS_STORAGE_KEY) return;
+      const latest = readCachedInventory();
+      if (latest) {
+        inventoryRef.current = latest;
+        setInventory(latest);
+      }
+    };
+
+    window.addEventListener('mido-lens-inventory-updated', onLensAppUpdated);
+    window.addEventListener('storage', onStorageSync);
+    return () => {
+      window.removeEventListener('mido-lens-inventory-updated', onLensAppUpdated);
+      window.removeEventListener('storage', onStorageSync);
+    };
   }, []);
 
   const lensUserUid = lensUser?.uid || null;

@@ -267,12 +267,14 @@ test('smart counting increments repeated scans and calculates shortages and surp
 
 test('label PDF layout presets, copy expansion, and A4 grid placement calculations', () => {
   const { variants } = makeFashion205Fixture();
+  assert.deepEqual(getLabelPresetDimensions('thermal_40x60'), { widthMm: 40, heightMm: 60 });
   assert.deepEqual(getLabelPresetDimensions('thermal_50x30'), { widthMm: 50, heightMm: 30 });
   assert.deepEqual(getLabelPresetDimensions('thermal_40x20'), { widthMm: 40, heightMm: 20 });
 
   for (const [width, height] of [[472, 236], [590, 354], [1000, 600]]) {
     const label = computeQrLabelLayout(width, height);
     // QR sits on the left side and fills ~90% of label height (capped at 56% width)
+    assert.equal(label.isPortrait, false);
     assert.ok(label.qrX < label.textX);
     assert.ok(label.qrX + label.qrSize < label.textX);
     assert.ok(label.qrSize >= Math.round(height * 0.85));
@@ -282,6 +284,16 @@ test('label PDF layout presets, copy expansion, and A4 grid placement calculatio
     assert.ok(label.priceY < label.codeY);
     assert.ok(label.qrSize >= 96);
   }
+
+  // Portrait 40x60 mm (4x6 cm -> 800x1200 px at 20 px/mm) places centered QR on top & details below
+  const portraitLabel = computeQrLabelLayout(800, 1200);
+  assert.equal(portraitLabel.isPortrait, true);
+  assert.ok(portraitLabel.qrSize >= 600);
+  assert.ok(portraitLabel.dividerY && portraitLabel.dividerY > portraitLabel.qrY + portraitLabel.qrSize);
+  assert.ok(portraitLabel.brandY > (portraitLabel.dividerY ?? 0));
+  assert.ok(portraitLabel.brandY < portraitLabel.colorY);
+  assert.ok(portraitLabel.colorY < portraitLabel.priceY);
+  assert.ok(portraitLabel.priceY < portraitLabel.codeY);
 
   const expanded = expandPrintableLabels([
     { variantId: 'v1', modelName: 'FASHION 205', brand: 'MIDO', colorName: 'Black', barcode: 'MO00000001', sku: 'FASH-205', copies: 3 },

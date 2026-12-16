@@ -127,11 +127,21 @@ export const LabelsView: React.FC<LabelsViewProps> = ({
             </label>
             <select
               value={settings.labelPreset}
-              onChange={(e) =>
-                void onUpdateSettings({ labelPreset: e.target.value as InvLabelPreset })
-              }
+              onChange={(e) => {
+                const nextPreset = e.target.value as InvLabelPreset;
+                const dims =
+                  nextPreset === 'thermal_40x60'
+                    ? { labelWidthMm: 40, labelHeightMm: 60 }
+                    : nextPreset === 'thermal_50x30'
+                    ? { labelWidthMm: 50, labelHeightMm: 30 }
+                    : nextPreset === 'thermal_40x20'
+                    ? { labelWidthMm: 40, labelHeightMm: 20 }
+                    : {};
+                void onUpdateSettings({ labelPreset: nextPreset, ...dims });
+              }}
               className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-xs font-semibold"
             >
+              <option value="thermal_40x60">Thermal 40 × 60 mm (4×6 سم)</option>
               <option value="thermal_50x30">Thermal 50 × 30 mm</option>
               <option value="thermal_40x20">Thermal 40 × 20 mm</option>
               <option value="a4_grid">A4 Sheet Grid</option>

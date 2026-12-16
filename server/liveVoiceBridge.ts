@@ -79,7 +79,7 @@ function buildLiveTools(allowWebSearch: boolean): Array<{ functionDeclarations: 
     {
       name: 'mido_navigate',
       description:
-        'Navigate inside Mido Optics app pages without full reload. Pages: customers, orders, inventory, reviews, repairs, repair-orders, archive, prices, stats, settings, sync-status.',
+        'Navigate inside Mido Optics app pages without full reload. Pages: customers, orders, inventory, lens-inventory, reviews, repairs, repair-orders, archive, prices, stats, settings, sync-status.',
       behavior: Behavior.NON_BLOCKING,
       parameters: {
         type: Type.OBJECT,

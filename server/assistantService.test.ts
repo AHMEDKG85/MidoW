@@ -224,6 +224,14 @@ test('assistant: تحليل المخرجات المنظمة لرسائل وات�
         nextStage: 0,
       },
       {
+        type: 'navigate',
+        autoExecute: true,
+        label: 'فتح مخزن العدسات',
+        recordId: '',
+        targetPage: 'lens-inventory',
+        nextStage: 0,
+      },
+      {
         type: 'open_whatsapp',
         autoExecute: true,
         label: 'فتح واتساب أحمد علي',
@@ -242,13 +250,15 @@ test('assistant: تحليل المخرجات المنظمة لرسائل وات�
     ],
   });
   const parsedNavAndWa = parseStructuredAssistantOutput(navAndWaRaw);
-  assert.equal(parsedNavAndWa.suggestedActions.length, 2);
+  assert.equal(parsedNavAndWa.suggestedActions.length, 3);
   assert.equal(parsedNavAndWa.suggestedActions[0].type, 'navigate');
   assert.equal(parsedNavAndWa.suggestedActions[0].targetPage, 'orders');
   assert.equal(parsedNavAndWa.suggestedActions[0].autoExecute, true);
-  assert.equal(parsedNavAndWa.suggestedActions[1].type, 'open_whatsapp');
-  assert.equal(parsedNavAndWa.suggestedActions[1].recordId, 'cust_123');
-  assert.equal(parsedNavAndWa.suggestedActions[1].autoExecute, true);
+  assert.equal(parsedNavAndWa.suggestedActions[1].type, 'navigate');
+  assert.equal(parsedNavAndWa.suggestedActions[1].targetPage, 'lens-inventory');
+  assert.equal(parsedNavAndWa.suggestedActions[2].type, 'open_whatsapp');
+  assert.equal(parsedNavAndWa.suggestedActions[2].recordId, 'cust_123');
+  assert.equal(parsedNavAndWa.suggestedActions[2].autoExecute, true);
 
   const plain = parseStructuredAssistantOutput('رد نصي مباشر بدون JSON');
   assert.equal(plain.reply, 'رد نصي مباشر بدون JSON');

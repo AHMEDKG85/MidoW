@@ -9,3 +9,4 @@ export * from './inventory/stats';
 export * from './inventory/backup';
 export * from './inventory/csv';
 export * from './inventory/audit';
+export * from './inventory/download';

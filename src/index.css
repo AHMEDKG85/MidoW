@@ -169,6 +169,29 @@
     page-break-inside: avoid;
   }
 
+  @page a4-labels {
+    size: A4 portrait;
+    margin: 10mm;
+  }
+
+  .qr-print-a4-16 {
+    page: a4-labels;
+    display: grid !important;
+    grid-template-columns: repeat(4, 40mm) !important;
+    gap: 7mm 6mm !important;
+    justify-content: center !important;
+  }
+
+  .qr-print-label-40x60 {
+    width: 40mm;
+    height: 60mm;
+    min-height: 60mm;
+    padding: 2mm !important;
+    border-radius: 2px !important;
+    box-shadow: none !important;
+    justify-content: center;
+  }
+
   .qr-print-label-50x30 {
     width: 50mm;
     min-height: 30mm;

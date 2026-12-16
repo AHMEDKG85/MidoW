@@ -91,6 +91,7 @@ import {
   serializeBackup,
   setAuditCellCount,
   THEME_STORAGE_KEY,
+  triggerBlobDownload,
 } from './utils/inventoryLogic';
 
 function compactInventoryForLocalStorage(data: InventoryData, nowMs = Date.now()): InventoryData {
@@ -196,8 +197,8 @@ export function LensInventoryPage({
   }, [externalTheme, internalTheme]);
 
   const persistLocalInventory = useCallback((snapshot: InventoryData) => {
+    const compacted = compactInventoryForLocalStorage(snapshot);
     try {
-      const compacted = compactInventoryForLocalStorage(snapshot);
       localStorage.setItem(LOCAL_STORAGE_KEY, serializeBackup(compacted));
       setStorageWarning('');
     } catch (err) {
@@ -207,10 +208,20 @@ export function LensInventoryPage({
         );
       }
     }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('mido-lens-inventory-updated', { detail: compacted }),
+      );
+    }
   }, []);
 
-  // Debounced local persistence (450ms) + flush on page unload
+  // Sync live lens state immediately to listeners (e.g., AI Assistant) + debounced localStorage persistence
   useEffect(() => {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('mido-lens-inventory-updated', { detail: data }),
+      );
+    }
     const timer = window.setTimeout(() => {
       persistLocalInventory(data);
     }, 450);
@@ -797,12 +808,7 @@ export function LensInventoryPage({
   const handleExportBackup = useCallback(() => {
     const json = serializeBackup(dataRef.current);
     const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = `lens-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    anchor.click();
-    URL.revokeObjectURL(url);
+    triggerBlobDownload(blob, `lens-backup-${new Date().toISOString().slice(0, 10)}.json`);
   }, []);
 
   const handleImportBackup = useCallback(

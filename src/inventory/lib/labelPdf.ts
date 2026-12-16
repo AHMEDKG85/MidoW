@@ -32,6 +32,8 @@ export function getLabelPresetDimensions(
   customHeightMm = 30
 ): LabelDimensions {
   switch (preset) {
+    case 'thermal_40x60':
+      return { widthMm: 40, heightMm: 60 };
     case 'thermal_40x20':
       return { widthMm: 40, heightMm: 20 };
     case 'thermal_50x30':
@@ -137,12 +139,14 @@ function fitCanvasText(
 }
 
 export interface QrLabelLayout {
+  isPortrait?: boolean;
   qrSize: number;
   qrX: number;
   qrY: number;
   textX: number;
   textCenterX: number;
   textWidth: number;
+  dividerY?: number;
   brandY: number;
   colorY: number;
   priceY: number;
@@ -150,11 +154,43 @@ export interface QrLabelLayout {
 }
 
 /**
- * Horizontal left-QR label layout:
- * - Large, high-contrast QR on the LEFT spanning up to 90% of label height
- * - Brand, color, selling price, and reference code stacked cleanly on the RIGHT
+ * Computes QR label layout:
+ * - Landscape (width >= height): Large QR on LEFT, stacked details on RIGHT
+ * - Portrait (height > width, e.g. 40x60 mm / 4x6 cm): Large centered QR on TOP, details stacked BELOW
  */
 export function computeQrLabelLayout(widthPx: number, heightPx: number): QrLabelLayout {
+  if (heightPx > widthPx) {
+    const padX = Math.max(16, Math.round(widthPx * 0.05));
+    const padY = Math.max(16, Math.round(heightPx * 0.035));
+    const maxQrW = Math.max(96, widthPx - padX * 2);
+    const maxQrH = Math.max(96, Math.round(heightPx * 0.55));
+    const qrSize = Math.max(96, Math.min(maxQrW, maxQrH));
+    const qrX = Math.round((widthPx - qrSize) / 2);
+    const qrY = padY;
+
+    const gap = Math.max(10, Math.round(heightPx * 0.018));
+    const dividerY = qrY + qrSize + gap;
+    const textAreaTop = dividerY + gap;
+    const textAreaBottom = heightPx - padY;
+    const textAreaH = Math.max(100, textAreaBottom - textAreaTop);
+    const textWidth = Math.max(80, widthPx - padX * 2);
+
+    return {
+      isPortrait: true,
+      qrSize,
+      qrX,
+      qrY,
+      textX: padX,
+      textCenterX: Math.round(widthPx / 2),
+      textWidth,
+      dividerY,
+      brandY: Math.round(textAreaTop + textAreaH * 0.14),
+      colorY: Math.round(textAreaTop + textAreaH * 0.39),
+      priceY: Math.round(textAreaTop + textAreaH * 0.65),
+      codeY: Math.round(textAreaTop + textAreaH * 0.89),
+    };
+  }
+
   const padX = Math.max(8, Math.round(widthPx * 0.03));
   const padY = Math.max(6, Math.round(heightPx * 0.05));
   const qrMaxH = Math.max(96, heightPx - padY * 2);
@@ -170,6 +206,7 @@ export function computeQrLabelLayout(widthPx: number, heightPx: number): QrLabel
   const textCenterX = textX + Math.round(textWidth / 2);
 
   return {
+    isPortrait: false,
     qrSize,
     qrX,
     qrY,
@@ -201,10 +238,11 @@ function renderLabelBitmapDataUrl(
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, widthPx, heightPx);
   ctx.strokeStyle = '#e2e8f0';
-  ctx.lineWidth = Math.max(1, Math.round(widthPx / 500));
+  ctx.lineWidth = Math.max(1, Math.round(Math.min(widthPx, heightPx) / 500));
   ctx.strokeRect(1, 1, widthPx - 2, heightPx - 2);
 
   const layout = computeQrLabelLayout(widthPx, heightPx);
+  const isPortrait = Boolean(layout.isPortrait);
   const qrCanvas = document.createElement('canvas');
   // Full 4-module white quiet zone + larger physical size makes phone camera detection effortless.
   renderQrCodeToCanvas(qrCanvas, item.barcode, { size: layout.qrSize, margin: 4 });
@@ -220,17 +258,24 @@ function renderLabelBitmapDataUrl(
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(qrCanvas, layout.qrX, layout.qrY, layout.qrSize, layout.qrSize);
 
-  // Subtle vertical separator strictly outside the QR quiet zone
-  const dividerX = Math.round((layout.qrX + layout.qrSize + layout.textX) / 2);
+  // Subtle separator strictly outside the QR quiet zone
   ctx.strokeStyle = '#e2e8f0';
-  ctx.lineWidth = Math.max(1, Math.round(widthPx / 600));
+  ctx.lineWidth = Math.max(1, Math.round(Math.min(widthPx, heightPx) / 550));
   ctx.beginPath();
-  ctx.moveTo(dividerX, Math.round(heightPx * 0.1));
-  ctx.lineTo(dividerX, Math.round(heightPx * 0.9));
+  if (isPortrait && layout.dividerY) {
+    ctx.moveTo(layout.textX, layout.dividerY);
+    ctx.lineTo(widthPx - layout.textX, layout.dividerY);
+  } else {
+    const dividerX = Math.round((layout.qrX + layout.qrSize + layout.textX) / 2);
+    ctx.moveTo(dividerX, Math.round(heightPx * 0.1));
+    ctx.lineTo(dividerX, Math.round(heightPx * 0.9));
+  }
   ctx.stroke();
 
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'center';
+
+  const typeScale = isPortrait ? Math.round(widthPx * 0.6) : heightPx;
 
   // 1) Brand (darker bronze-gold for strong contrast on thermal & color printers)
   ctx.fillStyle = '#785610';
@@ -238,8 +283,8 @@ function renderLabelBitmapDataUrl(
     ctx,
     brand,
     layout.textWidth,
-    Math.round(heightPx * 0.145),
-    Math.max(12, Math.round(heightPx * 0.072)),
+    Math.round(typeScale * 0.145),
+    Math.max(12, Math.round(typeScale * 0.072)),
     800
   );
   ctx.fillText(brand, layout.textCenterX, layout.brandY, layout.textWidth);
@@ -251,8 +296,8 @@ function renderLabelBitmapDataUrl(
       ctx,
       colorText,
       layout.textWidth,
-      Math.round(heightPx * 0.125),
-      Math.max(11, Math.round(heightPx * 0.068)),
+      Math.round(typeScale * 0.125),
+      Math.max(11, Math.round(typeScale * 0.068)),
       700
     );
     ctx.fillText(colorText, layout.textCenterX, layout.colorY, layout.textWidth);
@@ -265,8 +310,8 @@ function renderLabelBitmapDataUrl(
       ctx,
       priceText,
       layout.textWidth,
-      Math.round(heightPx * 0.15),
-      Math.max(12, Math.round(heightPx * 0.075)),
+      Math.round(typeScale * 0.155),
+      Math.max(12, Math.round(typeScale * 0.075)),
       800
     );
     ctx.fillText(priceText, layout.textCenterX, layout.priceY, layout.textWidth);
@@ -275,12 +320,12 @@ function renderLabelBitmapDataUrl(
   // 4) Fallback code reference
   if (codeText) {
     ctx.fillStyle = '#334155';
-    const codeFontSize = Math.max(10, Math.round(heightPx * 0.072));
+    const codeFontSize = Math.max(10, Math.round(typeScale * 0.078));
     ctx.font = `600 ${codeFontSize}px monospace`;
     ctx.fillText(codeText, layout.textCenterX, layout.codeY, layout.textWidth);
   }
 
-  return canvas.toDataURL('image/png');
+  return canvas.toDataURL('image/jpeg', 0.92);
 }
 
 export function buildBarcodeLabelsPdf(params: {
@@ -296,6 +341,7 @@ export function buildBarcodeLabelsPdf(params: {
 
   if (params.preset === 'a4_grid') {
     const pdf = new jsPDF({
+      compress: true,
       orientation: 'portrait',
       unit: 'mm',
       format: 'a4',
@@ -313,7 +359,7 @@ export function buildBarcodeLabelsPdf(params: {
       pdf.setPage(place.pageIndex + 1);
       const dataUrl = renderLabelBitmapDataUrl(item, dims.widthMm, dims.heightMm, showPrice);
       if (dataUrl) {
-        pdf.addImage(dataUrl, 'PNG', place.xMm, place.yMm, place.widthMm, place.heightMm);
+        pdf.addImage(dataUrl, 'JPEG', place.xMm, place.yMm, place.widthMm, place.heightMm);
       }
     });
 
@@ -328,6 +374,7 @@ export function buildBarcodeLabelsPdf(params: {
   // Thermal label printer: 1 label per page matching exact label dimensions
   const orientation = dims.widthMm >= dims.heightMm ? 'landscape' : 'portrait';
   const pdf = new jsPDF({
+    compress: true,
     orientation,
     unit: 'mm',
     format: [dims.widthMm, dims.heightMm],
@@ -339,7 +386,7 @@ export function buildBarcodeLabelsPdf(params: {
     }
     const dataUrl = renderLabelBitmapDataUrl(item, dims.widthMm, dims.heightMm, showPrice);
     if (dataUrl) {
-      pdf.addImage(dataUrl, 'PNG', 0, 0, dims.widthMm, dims.heightMm);
+      pdf.addImage(dataUrl, 'JPEG', 0, 0, dims.widthMm, dims.heightMm);
     }
   });
 
@@ -359,6 +406,30 @@ export function downloadBarcodeLabelsPdf(params: {
   showPrice?: boolean;
 }): { filename: string; pageCount: number; labelCount: number } {
   const built = buildBarcodeLabelsPdf(params);
+  if (typeof document !== 'undefined' && typeof URL !== 'undefined') {
+    try {
+      const blob = built.pdf.output('blob');
+      if (blob instanceof Blob) {
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = built.filename;
+        link.rel = 'noopener';
+        link.style.display = 'none';
+        document.body.appendChild(link);
+        link.click();
+        window.setTimeout(() => link.remove(), 1000);
+        window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+        return {
+          filename: built.filename,
+          pageCount: built.pageCount,
+          labelCount: built.labelCount,
+        };
+      }
+    } catch {
+      // Fallback to jsPDF built-in save
+    }
+  }
   built.pdf.save(built.filename);
   return {
     filename: built.filename,
@@ -380,6 +451,9 @@ export function openBarcodeLabelsPrintWindow(params: {
   link.href = String(blobUrl);
   link.target = '_blank';
   link.rel = 'noopener noreferrer';
+  link.style.display = 'none';
+  document.body.appendChild(link);
   link.click();
+  link.remove();
   return true;
 }

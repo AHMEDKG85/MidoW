@@ -12,7 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import type { SheetId } from '../../types/inventory';
-import { buildLensQRPayload, formatLensName } from '../../utils/inventoryLogic';
+import { buildLensQRPayload, formatLensName, triggerBlobDownload } from '../../utils/inventoryLogic';
 
 export interface ActiveLensDetails {
   sheetId: SheetId;
@@ -93,12 +93,7 @@ export function SelectedLensCard({
     }
     const serialized = new XMLSerializer().serializeToString(svgEl);
     const blob = new Blob([serialized], { type: 'image/svg+xml;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = `lens-qr-${details.sheetId}-${details.sph}-${details.cyl}.svg`;
-    anchor.click();
-    URL.revokeObjectURL(url);
+    triggerBlobDownload(blob, `lens-qr-${details.sheetId}-${details.sph}-${details.cyl}.svg`);
   };
 
   const handleSave = () => {

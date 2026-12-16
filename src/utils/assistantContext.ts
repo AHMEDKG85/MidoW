@@ -88,7 +88,9 @@ export function buildAssistantContext(
     );
   const mentionsRxOrLens =
     !hasQuery ||
-    /(?:مقاس|كشف|روشتة|عدس|sph|cyl|axis|ipd|add|b\.?n|ph\.?g|mix|rx|[\+\-]\d)/i.test(queryClean);
+    /(?:مقاس|كشف|روشتة|عدس|موجب|سالب|ميكس|مختلط|خلصان|سلندر|اسفير|بلانو|فوتو|بلو|sph|cyl|axis|ipd|add|b\.?n|ph\.?g|mix|lens|lenses|minus|plus|plano|rx|[\+\-]\d)/i.test(
+      queryClean,
+    );
   const mentionsRepairs =
     !hasQuery ||
     isBroadOrAnalysis ||
@@ -220,25 +222,50 @@ export function buildAssistantContext(
     `المخزون والتقييمات: أصناف منتهية=${outOfStockVariants} | أصناف بكميات كبيرة للترويج=${highStockVariants.join('، ') || 'لا يوجد'}${feedbacks.length ? ` | تقييمات(${feedbacks.length}): خدمة=${avgServiceRating}/5، نظارة=${avgGlassesRating}/5` : ' | لا توجد تقييمات مسجلة بعد'}`,
   ];
 
-  if (extras.lensInventory && lensSummary.sheetCount > 0 && (mentionsRxOrLens || isBroadOrAnalysis)) {
-    const sheetDetails = extras.lensInventory.sheetOrder
-      .map((id) => {
-        const s = extras.lensInventory?.sheets[id];
-        if (!s) return '';
-        const pol = detectSheetPolarity(id, s.name);
-        const units = Object.values(s.q || {}).reduce((acc, q) => acc + Math.max(0, Number(q) || 0), 0);
-        return `${s.name}[${pol}]: ${units}ق`;
-      })
-      .filter(Boolean)
-      .join(' | ');
-    lines.push(
-      `مخزون العدسات (Positive/Negative/Mix/SPH/CYL/B.N./PH.G): صفحات=${lensSummary.sheetCount} | مقاسات متوفرة=${lensSummary.stockedPowersCount} | إجمالي الوحدات=${lensSummary.totalUnits}${sheetDetails ? ` (${sheetDetails})` : ''}`,
-    );
-    if (lowStockLenses.length > 0) {
+  if (extras.lensInventory && lensSummary.sheetCount > 0) {
+    if (mentionsRxOrLens || isBroadOrAnalysis) {
+      const sheetDetails = extras.lensInventory.sheetOrder
+        .map((id) => {
+          const s = extras.lensInventory?.sheets[id];
+          if (!s) return '';
+          const pol = detectSheetPolarity(id, s.name);
+          const entries = Object.values(s.q || {});
+          const stocked = entries.filter((q) => Math.floor(Number(q) || 0) > 0).length;
+          const units = entries.reduce((acc, q) => acc + Math.max(0, Math.floor(Number(q) || 0)), 0);
+          const thr = extras.lensInventory?.lowThresholds?.[id] ?? 2;
+          return `${s.name}[id:${id}|${pol}]: ${units}ق في ${stocked} مقاس (حد التنبيه=${thr})`;
+        })
+        .filter(Boolean)
+        .join(' | ');
       lines.push(
-        `نواقص العدسات: ${lowStockLenses.map((l) => `${l.sheetName}(${l.sph}/${l.cyl}:${l.qty})`).join('، ')}`,
+        `مخزون العدسات (Positive/Negative/Mix/SPH/CYL/B.N./PH.G): صفحات=${lensSummary.sheetCount} | مقاسات متوفرة=${lensSummary.stockedPowersCount} | إجمالي الوحدات=${lensSummary.totalUnits}${sheetDetails ? ` (${sheetDetails})` : ''}`,
       );
+      const matchedStockedLenses = searchLensInventoryCells(extras.lensInventory, {
+        query: queryClean,
+        limit: extras.compact ? 10 : 20,
+      });
+      if (matchedStockedLenses.length > 0) {
+        lines.push(
+          `عدسات متوفرة في مخزن العدسات: ${matchedStockedLenses.map((l) => `${l.sheetName}(SPH ${l.sph}/CYL ${l.cyl}: ${l.qty}ق)`).join('، ')}`,
+        );
+      } else if (lensSummary.stockedPowersCount > 0) {
+        const sampleStocked = searchLensInventoryCells(extras.lensInventory, {
+          limit: extras.compact ? 6 : 10,
+        });
+        if (sampleStocked.length > 0) {
+          lines.push(
+            `لم تطابق استعلام البحث عدسات محددة؛ أعلى المقاسات المتوفرة حالياً: ${sampleStocked.map((l) => `${l.sheetName}(SPH ${l.sph}/CYL ${l.cyl}: ${l.qty}ق)`).join('، ')}`,
+          );
+        }
+      }
+      if (lowStockLenses.length > 0) {
+        lines.push(
+          `نواقص العدسات: ${lowStockLenses.map((l) => `${l.sheetName}(${l.sph}/${l.cyl}:${l.qty})`).join('، ')}`,
+        );
+      }
     }
+  } else if (mentionsRxOrLens || isBroadOrAnalysis) {
+    lines.push('مخزن العدسات: غير محمّل أو لا توجد صفحات عدسات ببيانات مضافة حالياً.');
   }
 
   const activeLimit = extras.compact ? 18 : hasQuery && !isBroadOrAnalysis ? 18 : MAX_ACTIVE_ORDERS;

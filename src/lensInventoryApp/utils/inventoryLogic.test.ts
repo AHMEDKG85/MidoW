@@ -16,6 +16,7 @@ import {
   computeAuditVariances,
   computeDetailedInventoryReport,
   computeLast30DaysSalesTrend,
+  computeLensQrA4GridPlacements,
   computeLowStockAlerts,
   computeMonthlyStats,
   computeMonthlySummariesFromSales,
@@ -23,6 +24,7 @@ import {
   createInitialInventory,
   deleteCustomSheet,
   escapeCsvCell,
+  expandLensQrItemsByQty,
   finalizeAndApplyAudit,
   finishedDocId,
   formatFirebaseAuthError,
@@ -459,6 +461,28 @@ test('QR catalog includes stocked measurements from minus, plus, mix, and custom
     parseStructuredLensBarcode('{"s":"plus","r":"2.00","c":"0.75","qty":99}', custom.nextData),
     { sheetId: 'plus', sph: '2.00', cyl: '0.75' },
   );
+
+  // Expanding catalog by qty repeats each lens piece-by-piece (e.g. 3+4+5+1 = 13 stickers)
+  const expanded = expandLensQrItemsByQty(catalog);
+  assert.equal(expanded.length, 13);
+  assert.equal(expanded.filter((x) => x.key === 'minus::1.00::0.50').length, 3);
+  assert.equal(expanded.filter((x) => x.key === 'mix::1.25::0.25').length, 5);
+
+  // A4 16-up grid places 4x4 = 16 stickers per A4 page, each 40x60 mm (4x6 cm) within 210x297 mm bounds
+  const grid = computeLensQrA4GridPlacements(17);
+  assert.equal(grid.cols, 4);
+  assert.equal(grid.rows, 4);
+  assert.equal(grid.perPage, 16);
+  assert.equal(grid.cardWidthMm, 40);
+  assert.equal(grid.cardHeightMm, 60);
+  assert.equal(grid.placements.length, 17);
+  assert.equal(grid.placements[0].pageIndex, 0);
+  assert.equal(grid.placements[15].pageIndex, 0);
+  assert.equal(grid.placements[16].pageIndex, 1);
+  for (const p of grid.placements) {
+    assert.ok(p.xMm >= 0 && p.xMm + p.widthMm <= 210);
+    assert.ok(p.yMm >= 0 && p.yMm + p.heightMm <= 297);
+  }
 });
 
 test('applyQuantityChange rejects non-integer/negative/alpha inputs without mutating state', () => {

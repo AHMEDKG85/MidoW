@@ -587,9 +587,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </label>
           <select
             value={preset}
-            onChange={(e) => setPreset(e.target.value as InvLabelPreset)}
+            onChange={(e) => {
+              const nextPreset = e.target.value as InvLabelPreset;
+              setPreset(nextPreset);
+              if (nextPreset === 'thermal_40x60') {
+                setWidthMm('40');
+                setHeightMm('60');
+              } else if (nextPreset === 'thermal_50x30') {
+                setWidthMm('50');
+                setHeightMm('30');
+              } else if (nextPreset === 'thermal_40x20') {
+                setWidthMm('40');
+                setHeightMm('20');
+              }
+            }}
             className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-xs"
           >
+            <option value="thermal_40x60">40 × 60 mm (4×6 سم)</option>
             <option value="thermal_50x30">50 × 30 mm</option>
             <option value="thermal_40x20">40 × 20 mm</option>
             <option value="a4_grid">A4 Grid</option>

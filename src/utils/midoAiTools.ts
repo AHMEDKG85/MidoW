@@ -24,8 +24,8 @@ export interface MidoRouteEntry {
 export const MIDO_ROUTE_REGISTRY: MidoRouteEntry[] = [
   { id: 'customers', labelAr: 'العملاء والفواتير', labelEn: 'Customers & Invoices', aliases: ['customers', 'home', 'العملاء', 'الرئيسية', 'الفواتير', 'الزباين'] },
   { id: 'orders', labelAr: 'متابعة وواتساب الطلبات', labelEn: 'Orders & WhatsApp', aliases: ['orders', 'الطلبات', 'واتساب', 'متابعة'] },
-  { id: 'inventory', labelAr: 'المخزون', labelEn: 'Inventory', aliases: ['inventory', 'stock', 'المخزون', 'المخزن'] },
-  { id: 'lens-inventory', labelAr: 'مخزن العدسات', labelEn: 'Lens Inventory', aliases: ['lens-inventory', 'lenses', 'مخزن العدسات', 'العدسات', 'عدسات'] },
+  { id: 'inventory', labelAr: 'المخزون', labelEn: 'Inventory', aliases: ['inventory', 'stock', 'المخزون', 'المخزن', 'الشمبرات', 'الإطارات'] },
+  { id: 'lens-inventory', labelAr: 'مخزن العدسات', labelEn: 'Lens Inventory', aliases: ['lens-inventory', 'lenses', 'lens inventory', 'مخزن العدسات', 'مخزن عدسات', 'صفحة العدسات', 'صفحة مخزن العدسات', 'العدسات', 'عدسات', 'جرد العدسات'] },
   { id: 'reviews', labelAr: 'التقييمات وطلبات الضبط', labelEn: 'Reviews', aliases: ['reviews', 'التقييمات'] },
   { id: 'repairs', labelAr: 'التصليحات واللحام', labelEn: 'Repairs', aliases: ['repairs', 'التصليحات', 'اللحام'] },
   { id: 'repair-orders', labelAr: 'واتساب التصليحات', labelEn: 'Repair WhatsApp', aliases: ['repair-orders', 'واتساب التصليحات'] },
@@ -362,6 +362,19 @@ export function executeMidoReadTool(input: MidoReadToolInput): {
   }
 
   if (op === 'search_lenses') {
+    if (!input.lensInventory || !input.lensInventory.sheets || Object.keys(input.lensInventory.sheets).length === 0) {
+      return { ok: false, summaryText: 'مخزون العدسات غير مربوط أو غير محمل حالياً.' };
+    }
+    const sheetSummaries = input.lensInventory.sheetOrder
+      .map((id) => {
+        const s = input.lensInventory?.sheets[id];
+        if (!s) return '';
+        const vals = Object.values(s.q || {});
+        const units = vals.reduce((sum, qv) => sum + Math.max(0, Math.floor(Number(qv) || 0)), 0);
+        const stocked = vals.filter((qv) => Math.floor(Number(qv) || 0) > 0).length;
+        return `• ${s.name}: ${units} قطعة (${stocked} مقاس متاح)`;
+      })
+      .filter(Boolean);
     const matches = searchLensInventoryCells(input.lensInventory, {
       query: input.query,
       sph: input.sph,
@@ -369,25 +382,26 @@ export function executeMidoReadTool(input: MidoReadToolInput): {
       polarity: input.polarity,
       limit: 15,
     });
-    if (!input.lensInventory) {
-      return { ok: false, summaryText: 'مخزون العدسات غير مربوط أو غير محمل حالياً.' };
-    }
     if (matches.length === 0) {
+      const searchDesc = input.query || `${input.sph || ''} ${input.cyl || ''}`.trim();
       return {
         ok: true,
-        summaryText: `لا توجد عدسات متوفرة مطابقة للبحث "${input.query || `${input.sph || ''} ${input.cyl || ''}`}".`,
+        summaryText: searchDesc
+          ? `لا توجد عدسات متوفرة مطابقة للبحث "${searchDesc}".\n\nصفحات مخزن العدسات:\n${sheetSummaries.join('\n')}`
+          : `صفحات مخزن العدسات الحالية:\n${sheetSummaries.join('\n')}\n\n(لا توجد كميات مضافة حالياً).`,
+        data: { count: 0, matches: [], sheetSummaries },
       };
     }
     const lines = matches
       .map(
         (m) =>
-          `• ${m.sheetName} [${m.tags.join(', ')}] | SPH: ${m.sph} | CYL: ${m.cyl} | المتاح: ${m.qty}${m.isLowStock ? ' (منخفض)' : ''}`,
+          `• ${m.sheetName}${m.tags.length ? ` [${m.tags.join(', ')}]` : ''} | SPH: ${m.sph} | CYL: ${m.cyl} | المتاح: ${m.qty}${m.isLowStock ? ' (منخفض)' : ''}`,
       )
       .join('\n');
     return {
       ok: true,
-      summaryText: `نتائج مخزون العدسات (${matches.length}):\n${lines}`,
-      data: { count: matches.length, matches },
+      summaryText: `ملخص صفحات مخزن العدسات:\n${sheetSummaries.join('\n')}\n\nنتائج مخزون العدسات (${matches.length}):\n${lines}`,
+      data: { count: matches.length, matches, sheetSummaries },
     };
   }
 
@@ -541,6 +555,11 @@ export function tryInstantLocalAssistantCommand(
       'الاحصائيات والتقارير': 'stats',
       'حالة المزامنة': 'sync-status',
       'المخزن': 'inventory',
+      'مخزن العدسات': 'lens-inventory',
+      'صفحة العدسات': 'lens-inventory',
+      'صفحة مخزن العدسات': 'lens-inventory',
+      'مخزن عدسات': 'lens-inventory',
+      'العدسات': 'lens-inventory',
     };
     const matchedPage =
       resolveRegisteredRoute(navTargetRaw) ||
@@ -583,10 +602,17 @@ export function tryInstantLocalAssistantCommand(
     },
     {
       test:
-        /^(?:النواقص|نواقص\s+المخزون|الأصناف\s+الناقصة|الاصناف\s+الناقصة)$/.test(normalized) ||
-        /^(?:low\s+stock(?:\s+items)?)$/.test(lower),
+        /^(?:النواقص|نواقص\s+المخزون|نواقص\s+مخزن\s+العدسات|نواقص\s+العدسات|العدسات\s+الناقصة|الأصناف\s+الناقصة|الاصناف\s+الناقصة)$/.test(normalized) ||
+        /^(?:low\s+stock(?:\s+(?:items|lenses))?)$/i.test(lower),
       op: 'get_low_stock_items',
       label: 'نواقص المخزون',
+    },
+    {
+      test:
+        /^(?:ملخص\s+|حالة\s+|جرد\s+)?مخزن\s+العدسات$/.test(normalized) ||
+        /^(?:lens\s+inventory(?:\s+summary)?|lenses\s+stock)$/i.test(lower),
+      op: 'search_lenses',
+      label: 'فحص مخزن العدسات',
     },
     {
       test:

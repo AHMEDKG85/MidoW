@@ -29,13 +29,52 @@ function extractSheetTags(sheetId: string, sheetName: string): string[] {
 function normalizePowerSearchToken(raw: string): string {
   const clean = raw.trim().toLowerCase().replace(/^0+(?=\d)/, '');
   if (!clean) return '';
-  if (clean === '0' || clean === '0.00' || clean === 'plano') return 'plano';
+  if (clean === '0' || clean === '0.00' || clean === 'plano' || clean === 'بلانو') return 'plano';
   const stripped = clean.replace(/^[+-]/, '');
   const n = Number(stripped);
   if (Number.isFinite(n)) {
     return n === 0 ? 'plano' : Math.abs(n).toFixed(2);
   }
   return stripped;
+}
+
+const KNOWN_REFRACTIVE_INDICES = new Set(['1.49', '1.5', '1.50', '1.56', '1.59', '1.6', '1.60', '1.61', '1.67', '1.74']);
+
+function extractQueryPowerTokens(q: string): { sphToken: string; cylToken: string } {
+  const explicitSph = /\bsph\s*[:=]?\s*(plano|بلانو|[+-]?\d+(?:\.\d{1,2})?)/i.exec(q);
+  const explicitCyl = /\bcyl\s*[:=]?\s*(plano|بلانو|[+-]?\d+(?:\.\d{1,2})?)/i.exec(q);
+
+  const rawTokens = q.match(/\bplano\b|بلانو|[+-]?\d+(?:\.\d{1,2})?/gi) || [];
+  const filteredPowers: string[] = [];
+
+  for (const tok of rawTokens) {
+    const lower = tok.toLowerCase();
+    if (lower === 'plano' || lower === 'بلانو') {
+      filteredPowers.push('plano');
+      continue;
+    }
+    const hasSign = /^[+-]/.test(tok);
+    const num = Number(tok.replace(/^[+-]/, ''));
+    if (!Number.isFinite(num)) continue;
+    // Ignore 4-digit years or huge integers (e.g., 2026) and unsigned refractive indices (1.56, 1.61, 1.67, 1.74)
+    if (!hasSign && num >= 30) continue;
+    if (!hasSign && KNOWN_REFRACTIVE_INDICES.has(tok)) continue;
+    if (Math.abs(num) > 30) continue;
+    filteredPowers.push(tok);
+  }
+
+  return {
+    sphToken: explicitSph
+      ? normalizePowerSearchToken(explicitSph[1])
+      : filteredPowers[0]
+        ? normalizePowerSearchToken(filteredPowers[0])
+        : '',
+    cylToken: explicitCyl
+      ? normalizePowerSearchToken(explicitCyl[1])
+      : filteredPowers[1]
+        ? normalizePowerSearchToken(filteredPowers[1])
+        : '',
+  };
 }
 
 export function searchLensInventoryCells(
@@ -54,49 +93,80 @@ export function searchLensInventoryCells(
   const q = String(params.query || '').trim().toLowerCase();
   const limit = Math.max(1, Math.min(80, params.limit ?? 30));
 
-  let expectedPolarity: 'plus' | 'minus' | 'mix' | 'any' = params.polarity || 'any';
-  if (expectedPolarity === 'any' && q) {
-    if (/(?:positive|plus|\(\+\)|موجب|بوزيتيف)/.test(q)) expectedPolarity = 'plus';
-    else if (/(?:negative|minus|\(-\)|سالب|نيجاتيف)/.test(q)) expectedPolarity = 'minus';
-    else if (/(?:\bmix\b|ميكس|مختلط)/.test(q)) expectedPolarity = 'mix';
+  const requestedPolarities = new Set<'plus' | 'minus' | 'mix'>();
+  if (params.polarity && params.polarity !== 'any') {
+    requestedPolarities.add(params.polarity);
+  }
+  if (q) {
+    if (/(?:positive|plus|\(\+\)|موجب|بوزيتيف)/.test(q)) requestedPolarities.add('plus');
+    if (/(?:negative|minus|\(-\)|سالب|نيجاتيف)/.test(q)) requestedPolarities.add('minus');
+    if (/(?:\bmix\b|ميكس|مختلط)/.test(q)) requestedPolarities.add('mix');
   }
 
   const wantsBn = /(?:b\.?n|bn|بلو\s*كت|blue)/.test(q);
   const wantsPhg = /(?:ph\.?g|phg|فوتو|photo)/.test(q);
 
-  // Extract inline power tokens like -1.25 / +2.00 / 1.50
-  const powerMatches = q.match(/[+-]?\d+(?:\.\d{1,2})?/g) || [];
-  const sphToken = params.sph
-    ? normalizePowerSearchToken(params.sph)
-    : powerMatches[0]
-      ? normalizePowerSearchToken(powerMatches[0])
-      : '';
-  const cylToken = params.cyl
-    ? normalizePowerSearchToken(params.cyl)
-    : powerMatches[1]
-      ? normalizePowerSearchToken(powerMatches[1])
-      : '';
+  const extracted = extractQueryPowerTokens(q);
+  const sphToken = params.sph ? normalizePowerSearchToken(params.sph) : extracted.sphToken;
+  const cylToken = params.cyl ? normalizePowerSearchToken(params.cyl) : extracted.cylToken;
+
+  // Sheet-specific words (such as custom sheet names or index numbers like 1.56)
+  const genericLensWords = new Set([
+    'عدسة', 'عدسات', 'العدسات', 'مخزن', 'المخزن', 'مخزون', 'المخزون', 'متاح', 'متوفرة', 'المتوفرة',
+    'موجود', 'موجودة', 'الموجودة', 'ابحث', 'بحث', 'اعرض', 'وريني', 'شوف', 'هل', 'عن', 'في', 'من',
+    'سالب', 'موجب', 'ميكس', 'مختلط', 'نواقص', 'خلصان', 'خلصانة', 'مقاس', 'مقاسات', 'lens', 'lenses',
+    'stock', 'inventory', 'search', 'check', 'show', 'plus', 'minus', 'mix', 'sph', 'cyl', 'plano',
+    'بلانو', 'سلندر', 'اسفير', 'او', 'أو', 'مع', 'كل', 'جميع', 'حالة', 'ملخص', 'جرد',
+  ]);
+  const sheetQueryWords = q
+    .split(/[\s،,.;:!?؟()[\]{}"'\/\\|]+/)
+    .map((w) => w.trim())
+    .filter((w) => {
+      if (w.length < 2) return false;
+      if (genericLensWords.has(w)) return false;
+      const normW = normalizePowerSearchToken(w);
+      if (sphToken && normW === sphToken) return false;
+      if (cylToken && normW === cylToken) return false;
+      return true;
+    });
+
+  const anySheetMatchesCustomWord =
+    sheetQueryWords.length > 0 &&
+    snapshot.sheetOrder.some((id) => {
+      const s = snapshot.sheets[id];
+      if (!s) return false;
+      const hay = `${id} ${s.name}`.toLowerCase();
+      return sheetQueryWords.some((w) => hay.includes(w));
+    });
 
   const results: LensSearchCellResult[] = [];
   for (const sheetId of snapshot.sheetOrder) {
     const sheet = snapshot.sheets[sheetId];
     if (!sheet) continue;
     const pol = detectSheetPolarity(sheetId, sheet.name);
-    if (expectedPolarity !== 'any' && pol !== expectedPolarity && pol !== 'any') {
+    if (requestedPolarities.size > 0 && pol !== 'any' && !requestedPolarities.has(pol)) {
       continue;
     }
     const tags = extractSheetTags(sheetId, sheet.name);
     const hay = `${sheetId} ${sheet.name} ${tags.join(' ')}`.toLowerCase();
-    if (wantsBn && !/(?:b\.?n|bn|blue|بلو)/.test(hay)) continue;
-    if (wantsPhg && !/(?:ph\.?g|phg|photo|فوتو)/.test(hay)) continue;
+    if ((wantsBn || wantsPhg) && !(wantsBn && /(?:b\.?n|bn|blue|بلو)/.test(hay)) && !(wantsPhg && /(?:ph\.?g|phg|photo|فوتو)/.test(hay))) {
+      // Only skip if neither requested coating matches AND no custom sheet word matched
+      if (!anySheetMatchesCustomWord || !sheetQueryWords.some((w) => hay.includes(w))) {
+        continue;
+      }
+    } else if (anySheetMatchesCustomWord && !sheetQueryWords.some((w) => hay.includes(w))) {
+      continue;
+    }
 
     const threshold = snapshot.lowThresholds?.[sheetId] ?? 2;
     for (const [cellKey, rawQty] of Object.entries(sheet.q || {})) {
       const qty = Math.floor(Number(rawQty) || 0);
       if (qty <= 0) continue;
-      const [sph = '', cyl = ''] = cellKey.split('|');
-      if (sphToken && sph !== sphToken) continue;
-      if (cylToken && cyl !== cylToken) continue;
+      const [rawSph = '', rawCyl = ''] = cellKey.split('|');
+      const normSph = normalizePowerSearchToken(rawSph);
+      const normCyl = normalizePowerSearchToken(rawCyl);
+      if (sphToken && normSph !== sphToken) continue;
+      if (cylToken && normCyl !== cylToken) continue;
       const isLowStock = qty <= threshold;
       if (params.onlyLowStock && !isLowStock) continue;
 
@@ -104,8 +174,8 @@ export function searchLensInventoryCells(
         sheetId,
         sheetName: sheet.name,
         polarity: pol,
-        sph,
-        cyl,
+        sph: rawSph,
+        cyl: rawCyl,
         qty,
         threshold,
         isLowStock,

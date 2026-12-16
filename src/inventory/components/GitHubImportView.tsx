@@ -172,8 +172,12 @@ export const GitHubImportView: React.FC<GitHubImportViewProps> = ({
     const a = document.createElement('a');
     a.href = url;
     a.download = 'glasses-catalog.json';
+    a.rel = 'noopener';
+    a.style.display = 'none';
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(url);
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
     onToast('تم تنزيل قالب glasses-catalog.json — ارفعه على GitHub أو استورده مباشرة');
   };
 

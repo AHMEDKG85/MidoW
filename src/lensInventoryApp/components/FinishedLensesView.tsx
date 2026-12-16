@@ -436,11 +436,6 @@ export function FinishedLensesView({
                             style={{ width: `${pct}%` }}
                           />
                         </div>
-                        {alert.coverageDays !== null && alert.coverageDays !== undefined && (
-                          <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-                            تغطية: ~{alert.coverageDays} يوم
-                          </span>
-                        )}
                       </div>
 
                       <div className="flex flex-wrap items-center justify-between gap-2 md:contents">

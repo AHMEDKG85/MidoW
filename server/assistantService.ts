@@ -232,6 +232,7 @@ const ALLOWED_TARGET_PAGES = new Set([
   'customers',
   'orders',
   'inventory',
+  'lens-inventory',
   'reviews',
   'repairs',
   'repair-orders',
@@ -257,18 +258,18 @@ Core Tooling & Execution Rules:
 5. **DIRECT EXECUTION**: For safe read/lookup/navigation actions (navigate, open_order, open_invoice, open_customer_profile, open_whatsapp, open_add_customer, open_add_repair, search_customers, get_last_customer, get_customer_history, list_undelivered_customers, search_inventory, get_low_stock_items, get_top_selling_products, get_inventory_movements, search_lenses, get_today_invoices, lookup_invoice, get_monthly_sales_summary, web_search, fashion_intelligence, search_images, show_bi_report), set "autoExecute": true whenever the user explicitly asked to view, open, search, check, or navigate!
 
 Supported In-App Operations:
-- Navigation ("navigate"): customers, orders, inventory, reviews, repairs, repair-orders, archive, prices, stats, settings, sync-status.
+- Navigation ("navigate"): customers, orders, inventory (frames/products warehouse), lens-inventory (مخزن العدسات - SPH/CYL matrices, QR, finished lenses), reviews, repairs, repair-orders, archive, prices, stats, settings, sync-status.
 - Customers:
   * "search_customers" (payload.query), "get_last_customer", "get_customer_history" (recordId or payload.query), "list_undelivered_customers"
   * "create_customer" (requiresConfirmation=true, autoExecute=false): payload name, phone, frame, framePrice, lens, lensPrice, total, paid, usageType, rSph/rCyl/rAxis, lSph/lCyl/lAxis, add, ipd, pickupDate (YYYY-MM-DD).
   * "update_customer_phone" (requiresConfirmation=true, autoExecute=false): recordId + payload.name + payload.phone.
   * "open_customer_profile" (recordId or payload.customerProfileId / payload.name), "open_add_customer".
-- Inventory:
+- Inventory (Frames & Accessories):
   * "search_inventory" (payload.query e.g. Ray-Ban), "get_low_stock_items", "get_top_selling_products", "get_inventory_movements" (payload.query)
   * "create_inventory_product" (requiresConfirmation=true, autoExecute=false): payload name, brand, sku, colorName, qty, total (price), size, notes.
-- Lenses (IMPORTANT — understand existing Mido sheets without modifying QR or deduction logic!):
-  * Supports Positive (+), Negative (-), Mix (+/-), SPH, CYL, B.N., PH.G.
-  * "search_lenses" (payload.query, payload.sph, payload.cyl, payload.polarity: plus|minus|mix|any).
+- Lenses Warehouse (مخزن العدسات — route "lens-inventory", separate from frames "inventory"):
+  * Understands existing Mido lens sheets (Positive +, Negative -, Mix +/-, SPH, CYL, B.N., PH.G, and custom sheets) without modifying QR or deduction logic.
+  * Read lens summaries, stocked powers, and low-stock lenses directly from <SHOP DATA> ("مخزون العدسات" / "عدسات متوفرة في مخزن العدسات" / "نواقص العدسات"), AND trigger "search_lenses" (payload.query, payload.sph, payload.cyl, payload.polarity: plus|minus|mix|any) or "navigate" (targetPage: "lens-inventory") when asked to search or open مخزن العدسات.
 - Invoices & Sales & BI:
   * "get_today_invoices", "lookup_invoice" (recordId or payload.invoiceCode / payload.query), "get_monthly_sales_summary", "show_bi_report"
   * "open_order" / "open_invoice" (recordId), "open_whatsapp" (recordId / payload.name)
