@@ -2,7 +2,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   CORE_GEMINI_MODEL,
+  DEFAULT_BAZAARLINK_MODEL,
+  getAiEventLogs,
+  getAiServicesStatus,
   isUnsafePublicUrlHostname,
+  recordAiEvent,
+  resolveBazaarlinkApiKey,
+  resolveBazaarlinkModel,
   validateExternalHttpUrl,
 } from './aiProviders.ts';
 import {
@@ -264,6 +270,7 @@ test('assistant: بدون مفتاح يرجّع 503 برسالة واضحة', as
     d: process.env.GOOGLE_GENERATIVE_AI_API_KEY,
     e: process.env.NVIDIA_API_KEY,
     f: process.env.NVAPI_KEY,
+    g: process.env.BAZAARLINK_API_KEY,
   };
   delete process.env.GEMINI_API_KEY;
   delete process.env.GOOGLE_API_KEY;
@@ -271,6 +278,7 @@ test('assistant: بدون مفتاح يرجّع 503 برسالة واضحة', as
   delete process.env.GOOGLE_GENERATIVE_AI_API_KEY;
   delete process.env.NVIDIA_API_KEY;
   delete process.env.NVAPI_KEY;
+  delete process.env.BAZAARLINK_API_KEY;
   const r = await runAssistant({ messages: [{ role: 'user', text: 'hi' }] }, 't1');
   assert.equal(r.status, 503);
   assert.match(r.json.error ?? '', /المساعد الذكي/);
@@ -280,6 +288,7 @@ test('assistant: بدون مفتاح يرجّع 503 برسالة واضحة', as
   if (saved.d) process.env.GOOGLE_GENERATIVE_AI_API_KEY = saved.d;
   if (saved.e) process.env.NVIDIA_API_KEY = saved.e;
   if (saved.f) process.env.NVAPI_KEY = saved.f;
+  if (saved.g) process.env.BAZAARLINK_API_KEY = saved.g;
 });
 
 test('assistant: رسائل غير صالحة ترجع 400', async () => {
@@ -634,4 +643,98 @@ test('assistant: يستخرج حقل reply تدريجياً من تدفق JSON �
   const doneEvt = events.find((e) => e.type === 'done');
   assert.ok(doneEvt && doneEvt.type === 'done');
   assert.equal(doneEvt.payload.reply, 'أهلاً يا فندم');
+});
+
+test('assistant: يدعم مزود BazaarLink AI البديل مع إخفاء المفتاح في السجلات', async () => {
+  const saved = {
+    gemini: process.env.GEMINI_API_KEY,
+    google: process.env.GOOGLE_API_KEY,
+    api: process.env.API_KEY,
+    gen: process.env.GOOGLE_GENERATIVE_AI_API_KEY,
+    blKey: process.env.BAZAARLINK_API_KEY,
+    blModel: process.env.BAZAARLINK_MODEL,
+  };
+  const originalFetch = globalThis.fetch;
+
+  try {
+    delete process.env.GEMINI_API_KEY;
+    delete process.env.GOOGLE_API_KEY;
+    delete process.env.API_KEY;
+    delete process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+    delete process.env.BAZAARLINK_MODEL;
+
+    process.env.BAZAARLINK_API_KEY = 'sk-bl-testplaceholderkey123456';
+    assert.equal(resolveBazaarlinkApiKey(), 'sk-bl-testplaceholderkey123456');
+    assert.equal(resolveBazaarlinkModel(), DEFAULT_BAZAARLINK_MODEL);
+    assert.equal(DEFAULT_BAZAARLINK_MODEL, 'qwen/qwen3.7-flash:free');
+
+    const status = getAiServicesStatus('bl-status-test');
+    const blCard = status.providers.find((p) => p.id === 'bazaarlink');
+    assert.ok(blCard);
+    assert.equal(blCard.configured, true);
+    assert.equal(blCard.status, 'ready');
+    assert.equal(blCard.activeModel, 'qwen/qwen3.7-flash:free');
+
+    recordAiEvent('error', 'core', 'Token leaked: sk-bl-secretvalue987654321 AQ.TestSyntheticKeyValue1234567890');
+    const logs = getAiEventLogs(5);
+    assert.equal(logs[0]?.message.includes('sk-bl-secretvalue987654321'), false);
+    assert.equal(logs[0]?.message.includes('AQ.TestSyntheticKeyValue1234567890'), false);
+    assert.match(logs[0]?.message ?? '', /\[redacted-key\]/);
+
+    let capturedUrl = '';
+    let capturedAuth = '';
+    let capturedModel = '';
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      capturedUrl = String(input);
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      capturedAuth = headers.Authorization || '';
+      const parsedBody = JSON.parse(String(init?.body || '{}')) as { model?: string };
+      capturedModel = parsedBody.model || '';
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  reply: 'أهلاً بك من محرك BazaarLink!',
+                  whatsappDrafts: [],
+                  suggestedActions: [],
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }) as typeof fetch;
+
+    const res = await runAssistant(
+      {
+        messages: [{ role: 'user', text: 'ازيك' }],
+        allowWebSearch: false,
+      },
+      'bl-fallback-user',
+    );
+    assert.equal(res.status, 200);
+    assert.equal(res.json.ok, true);
+    assert.equal(res.json.modelUsed, 'bazaarlink:qwen/qwen3.7-flash:free');
+    assert.equal(res.json.reply, 'أهلاً بك من محرك BazaarLink!');
+    assert.equal(capturedUrl, 'https://api.bazaarlink.ai/v1/chat/completions');
+    assert.equal(capturedAuth, 'Bearer sk-bl-testplaceholderkey123456');
+    assert.equal(capturedModel, 'qwen/qwen3.7-flash:free');
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (saved.gemini !== undefined) process.env.GEMINI_API_KEY = saved.gemini;
+    else delete process.env.GEMINI_API_KEY;
+    if (saved.google !== undefined) process.env.GOOGLE_API_KEY = saved.google;
+    else delete process.env.GOOGLE_API_KEY;
+    if (saved.api !== undefined) process.env.API_KEY = saved.api;
+    else delete process.env.API_KEY;
+    if (saved.gen !== undefined) process.env.GOOGLE_GENERATIVE_AI_API_KEY = saved.gen;
+    else delete process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+    if (saved.blKey !== undefined) process.env.BAZAARLINK_API_KEY = saved.blKey;
+    else delete process.env.BAZAARLINK_API_KEY;
+    if (saved.blModel !== undefined) process.env.BAZAARLINK_MODEL = saved.blModel;
+    else delete process.env.BAZAARLINK_MODEL;
+  }
 });

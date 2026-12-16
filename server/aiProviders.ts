@@ -7,6 +7,7 @@ export const LIVE_VOICE_GEMINI_MODEL = 'gemini-4-live';
 export const TRANSCRIBE_GEMINI_MODEL = 'gemini-3.5-transcribe';
 export const TTS_GEMINI_MODEL = 'gemini-3.8-flash-lite-tts';
 export const DEFAULT_NVIDIA_MODEL = 'meta/llama-3.3-70b-instruct';
+export const DEFAULT_BAZAARLINK_MODEL = 'qwen/qwen3.7-flash:free';
 
 export const ALLOWED_CHAT_MODELS = [
   'gemini-4-hydrogen',
@@ -85,7 +86,13 @@ export interface AiEventLogEntry {
 }
 
 export interface ProviderHealthStatus {
-  id: 'gemini_core' | 'gemini_live' | 'nvidia_nim' | 'tavily_search' | 'pexels_images';
+  id:
+    | 'gemini_core'
+    | 'gemini_live'
+    | 'bazaarlink'
+    | 'nvidia_nim'
+    | 'tavily_search'
+    | 'pexels_images';
   labelAr: string;
   labelEn: string;
   configured: boolean;
@@ -139,6 +146,14 @@ export function resolveNvidiaApiKey(): string {
 
 export function resolveNvidiaModel(): string {
   return String(process.env.NVIDIA_MODEL || '').trim() || DEFAULT_NVIDIA_MODEL;
+}
+
+export function resolveBazaarlinkApiKey(): string {
+  return String(process.env.BAZAARLINK_API_KEY || '').trim();
+}
+
+export function resolveBazaarlinkModel(): string {
+  return String(process.env.BAZAARLINK_MODEL || '').trim() || DEFAULT_BAZAARLINK_MODEL;
 }
 
 export function resolveChatModel(preferred?: unknown): AllowedChatModel {
@@ -201,8 +216,10 @@ export function recordAiEvent(
 ): void {
   const cleanMsg = String(message || '')
     .replace(/AIza[0-9A-Za-z_-]{20,}/g, '[redacted-key]')
+    .replace(/AQ\.[0-9A-Za-z_.-]{20,}/g, '[redacted-key]')
     .replace(/tvly-[0-9A-Za-z_-]{12,}/gi, '[redacted-key]')
     .replace(/nvapi-[0-9A-Za-z_-]{12,}/gi, '[redacted-key]')
+    .replace(/sk-bl-[0-9A-Za-z_-]{12,}/gi, '[redacted-key]')
     .replace(/Bearer\s+[0-9A-Za-z._-]+/gi, 'Bearer [redacted]')
     .trim()
     .slice(0, 320);
@@ -810,7 +827,12 @@ export async function searchEyewearImagesWithPexels(params: {
   }
 }
 
-export async function callNvidiaChatCompletion(params: {
+async function callOpenAiCompatibleChatCompletion(params: {
+  providerName: string;
+  endpointUrl: string;
+  apiKey: string;
+  missingKeyError: string;
+  modelUsed: string;
   systemInstruction: string;
   userPrompt: string;
   expectJson?: boolean;
@@ -822,14 +844,13 @@ export async function callNvidiaChatCompletion(params: {
   status?: number;
   error?: string;
 }> {
-  const nvidiaKey = resolveNvidiaApiKey();
-  const modelUsed = resolveNvidiaModel();
-  if (!nvidiaKey) {
+  const { providerName, endpointUrl, apiKey, missingKeyError, modelUsed } = params;
+  if (!apiKey) {
     return {
       ok: false,
       modelUsed,
       status: 503,
-      error: 'NVIDIA_API_KEY is not configured.',
+      error: missingKeyError,
     };
   }
 
@@ -837,12 +858,12 @@ export async function callNvidiaChatCompletion(params: {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 25_000);
     try {
-      const response = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {
+      const response = await fetch(endpointUrl, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Accept: 'application/json',
-          Authorization: `Bearer ${nvidiaKey}`,
+          Authorization: `Bearer ${apiKey}`,
         },
         body: JSON.stringify({
           model: modelUsed,
@@ -870,7 +891,7 @@ export async function callNvidiaChatCompletion(params: {
           error:
             payload?.error?.message ||
             payload?.detail ||
-            `NVIDIA NIM HTTP ${response.status}`,
+            `${providerName} HTTP ${response.status}`,
         };
       }
       const text = String(payload?.choices?.[0]?.message?.content || '').trim();
@@ -879,7 +900,7 @@ export async function callNvidiaChatCompletion(params: {
           ok: false,
           modelUsed,
           status: 502,
-          error: 'Empty NVIDIA NIM response.',
+          error: `Empty ${providerName} response.`,
         };
       }
       return { ok: true, text, modelUsed };
@@ -900,9 +921,53 @@ export async function callNvidiaChatCompletion(params: {
     res = await runRequest(false);
   }
   if (!res.ok) {
-    recordAiEvent('error', 'core', `NVIDIA NIM (${modelUsed}) error: ${res.error || 'unknown'}`);
+    recordAiEvent('error', 'core', `${providerName} (${modelUsed}) error: ${res.error || 'unknown'}`);
   }
   return res;
+}
+
+export async function callNvidiaChatCompletion(params: {
+  systemInstruction: string;
+  userPrompt: string;
+  expectJson?: boolean;
+  maxTokens?: number;
+}): Promise<{
+  ok: boolean;
+  text?: string;
+  modelUsed: string;
+  status?: number;
+  error?: string;
+}> {
+  return callOpenAiCompatibleChatCompletion({
+    providerName: 'NVIDIA NIM',
+    endpointUrl: 'https://integrate.api.nvidia.com/v1/chat/completions',
+    apiKey: resolveNvidiaApiKey(),
+    missingKeyError: 'NVIDIA_API_KEY is not configured.',
+    modelUsed: resolveNvidiaModel(),
+    ...params,
+  });
+}
+
+export async function callBazaarlinkChatCompletion(params: {
+  systemInstruction: string;
+  userPrompt: string;
+  expectJson?: boolean;
+  maxTokens?: number;
+}): Promise<{
+  ok: boolean;
+  text?: string;
+  modelUsed: string;
+  status?: number;
+  error?: string;
+}> {
+  return callOpenAiCompatibleChatCompletion({
+    providerName: 'BazaarLink AI',
+    endpointUrl: 'https://api.bazaarlink.ai/v1/chat/completions',
+    apiKey: resolveBazaarlinkApiKey(),
+    missingKeyError: 'BAZAARLINK_API_KEY is not configured.',
+    modelUsed: resolveBazaarlinkModel(),
+    ...params,
+  });
 }
 
 export function getAiServicesStatus(rateKey = 'admin'): {
@@ -917,11 +982,26 @@ export function getAiServicesStatus(rateKey = 'admin'): {
   providers: ProviderHealthStatus[];
 } {
   const hasGemini = Boolean(resolveGeminiApiKey());
+  const hasBazaarlink = Boolean(resolveBazaarlinkApiKey());
   const hasNvidia = Boolean(resolveNvidiaApiKey());
   const hasTavily = Boolean(resolveTavilyApiKey());
   const hasPexels = Boolean(resolvePexelsApiKey());
   const activeChatModel = resolveChatModel();
+  const bazaarlinkModel = resolveBazaarlinkModel();
   const nvidiaModel = resolveNvidiaModel();
+  const hasTextFallback = hasBazaarlink || hasNvidia;
+  const fallbackNamesAr =
+    hasBazaarlink && hasNvidia
+      ? 'BazaarLink AI / NVIDIA NIM'
+      : hasBazaarlink
+        ? 'BazaarLink AI'
+        : 'NVIDIA NIM';
+  const fallbackNamesEn =
+    hasBazaarlink && hasNvidia
+      ? 'BazaarLink AI / NVIDIA NIM'
+      : hasBazaarlink
+        ? 'BazaarLink AI'
+        : 'NVIDIA NIM';
 
   const providers: ProviderHealthStatus[] = [
     {
@@ -930,16 +1010,16 @@ export function getAiServicesStatus(rateKey = 'admin'): {
       labelEn: 'AI Core (Gemini)',
       configured: hasGemini,
       activeModel: activeChatModel,
-      status: hasGemini ? 'ready' : hasNvidia ? 'degraded' : 'unconfigured',
+      status: hasGemini ? 'ready' : hasTextFallback ? 'degraded' : 'unconfigured',
       detailAr: hasGemini
         ? `مفعّل ويعمل بالنموذج ${activeChatModel}`
-        : hasNvidia
-          ? 'غير مضبوط؛ يعمل المساعد نصياً عبر بديل NVIDIA NIM لحين إضافة GEMINI_API_KEY.'
+        : hasTextFallback
+          ? `غير مضبوط؛ يعمل المساعد نصياً عبر بديل ${fallbackNamesAr} لحين إضافة GEMINI_API_KEY.`
           : 'أضف GEMINI_API_KEY على الخادم لتفعيل المساعد.',
       detailEn: hasGemini
         ? `Active with ${activeChatModel}`
-        : hasNvidia
-          ? 'Not set; text chat is using NVIDIA NIM fallback until GEMINI_API_KEY is added.'
+        : hasTextFallback
+          ? `Not set; text chat is using ${fallbackNamesEn} fallback until GEMINI_API_KEY is added.`
           : 'Configure GEMINI_API_KEY on server secrets.',
     },
     {
@@ -955,6 +1035,20 @@ export function getAiServicesStatus(rateKey = 'admin'): {
       detailEn: hasGemini
         ? `Two-way audio ready (${LIVE_VOICE_GEMINI_MODEL})`
         : 'Requires GEMINI_API_KEY on server.',
+    },
+    {
+      id: 'bazaarlink',
+      labelAr: 'محرك بديل (BazaarLink AI)',
+      labelEn: 'Fallback LLM (BazaarLink)',
+      configured: hasBazaarlink,
+      activeModel: bazaarlinkModel,
+      status: hasBazaarlink ? 'ready' : 'unconfigured',
+      detailAr: hasBazaarlink
+        ? `مفعّل بنموذج ${bazaarlinkModel} كمحرك نصي وتحليل بديل`
+        : 'اختياري: أضف BAZAARLINK_API_KEY كبديل نصي عند غياب Gemini.',
+      detailEn: hasBazaarlink
+        ? `Active fallback via ${bazaarlinkModel}`
+        : 'Optional: add BAZAARLINK_API_KEY as fallback chat engine.',
     },
     {
       id: 'nvidia_nim',
@@ -1115,7 +1209,38 @@ export async function runAiConnectionTests(): Promise<{
     }
   }
 
-  // 2. Test NVIDIA NIM (if configured)
+  // 2. Test BazaarLink AI (if configured)
+  const tBazaarlink = Date.now();
+  if (resolveBazaarlinkApiKey()) {
+    const blRes = await callBazaarlinkChatCompletion({
+      systemInstruction: 'Reply with OK only.',
+      userPrompt: 'Say hello in one sentence.',
+      expectJson: false,
+      maxTokens: 24,
+    });
+    const latencyMs = Date.now() - tBazaarlink;
+    results.push({
+      id: 'bazaarlink',
+      ok: blRes.ok,
+      latencyMs,
+      messageAr: blRes.ok
+        ? `متصل بنجاح (${blRes.modelUsed}) — ${latencyMs}ms`
+        : blRes.error || 'فشل الاتصال بـ BazaarLink AI',
+      messageEn: blRes.ok
+        ? `Connected (${blRes.modelUsed}) in ${latencyMs}ms`
+        : blRes.error || 'BazaarLink AI failed',
+    });
+  } else {
+    results.push({
+      id: 'bazaarlink',
+      ok: false,
+      latencyMs: 0,
+      messageAr: 'غير مفعّل (BAZAARLINK_API_KEY اختياري غير موجود).',
+      messageEn: 'Not configured (optional BAZAARLINK_API_KEY missing).',
+    });
+  }
+
+  // 3. Test NVIDIA NIM (if configured)
   const tNvidia = Date.now();
   if (resolveNvidiaApiKey()) {
     const nvRes = await callNvidiaChatCompletion({

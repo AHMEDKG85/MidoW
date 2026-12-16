@@ -1,6 +1,7 @@
 import {
   ALLOWED_CHAT_MODELS,
   type AllowedChatModel,
+  callBazaarlinkChatCompletion,
   callNvidiaChatCompletion,
   consumeAiQuota,
   CORE_GEMINI_MODEL,
@@ -9,6 +10,7 @@ import {
   getV1BetaAiClient,
   type ProductImageCard,
   recordAiEvent,
+  resolveBazaarlinkApiKey,
   resolveChatModel,
   resolveGeminiApiKey,
   resolveNvidiaApiKey,
@@ -1085,8 +1087,9 @@ export async function runAssistant(
   deps?: RunAssistantDeps,
 ): Promise<AssistantResult> {
   const apiKey = resolveGeminiApiKey();
+  const bazaarlinkKey = resolveBazaarlinkApiKey();
   const nvidiaKey = resolveNvidiaApiKey();
-  if (!apiKey && !nvidiaKey && !deps?.aiClient) {
+  if (!apiKey && !bazaarlinkKey && !nvidiaKey && !deps?.aiClient) {
     return {
       status: 503,
       json: { ok: false, error: 'خدمة المساعد الذكي غير مفعّلة على الخادم حالياً.' },
@@ -1171,21 +1174,29 @@ export async function runAssistant(
 
   const inputText = buildInteractionInput(messages, memory);
 
-  const runNvidiaFallback = async () => {
+  const runOpenAiProviderFallback = async (provider: 'bazaarlink' | 'nvidia') => {
     const jsonInstruction = `${systemInstruction}\n\nIMPORTANT RESPONSE FORMAT: Respond strictly with a single valid JSON object containing keys: "reply" (string), "whatsappDrafts" (array), and "suggestedActions" (array). Do not output markdown fences or prose outside the JSON.`;
-    const nvRes = await callNvidiaChatCompletion({
-      systemInstruction: jsonInstruction,
-      userPrompt: inputText,
-      expectJson: true,
-      maxTokens: 2048,
-    });
-    if (!nvRes.ok || !nvRes.text) {
-      return { ok: false as const, error: nvRes.error || 'NVIDIA fallback failed', status: nvRes.status };
+    const res =
+      provider === 'bazaarlink'
+        ? await callBazaarlinkChatCompletion({
+            systemInstruction: jsonInstruction,
+            userPrompt: inputText,
+            expectJson: true,
+            maxTokens: 2048,
+          })
+        : await callNvidiaChatCompletion({
+            systemInstruction: jsonInstruction,
+            userPrompt: inputText,
+            expectJson: true,
+            maxTokens: 2048,
+          });
+    if (!res.ok || !res.text) {
+      return { ok: false as const, error: res.error || `${provider} fallback failed`, status: res.status };
     }
-    const parsedNv = parseStructuredAssistantOutput(nvRes.text);
-    const mergedNvSources = mergeSources(tavilyRes?.results ?? [], []);
-    if (!parsedNv.reply) {
-      return { ok: false as const, error: 'Empty NVIDIA reply', status: 502 };
+    const parsedFallback = parseStructuredAssistantOutput(res.text);
+    const mergedFallbackSources = mergeSources(tavilyRes?.results ?? [], []);
+    if (!parsedFallback.reply) {
+      return { ok: false as const, error: `Empty ${provider} reply`, status: 502 };
     }
     return {
       ok: true as const,
@@ -1193,11 +1204,11 @@ export async function runAssistant(
         status: 200,
         json: {
           ok: true,
-          modelUsed: `nvidia:${nvRes.modelUsed}`,
-          reply: parsedNv.reply,
-          whatsappDrafts: parsedNv.whatsappDrafts,
-          suggestedActions: parsedNv.suggestedActions,
-          sources: mergedNvSources,
+          modelUsed: `${provider}:${res.modelUsed}`,
+          reply: parsedFallback.reply,
+          whatsappDrafts: parsedFallback.whatsappDrafts,
+          suggestedActions: parsedFallback.suggestedActions,
+          sources: mergedFallbackSources,
           searchQueries:
             tavilyRes?.ok && tavilyRes.query ? [tavilyRes.query] : [],
           ...(pexelsRes && pexelsRes.images.length > 0 ? { images: pexelsRes.images } : {}),
@@ -1206,12 +1217,26 @@ export async function runAssistant(
     };
   };
 
-  if (!apiKey && nvidiaKey && !deps?.aiClient) {
-    const nvAttempt = await runNvidiaFallback();
-    if (nvAttempt.ok) return nvAttempt.result;
+  if (!apiKey && (bazaarlinkKey || nvidiaKey) && !deps?.aiClient) {
+    let lastFallbackStatus: number | undefined;
+    if (bazaarlinkKey) {
+      const blAttempt = await runOpenAiProviderFallback('bazaarlink');
+      if (blAttempt.ok) return blAttempt.result;
+      lastFallbackStatus = blAttempt.status;
+    }
+    if (nvidiaKey) {
+      const nvAttempt = await runOpenAiProviderFallback('nvidia');
+      if (nvAttempt.ok) return nvAttempt.result;
+      lastFallbackStatus = nvAttempt.status;
+    }
     return {
-      status: nvAttempt.status === 401 || nvAttempt.status === 403 ? 403 : 502,
-      json: { ok: false, error: 'تعذر الوصول لنموذج NVIDIA NIM حالياً، تحقق من صلاحية NVIDIA_API_KEY.' },
+      status: lastFallbackStatus === 401 || lastFallbackStatus === 403 ? 403 : 502,
+      json: {
+        ok: false,
+        error: bazaarlinkKey
+          ? 'تعذر الوصول للمحرك البديل (BazaarLink / NVIDIA) حالياً، تحقق من صلاحية مفتاح الخادم.'
+          : 'تعذر الوصول لنموذج NVIDIA NIM حالياً، تحقق من صلاحية NVIDIA_API_KEY.',
+      },
     };
   }
 
@@ -1513,8 +1538,13 @@ export async function runAssistant(
     }
   }
 
+  if (bazaarlinkKey) {
+    const blAttempt = await runOpenAiProviderFallback('bazaarlink');
+    if (blAttempt.ok) return blAttempt.result;
+  }
+
   if (nvidiaKey) {
-    const nvAttempt = await runNvidiaFallback();
+    const nvAttempt = await runOpenAiProviderFallback('nvidia');
     if (nvAttempt.ok) return nvAttempt.result;
   }
 
@@ -1609,13 +1639,14 @@ export async function runFashionIntelligence(
   };
 }> {
   const apiKey = resolveGeminiApiKey();
+  const bazaarlinkKey = resolveBazaarlinkApiKey();
   const nvidiaKey = resolveNvidiaApiKey();
-  if (!apiKey && !nvidiaKey) {
+  if (!apiKey && !bazaarlinkKey && !nvidiaKey) {
     return {
       status: 503,
       json: {
         ok: false,
-        error: 'خدمة تحليل الموضة تحتاج ضبط GEMINI_API_KEY أو NVIDIA_API_KEY على الخادم.',
+        error: 'خدمة تحليل الموضة تحتاج ضبط GEMINI_API_KEY أو BAZAARLINK_API_KEY أو NVIDIA_API_KEY على الخادم.',
       },
     };
   }
@@ -1730,7 +1761,7 @@ ${cleanShopContext ? `<SHOP INVENTORY SNAPSHOT>\n${cleanShopContext}\n</SHOP INV
           if (isInvalidKeyError(describeAiError(err))) throw err;
         }
       }
-      if (!interaction && !nvidiaKey && lastFashionErr) {
+      if (!interaction && !bazaarlinkKey && !nvidiaKey && lastFashionErr) {
         throw lastFashionErr;
       }
 
@@ -1769,17 +1800,35 @@ ${cleanShopContext ? `<SHOP INVENTORY SNAPSHOT>\n${cleanShopContext}\n</SHOP INV
       }
     }
 
-    const nvFashion = await callNvidiaChatCompletion({
-      systemInstruction:
-        'You are an eyewear market intelligence analyst. Output ONLY a valid JSON object matching keys: topic, egyptMarketTrends (string[]), globalMarketTrends (string[]), topBrandsAnalysis (array of {brand, positioning, popularShapes, priceRangeNote, isVerifiedFact}), colorsAndMaterials (string[]), opticalVsSunTrends (string[]), localPricingTiers (string[]), stockRecommendations (string[]), factVsForecastNote (string).',
-      userPrompt: prompt,
-      expectJson: true,
-      maxTokens: 2200,
-    });
-    if (!nvFashion.ok || !nvFashion.text) {
-      throw new Error(nvFashion.error || 'NVIDIA fashion failed');
+    const fashionSystemPrompt =
+      'You are an eyewear market intelligence analyst. Output ONLY a valid JSON object matching keys: topic, egyptMarketTrends (string[]), globalMarketTrends (string[]), topBrandsAnalysis (array of {brand, positioning, popularShapes, priceRangeNote, isVerifiedFact}), colorsAndMaterials (string[]), opticalVsSunTrends (string[]), localPricingTiers (string[]), stockRecommendations (string[]), factVsForecastNote (string).';
+
+    const fallbackFashionRes = bazaarlinkKey
+      ? await callBazaarlinkChatCompletion({
+          systemInstruction: fashionSystemPrompt,
+          userPrompt: prompt,
+          expectJson: true,
+          maxTokens: 2200,
+        })
+      : { ok: false as const, text: undefined, error: undefined };
+
+    const finalFashionRes =
+      fallbackFashionRes.ok && fallbackFashionRes.text
+        ? fallbackFashionRes
+        : nvidiaKey
+          ? await callNvidiaChatCompletion({
+              systemInstruction: fashionSystemPrompt,
+              userPrompt: prompt,
+              expectJson: true,
+              maxTokens: 2200,
+            })
+          : fallbackFashionRes;
+
+    const fallbackText = finalFashionRes.ok ? finalFashionRes.text : undefined;
+    if (!fallbackText) {
+      throw new Error(finalFashionRes.error || 'Fallback fashion failed');
     }
-    const cleanJson = nvFashion.text
+    const cleanJson = fallbackText
       .trim()
       .replace(/^```(?:json)?\s*/i, '')
       .replace(/\s*```$/i, '')
