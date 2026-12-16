@@ -32,6 +32,9 @@ test('assistant: يميّز الأوامر السريعة والتحيات وا�
   assert.equal(shouldPreferSearchModel('search blue cut lens prices in Egypt'), true);
   assert.equal(shouldPreferSearchModel('analyze monthly sales and suggest offers'), true);
   assert.equal(shouldPreferSearchModel('حلل السوق وأداء المحل'), true);
+  assert.equal(shouldPreferSearchModel('حلل سوق سمنود'), true);
+  assert.equal(shouldPreferSearchModel('حليلي سوق مصر'), true);
+  assert.equal(shouldPreferSearchModel('حليلي المبيعات'), true);
   assert.equal(shouldPreferSearchModel('حلّيلي سوق مصر'), true);
 });
 

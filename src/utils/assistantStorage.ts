@@ -617,12 +617,20 @@ export function buildAssistantChatPayload(
   messages: Array<{ role: 'user' | 'assistant'; text: string }>;
   memory: string;
 } {
+  const deduped: Array<{ role: 'user' | 'assistant'; text: string }> = [];
+  for (const m of messages) {
+    const cleanText = m.text.trim();
+    if (!cleanText) continue;
+    const prev = deduped[deduped.length - 1];
+    if (prev && prev.role === 'user' && m.role === 'user' && prev.text === cleanText) {
+      continue;
+    }
+    deduped.push({ role: m.role, text: cleanText });
+  }
   const safeLimit = Math.max(1, recentLimit);
-  const splitIdx = Math.max(0, messages.length - safeLimit);
-  const overflowMessages = messages.slice(0, splitIdx);
-  const recentMessages = messages
-    .slice(splitIdx)
-    .map((m) => ({ role: m.role, text: m.text }));
+  const splitIdx = Math.max(0, deduped.length - safeLimit);
+  const overflowMessages = deduped.slice(0, splitIdx);
+  const recentMessages = deduped.slice(splitIdx);
 
   const memory = appendMessagesToMemory(olderMemory, overflowMessages);
   return {

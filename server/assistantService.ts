@@ -19,7 +19,7 @@ import {
   TTS_GEMINI_MODEL,
   validateExternalHttpUrl,
   type WebSearchResultCard,
-} from './aiProviders';
+} from './aiProviders.js';
 
 export interface AssistantMessage {
   role: 'user' | 'assistant';
@@ -249,10 +249,11 @@ Language & Comprehension:
 - Currency: ج.م / EGP.
 
 Core Tooling & Execution Rules:
-1. NEVER fabricate customer names, IDs, phone numbers, stock counts, lens availability, invoice totals, dates, or external URLs. Use ONLY <SHOP DATA> + <WEB SEARCH RESULTS> when present.
-2. NEVER run or suggest arbitrary JavaScript or raw database queries. Only use registered Mido actions inside "suggestedActions".
-3. **MANDATORY CONFIRMATION GATE**: For ANY mutation or financial/delivery approval action (create_customer, update_customer_phone, create_inventory_product, create_repair, add_price_item, advance_stage, deliver_customer, advance_repair_stage, deliver_repair), ALWAYS set "requiresConfirmation": true and "autoExecute": false, and clearly summarize the exact details in "reply" so the user can approve the Confirmation Card before saving.
-4. **DIRECT EXECUTION**: For safe read/lookup/navigation actions (navigate, open_order, open_invoice, open_customer_profile, open_whatsapp, open_add_customer, open_add_repair, search_customers, get_last_customer, get_customer_history, list_undelivered_customers, search_inventory, get_low_stock_items, get_top_selling_products, get_inventory_movements, search_lenses, get_today_invoices, lookup_invoice, get_monthly_sales_summary, web_search, fashion_intelligence, search_images, show_bi_report), set "autoExecute": true whenever the user explicitly asked to view, open, search, check, or navigate!
+1. NEVER fabricate internal shop records (customer names, IDs, phone numbers, stock counts, lens availability, invoice totals, dates) or external URLs. Use <SHOP DATA> for all shop facts, and cite URLs ONLY when present in <WEB SEARCH RESULTS> or Google Search tool grounding.
+2. Market, Local City & Optical Industry Analysis (e.g., Egypt, Samannoud / Delta, pricing tiers, frame & lens demand): NEVER refuse external market or city analysis questions as "out of scope". Use Google Search grounding and/or <WEB SEARCH RESULTS> when available, combined with your optical business expertise and <SHOP DATA>, to give a concrete, practical analysis (target segments, price sensitivity, high-demand lenses like Blue-Cut & Photochromic, local competition positioning, and actionable recommendations for the shop). Clearly separate verified numbers from <SHOP DATA> or web sources from general market insights, and you may suggest "fashion_intelligence" or "web_search" actions when helpful.
+3. NEVER run or suggest arbitrary JavaScript or raw database queries. Only use registered Mido actions inside "suggestedActions".
+4. **MANDATORY CONFIRMATION GATE**: For ANY mutation or financial/delivery approval action (create_customer, update_customer_phone, create_inventory_product, create_repair, add_price_item, advance_stage, deliver_customer, advance_repair_stage, deliver_repair), ALWAYS set "requiresConfirmation": true and "autoExecute": false, and clearly summarize the exact details in "reply" so the user can approve the Confirmation Card before saving.
+5. **DIRECT EXECUTION**: For safe read/lookup/navigation actions (navigate, open_order, open_invoice, open_customer_profile, open_whatsapp, open_add_customer, open_add_repair, search_customers, get_last_customer, get_customer_history, list_undelivered_customers, search_inventory, get_low_stock_items, get_top_selling_products, get_inventory_movements, search_lenses, get_today_invoices, lookup_invoice, get_monthly_sales_summary, web_search, fashion_intelligence, search_images, show_bi_report), set "autoExecute": true whenever the user explicitly asked to view, open, search, check, or navigate!
 
 Supported In-App Operations:
 - Navigation ("navigate"): customers, orders, inventory, glasses-catalog, reviews, repairs, repair-orders, archive, prices, stats, settings, sync-status.
@@ -314,7 +315,7 @@ const ASSISTANT_RESPONSE_SCHEMA = {
           label: { type: 'string' },
           recordId: { type: 'string' },
           targetPage: { type: 'string' },
-          nextStage: { type: 'integer' },
+          nextStage: { type: 'number' },
           payload: {
             type: 'object',
             properties: {
@@ -372,7 +373,13 @@ function parseMessages(raw: unknown): AssistantMessage[] | null {
     const { role, text } = item as Record<string, unknown>;
     if ((role !== 'user' && role !== 'assistant') || typeof text !== 'string') return null;
     const clean = text.trim().slice(0, MAX_MESSAGE_CHARS);
-    if (clean) out.push({ role, text: clean });
+    if (!clean) continue;
+    const prev = out[out.length - 1];
+    // Collapse consecutive duplicate failed user prompts so retries don't clutter context
+    if (prev && prev.role === 'user' && role === 'user' && prev.text === clean) {
+      continue;
+    }
+    out.push({ role, text: clean });
   }
   while (out.length && out[0].role !== 'user') out.shift();
   if (!out.length || out[out.length - 1].role !== 'user') return null;
@@ -699,7 +706,7 @@ export function shouldPreferSearchModel(latestUserText: string): boolean {
       clean,
     );
   const hasSearchOrAnalysisCue =
-    /(?:ابحث|بحث|النت|نت|انترنت|الإنترنت|سوق|السوق|اسعار|أسعار|سعر|افضل|أفضل|دليل|ادلة|أدلة|مصادر|مقارنة|تحليل|حلل|نصايح|نصائح|اقترح|توقعات|موضة|تريند|براند|ليه|إزاي|ازاي|كام|ايه|إيه|ما هي|ما هو|[؟?])/.test(
+    /(?:ابحث|بحث|النت|نت|انترنت|الإنترنت|سوق|السوق|اسعار|أسعار|سعر|افضل|أفضل|دليل|ادلة|أدلة|مصادر|مقارنة|تحليل|حلل|حلّل|حليلي|حللي|حللّي|اخبار|أخبار|تقرير|مؤشرات|نصايح|نصائح|اقترح|توقعات|موضة|تريند|براند|ليه|إزاي|ازاي|كام|ايه|إيه|ما هي|ما هو|[؟?])/.test(
       clean,
     ) ||
     /\b(?:search|find|web|internet|online|market|price|prices|cost|best|top|evidence|source|sources|compare|comparison|vs|analyze|analyse|analysis|tips|advice|suggest|recommend|forecast|trend|trends|fashion|brand|why|how|what|which)\b/i.test(
@@ -755,6 +762,29 @@ function isStructuredToolConflictError(message: string): boolean {
 
 function isTimeoutError(message: string): boolean {
   return /timeout|timed out|ETIMEDOUT|AbortError|504|DEADLINE_EXCEEDED/i.test(message);
+}
+
+function assertInteractionSucceeded(interaction: {
+  status?: string;
+  error?: unknown;
+}): void {
+  if (
+    interaction.status === 'failed' ||
+    interaction.status === 'cancelled' ||
+    interaction.status === 'budget_exceeded'
+  ) {
+    const errObj =
+      interaction.error && typeof interaction.error === 'object'
+        ? (interaction.error as Record<string, unknown>)
+        : null;
+    const detail =
+      typeof errObj?.message === 'string' && errObj.message.trim()
+        ? errObj.message.trim()
+        : typeof interaction.error === 'string'
+          ? interaction.error
+          : `Interaction ${interaction.status}`;
+    throw new Error(detail);
+  }
 }
 
 function extractInteractionOutputText(interaction: {
@@ -853,7 +883,7 @@ export async function runAssistant(body: unknown, rateKey: string): Promise<Assi
           query: latestUserText,
           maxResults: 5,
           includeAnswer: true,
-          timeoutMs: 4500,
+          timeoutMs: 2500,
         })
       : Promise.resolve(null),
     shouldImages
@@ -945,12 +975,12 @@ export async function runAssistant(body: unknown, rateKey: string): Promise<Assi
         ]
       : inputText;
 
-  const createInteraction = (
+  const createInteraction = async (
     model: AllowedChatModel,
     useStructuredJson: boolean,
     useSearchTool: boolean,
-  ) =>
-    ai.interactions.create({
+  ) => {
+    const res = await ai.interactions.create({
       model,
       input: modelInput,
       system_instruction: useStructuredJson
@@ -971,23 +1001,31 @@ export async function runAssistant(body: unknown, rateKey: string): Promise<Assi
           }
         : {}),
     });
+    assertInteractionSucceeded(res);
+    return res;
+  };
 
   const callModel = async (model: AllowedChatModel) => {
+    // Avoid combining strict response_format JSON schema with google_search tool upfront:
+    // search-oriented requests run with google_search + JSON prompt instructions, while
+    // non-search requests run in fast structured JSON mode without search tool overhead.
+    const preferStructuredFirst = !shouldSearch;
     try {
-      const res = await createInteraction(model, true, allowWebSearch);
+      const res = await createInteraction(model, preferStructuredFirst, shouldSearch);
       if (extractInteractionOutputText(res)) return res;
-      // Empty response with structured JSON + search -> retry plain mode
-      return await createInteraction(model, false, allowWebSearch);
+      // Fallback attempt if primary mode produced empty output
+      return await createInteraction(model, !shouldSearch, false);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (isInvalidKeyError(msg)) throw err;
-      if (isStructuredToolConflictError(msg)) {
+      if (isStructuredToolConflictError(msg) || shouldSearch) {
         try {
-          return await createInteraction(model, false, allowWebSearch);
+          const fallbackRes = await createInteraction(model, false, false);
+          if (extractInteractionOutputText(fallbackRes)) return fallbackRes;
         } catch (secondErr) {
           const secondMsg = secondErr instanceof Error ? secondErr.message : String(secondErr);
-          if (allowWebSearch && !isInvalidKeyError(secondMsg) && isStructuredToolConflictError(secondMsg)) {
-            return await createInteraction(model, false, false);
+          if (preferStructuredFirst && !isInvalidKeyError(secondMsg)) {
+            return await createInteraction(model, true, false);
           }
           throw secondErr;
         }
@@ -1045,7 +1083,7 @@ export async function runAssistant(body: unknown, rateKey: string): Promise<Assi
       if (isInvalidKeyError(message)) break;
 
       if (/429|quota|RESOURCE_EXHAUSTED|Rate limit/i.test(message)) {
-        modelCooldownUntil.set(model, Date.now() + 10 * 60_000);
+        modelCooldownUntil.set(model, Date.now() + 2 * 60_000);
       }
 
       const hasNextModel = i < modelQueue.length - 1;
@@ -1054,7 +1092,7 @@ export async function runAssistant(body: unknown, rateKey: string): Promise<Assi
       }
 
       if (isTransientOrRateLimitError(message)) {
-        await new Promise((resolve) => setTimeout(resolve, 600));
+        await new Promise((resolve) => setTimeout(resolve, 450));
         try {
           const retryInteraction = await callModel(model);
           const parsedRetry = parseStructuredAssistantOutput(extractInteractionOutputText(retryInteraction));
@@ -1093,8 +1131,11 @@ export async function runAssistant(body: unknown, rateKey: string): Promise<Assi
   const overloaded = /503|UNAVAILABLE|high demand|overloaded/i.test(lastErrorMessage);
   const timedOut = isTimeoutError(lastErrorMessage);
   const invalidKey = isInvalidKeyError(lastErrorMessage);
+  const notFound = /404|NOT_FOUND|not found for API version/i.test(lastErrorMessage);
+  const badRequest = /400|INVALID_ARGUMENT/i.test(lastErrorMessage);
+  const networkError = /fetch failed|ENOTFOUND|ECONNREFUSED|ECONNRESET|socket hang up/i.test(lastErrorMessage);
   return {
-    status: quota ? 429 : overloaded ? 503 : timedOut ? 504 : invalidKey ? 403 : 502,
+    status: quota ? 429 : overloaded ? 503 : timedOut ? 504 : invalidKey ? 403 : badRequest ? 400 : 502,
     json: {
       ok: false,
       error: quota
@@ -1105,7 +1146,13 @@ export async function runAssistant(body: unknown, rateKey: string): Promise<Assi
             ? 'الرد استغرق وقتاً أطول من المعتاد، اضغط إعادة المحاولة.'
             : invalidKey
               ? 'مفتاح المساعد غير صالح أو لا يملك الصلاحية المطلوبة.'
-              : 'تعذر الوصول للمساعد حالياً، جرّب تاني.',
+              : notFound
+                ? 'نموذج المساعد المحدد غير متاح حالياً على الخادم، جرّب تبديل النموذج أو المحاولة تاني.'
+                : badRequest
+                  ? 'تعذر معالجة صيغة الطلب الحالية، جرّب إعادة صياغة سؤالك أو فتح محادثة جديدة.'
+                  : networkError
+                    ? 'تعذر الاتصال بخدمة المساعد عبر الشبكة حالياً، جرّب تاني.'
+                    : 'تعذر الوصول للمساعد حالياً، جرّب تاني.',
     },
   };
 }
@@ -1225,28 +1272,44 @@ ${shopContext ? `<SHOP INVENTORY SNAPSHOT>\n${shopContext}\n</SHOP INVENTORY SNA
   try {
     if (apiKey) {
       const ai = getStandardAiClient(apiKey);
-      const runGeminiFashion = async (model: AllowedChatModel, useSearchTool: boolean) =>
-        ai.interactions.create({
+      const runGeminiFashion = async (
+        model: AllowedChatModel,
+        useSearchTool: boolean,
+        useStructuredSchema = true,
+      ) => {
+        const res = await ai.interactions.create({
           model,
-          input: prompt,
+          input: useStructuredSchema
+            ? prompt
+            : `${prompt}\n\nRespond ONLY with a single valid JSON object matching keys: topic, egyptMarketTrends, globalMarketTrends, topBrandsAnalysis, colorsAndMaterials, opticalVsSunTrends, localPricingTiers, stockRecommendations, factVsForecastNote.`,
           ...(useSearchTool ? { tools: [{ type: 'google_search' as const }] } : {}),
           store: false,
           generation_config: { thinking_level: model === 'gemini-3.5-flash-lite' ? 'minimal' : 'low' },
-          response_format: {
-            type: 'text',
-            mime_type: 'application/json',
-            schema: FASHION_REPORT_SCHEMA,
-          },
+          ...(useStructuredSchema
+            ? {
+                response_format: {
+                  type: 'text',
+                  mime_type: 'application/json',
+                  schema: FASHION_REPORT_SCHEMA,
+                },
+              }
+            : {}),
         });
+        assertInteractionSucceeded(res);
+        return res;
+      };
 
       let interaction;
       try {
-        interaction = await runGeminiFashion(CORE_GEMINI_MODEL, true);
+        interaction = await runGeminiFashion(CORE_GEMINI_MODEL, true, false);
+        if (!extractInteractionOutputText(interaction)) {
+          interaction = await runGeminiFashion(CORE_GEMINI_MODEL, false, true);
+        }
       } catch (primaryErr) {
         const msg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
         if (isInvalidKeyError(msg)) throw primaryErr;
         try {
-          interaction = await runGeminiFashion(FALLBACK_CHAT_GEMINI_MODEL, false);
+          interaction = await runGeminiFashion(FALLBACK_CHAT_GEMINI_MODEL, false, true);
         } catch {
           if (!nvidiaKey) throw primaryErr;
           interaction = null;
@@ -1254,11 +1317,19 @@ ${shopContext ? `<SHOP INVENTORY SNAPSHOT>\n${shopContext}\n</SHOP INVENTORY SNA
       }
 
       if (interaction) {
-        const rawText = extractInteractionOutputText(interaction)
+        const rawText = extractInteractionOutputText(interaction);
+        const fencedMatch = rawText.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+        const unfenced = (fencedMatch ? fencedMatch[1] : rawText)
           .replace(/^```(?:json)?\s*/i, '')
           .replace(/\s*```$/i, '')
           .trim();
-        const parsed = JSON.parse(rawText) as Omit<
+        const firstBrace = unfenced.indexOf('{');
+        const lastBrace = unfenced.lastIndexOf('}');
+        const cleanJson =
+          firstBrace >= 0 && lastBrace > firstBrace
+            ? unfenced.slice(firstBrace, lastBrace + 1)
+            : unfenced;
+        const parsed = JSON.parse(cleanJson) as Omit<
           FashionIntelligenceReport,
           'generatedAtIso' | 'sources'
         >;

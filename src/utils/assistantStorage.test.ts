@@ -177,6 +177,23 @@ test('assistantStorage: يبني حمولة المحادثة بإرسال آخر
   assert.match(payload.memory, /محتوى 3/);
 });
 
+test('assistantStorage: يدمج رسائل المستخدم المكررة المتتالية عند الفشل وإعادة الإرسال', () => {
+  const payload = buildAssistantChatPayload([
+    { role: 'user', text: 'حلل سوق سمنود' },
+    { role: 'assistant', text: 'إليك التحليل.' },
+    { role: 'user', text: 'حليلي سوق مصر' },
+    { role: 'user', text: 'حليلي سوق مصر' },
+    { role: 'user', text: 'ازيك' },
+    { role: 'user', text: 'ازيك' },
+  ]);
+  assert.deepEqual(payload.messages, [
+    { role: 'user', text: 'حلل سوق سمنود' },
+    { role: 'assistant', text: 'إليك التحليل.' },
+    { role: 'user', text: 'حليلي سوق مصر' },
+    { role: 'user', text: 'ازيك' },
+  ]);
+});
+
 test('assistantStorage: يتجاهل البيانات التالفة بأمان', () => {
   const parsed = parsePersistedAssistantState('{invalid json');
   const empty = createEmptyAssistantThreadState();

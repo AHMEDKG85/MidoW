@@ -169,7 +169,7 @@ export function getStandardAiClient(apiKey: string): GoogleGenAI {
   cachedStandardAi = new GoogleGenAI({
     apiKey,
     httpOptions: {
-      timeout: 45_000,
+      timeout: 24_000,
       retryOptions: { attempts: 1 },
       headers: { 'User-Agent': 'aistudio-build' },
     },
@@ -186,7 +186,7 @@ export function getV1BetaAiClient(apiKey: string): GoogleGenAI {
     apiKey,
     apiVersion: 'v1beta',
     httpOptions: {
-      timeout: 45_000,
+      timeout: 24_000,
       retryOptions: { attempts: 1 },
       headers: { 'User-Agent': 'aistudio-build' },
     },

@@ -962,18 +962,42 @@ async function startServer() {
     (req as Request & { adminRateKey?: string }).adminRateKey || String(req.ip || 'admin');
 
   app.post('/api/assistant/chat', requireOperationsAdmin, async (req: Request, res: Response) => {
-    const result = await runAssistant(req.body, getAdminRateKey(req));
-    res.status(result.status).setHeader('Cache-Control', 'no-store').json(result.json);
+    try {
+      const result = await runAssistant(req.body, getAdminRateKey(req));
+      res.status(result.status).setHeader('Cache-Control', 'no-store').json(result.json);
+    } catch (err) {
+      console.error('[/api/assistant/chat] unexpected error:', err instanceof Error ? err.message : err);
+      res.status(500).setHeader('Cache-Control', 'no-store').json({
+        ok: false,
+        error: 'حدث خطأ غير متوقع في خادم المساعد، جرّب تاني.',
+      });
+    }
   });
 
   app.post('/api/assistant/transcribe', requireOperationsAdmin, async (req: Request, res: Response) => {
-    const result = await transcribeAssistantAudio(req.body, getAdminRateKey(req));
-    res.status(result.status).setHeader('Cache-Control', 'no-store').json(result.json);
+    try {
+      const result = await transcribeAssistantAudio(req.body, getAdminRateKey(req));
+      res.status(result.status).setHeader('Cache-Control', 'no-store').json(result.json);
+    } catch (err) {
+      console.error('[/api/assistant/transcribe] unexpected error:', err instanceof Error ? err.message : err);
+      res.status(500).setHeader('Cache-Control', 'no-store').json({
+        ok: false,
+        error: 'تعذر تحويل الصوت لنص حالياً، جرّب تاني.',
+      });
+    }
   });
 
   app.post('/api/assistant/tts', requireOperationsAdmin, async (req: Request, res: Response) => {
-    const result = await synthesizeAssistantSpeech(req.body, getAdminRateKey(req));
-    res.status(result.status).setHeader('Cache-Control', 'no-store').json(result.json);
+    try {
+      const result = await synthesizeAssistantSpeech(req.body, getAdminRateKey(req));
+      res.status(result.status).setHeader('Cache-Control', 'no-store').json(result.json);
+    } catch (err) {
+      console.error('[/api/assistant/tts] unexpected error:', err instanceof Error ? err.message : err);
+      res.status(500).setHeader('Cache-Control', 'no-store').json({
+        ok: false,
+        error: 'تعذر تشغيل الرد الصوتي حالياً.',
+      });
+    }
   });
 
   app.get('/api/assistant/status', requireOperationsAdmin, (req: Request, res: Response) => {
@@ -982,9 +1006,17 @@ async function startServer() {
   });
 
   app.post('/api/assistant/test', requireOperationsAdmin, async (_req: Request, res: Response) => {
-    const report = await runAiConnectionTests();
-    res.setHeader('Cache-Control', 'no-store');
-    res.json(report);
+    try {
+      const report = await runAiConnectionTests();
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(report);
+    } catch (err) {
+      console.error('[/api/assistant/test] unexpected error:', err instanceof Error ? err.message : err);
+      res.status(500).setHeader('Cache-Control', 'no-store').json({
+        ok: false,
+        error: 'تعذر اختبار الاتصال بالخدمات الذكية.',
+      });
+    }
   });
 
   app.get('/api/assistant/logs', requireOperationsAdmin, (req: Request, res: Response) => {
@@ -994,33 +1026,65 @@ async function startServer() {
   });
 
   app.post('/api/assistant/search', requireOperationsAdmin, async (req: Request, res: Response) => {
-    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
-    const result = await searchWebWithTavily({
-      query: String(body.query || ''),
-      maxResults: typeof body.maxResults === 'number' ? body.maxResults : 6,
-      searchDepth: body.searchDepth === 'advanced' ? 'advanced' : 'basic',
-    });
-    res.status(result.ok || !result.configured ? 200 : 502).setHeader('Cache-Control', 'no-store').json(result);
+    try {
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+      const result = await searchWebWithTavily({
+        query: String(body.query || ''),
+        maxResults: typeof body.maxResults === 'number' ? body.maxResults : 6,
+        searchDepth: body.searchDepth === 'advanced' ? 'advanced' : 'basic',
+      });
+      res.status(result.ok || !result.configured ? 200 : 502).setHeader('Cache-Control', 'no-store').json(result);
+    } catch (err) {
+      console.error('[/api/assistant/search] unexpected error:', err instanceof Error ? err.message : err);
+      res.status(500).setHeader('Cache-Control', 'no-store').json({
+        ok: false,
+        error: 'تعذر إتمام بحث الويب حالياً.',
+      });
+    }
   });
 
   app.post('/api/assistant/extract', requireOperationsAdmin, async (req: Request, res: Response) => {
-    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
-    const preview = await extractWebPageSafely(body.url);
-    res.status(preview.ok ? 200 : 400).setHeader('Cache-Control', 'no-store').json(preview);
+    try {
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+      const preview = await extractWebPageSafely(body.url);
+      res.status(preview.ok ? 200 : 400).setHeader('Cache-Control', 'no-store').json(preview);
+    } catch (err) {
+      console.error('[/api/assistant/extract] unexpected error:', err instanceof Error ? err.message : err);
+      res.status(500).setHeader('Cache-Control', 'no-store').json({
+        ok: false,
+        error: 'تعذر قراءة الصفحة المطلوبة.',
+      });
+    }
   });
 
   app.post('/api/assistant/images', requireOperationsAdmin, async (req: Request, res: Response) => {
-    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
-    const result = await searchEyewearImagesWithPexels({
-      query: String(body.query || ''),
-      perPage: typeof body.perPage === 'number' ? body.perPage : 8,
-    });
-    res.status(result.ok || !result.configured ? 200 : 502).setHeader('Cache-Control', 'no-store').json(result);
+    try {
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+      const result = await searchEyewearImagesWithPexels({
+        query: String(body.query || ''),
+        perPage: typeof body.perPage === 'number' ? body.perPage : 8,
+      });
+      res.status(result.ok || !result.configured ? 200 : 502).setHeader('Cache-Control', 'no-store').json(result);
+    } catch (err) {
+      console.error('[/api/assistant/images] unexpected error:', err instanceof Error ? err.message : err);
+      res.status(500).setHeader('Cache-Control', 'no-store').json({
+        ok: false,
+        error: 'تعذر جلب الصور حالياً.',
+      });
+    }
   });
 
   app.post('/api/assistant/fashion', requireOperationsAdmin, async (req: Request, res: Response) => {
-    const result = await runFashionIntelligence(req.body, getAdminRateKey(req));
-    res.status(result.status).setHeader('Cache-Control', 'no-store').json(result.json);
+    try {
+      const result = await runFashionIntelligence(req.body, getAdminRateKey(req));
+      res.status(result.status).setHeader('Cache-Control', 'no-store').json(result.json);
+    } catch (err) {
+      console.error('[/api/assistant/fashion] unexpected error:', err instanceof Error ? err.message : err);
+      res.status(500).setHeader('Cache-Control', 'no-store').json({
+        ok: false,
+        error: 'تعذر إكمال تقرير موضة النظارات حالياً، جرّب تاني.',
+      });
+    }
   });
 
   app.post('/api/assistant/live-ticket', requireOperationsAdmin, (req: Request, res: Response) => {

@@ -59,85 +59,92 @@ function resolveAction(req: VercelLikeRequest): string {
 }
 
 export default async function handler(req: VercelLikeRequest, res: ServerResponse): Promise<void> {
-  const action = resolveAction(req);
-  const authHeader = String(req.headers.authorization || '').trim();
-  const token = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
-  const check = token ? await verifyStoreFirebaseIdToken(token) : { valid: false };
-  if (!check.valid) {
-    send(res, 401, { ok: false, error: 'يلزم تسجيل الدخول بحساب إدارة المحل المعتمد.' });
-    return;
-  }
-  const rateKey = (check as { uid?: string }).uid || 'admin';
-
-  if (action === 'status' && req.method === 'GET') {
-    send(res, 200, getAiServicesStatus(rateKey));
-    return;
-  }
-
-  if (action === 'logs' && req.method === 'GET') {
-    const rawLimit = typeof req.query?.limit === 'string' ? Number(req.query.limit) : 25;
-    send(res, 200, { ok: true, logs: getAiEventLogs(Number.isFinite(rawLimit) ? rawLimit : 25) });
-    return;
-  }
-
-  if (req.method !== 'POST') {
-    send(res, 405, { ok: false, error: 'Method Not Allowed' });
-    return;
-  }
-
-  let body: Record<string, unknown>;
   try {
-    const parsed = await readJson(req);
-    body = (parsed && typeof parsed === 'object' ? parsed : {}) as Record<string, unknown>;
-  } catch {
-    send(res, 400, { ok: false, error: 'طلب غير صالح.' });
-    return;
-  }
+    const action = resolveAction(req);
+    const authHeader = String(req.headers.authorization || '').trim();
+    const token = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+    const check = token ? await verifyStoreFirebaseIdToken(token) : { valid: false };
+    if (!check.valid) {
+      send(res, 401, { ok: false, error: 'يلزم تسجيل الدخول بحساب إدارة المحل المعتمد.' });
+      return;
+    }
+    const rateKey = (check as { uid?: string }).uid || 'admin';
 
-  if (action === 'test') {
-    const report = await runAiConnectionTests();
-    send(res, 200, report);
-    return;
-  }
+    if (action === 'status' && req.method === 'GET') {
+      send(res, 200, getAiServicesStatus(rateKey));
+      return;
+    }
 
-  if (action === 'search') {
-    const result = await searchWebWithTavily({
-      query: String(body.query || ''),
-      maxResults: typeof body.maxResults === 'number' ? body.maxResults : 6,
-      searchDepth: body.searchDepth === 'advanced' ? 'advanced' : 'basic',
-    });
-    send(res, result.ok || !result.configured ? 200 : 502, result);
-    return;
-  }
+    if (action === 'logs' && req.method === 'GET') {
+      const rawLimit = typeof req.query?.limit === 'string' ? Number(req.query.limit) : 25;
+      send(res, 200, { ok: true, logs: getAiEventLogs(Number.isFinite(rawLimit) ? rawLimit : 25) });
+      return;
+    }
 
-  if (action === 'extract') {
-    const preview = await extractWebPageSafely(body.url);
-    send(res, preview.ok ? 200 : 400, preview);
-    return;
-  }
+    if (req.method !== 'POST') {
+      send(res, 405, { ok: false, error: 'Method Not Allowed' });
+      return;
+    }
 
-  if (action === 'images') {
-    const result = await searchEyewearImagesWithPexels({
-      query: String(body.query || ''),
-      perPage: typeof body.perPage === 'number' ? body.perPage : 8,
-    });
-    send(res, result.ok || !result.configured ? 200 : 502, result);
-    return;
-  }
+    let body: Record<string, unknown>;
+    try {
+      const parsed = await readJson(req);
+      body = (parsed && typeof parsed === 'object' ? parsed : {}) as Record<string, unknown>;
+    } catch {
+      send(res, 400, { ok: false, error: 'طلب غير صالح.' });
+      return;
+    }
 
-  if (action === 'fashion') {
-    const result = await runFashionIntelligence(body, rateKey);
-    send(res, result.status, result.json);
-    return;
-  }
+    if (action === 'test') {
+      const report = await runAiConnectionTests();
+      send(res, 200, report);
+      return;
+    }
 
-  if (action === 'live-ticket') {
-    send(res, 501, {
-      ok: false,
-      error: 'البث الصوتي المباشر يتطلب خادم Node.js الحي (WebSocket). يمكنك استخدام الميكروفون والرد الصوتي مباشرة هنا.',
-    });
-    return;
-  }
+    if (action === 'search') {
+      const result = await searchWebWithTavily({
+        query: String(body.query || ''),
+        maxResults: typeof body.maxResults === 'number' ? body.maxResults : 6,
+        searchDepth: body.searchDepth === 'advanced' ? 'advanced' : 'basic',
+      });
+      send(res, result.ok || !result.configured ? 200 : 502, result);
+      return;
+    }
 
-  send(res, 404, { ok: false, error: 'مسار المساعد غير معروف.' });
+    if (action === 'extract') {
+      const preview = await extractWebPageSafely(body.url);
+      send(res, preview.ok ? 200 : 400, preview);
+      return;
+    }
+
+    if (action === 'images') {
+      const result = await searchEyewearImagesWithPexels({
+        query: String(body.query || ''),
+        perPage: typeof body.perPage === 'number' ? body.perPage : 8,
+      });
+      send(res, result.ok || !result.configured ? 200 : 502, result);
+      return;
+    }
+
+    if (action === 'fashion') {
+      const result = await runFashionIntelligence(body, rateKey);
+      send(res, result.status, result.json);
+      return;
+    }
+
+    if (action === 'live-ticket') {
+      send(res, 501, {
+        ok: false,
+        error: 'البث الصوتي المباشر يتطلب خادم Node.js الحي (WebSocket). يمكنك استخدام الميكروفون والرد الصوتي مباشرة هنا.',
+      });
+      return;
+    }
+
+    send(res, 404, { ok: false, error: 'مسار المساعد غير معروف.' });
+  } catch (err) {
+    console.error('[api/assistant/[action]] unexpected error:', err instanceof Error ? err.message : err);
+    if (!res.writableEnded) {
+      send(res, 500, { ok: false, error: 'حدث خطأ غير متوقع في خادم المساعد، جرّب تاني.' });
+    }
+  }
 }

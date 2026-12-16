@@ -20,7 +20,7 @@ import {
   resolveVoiceName,
   searchEyewearImagesWithPexels,
   searchWebWithTavily,
-} from './aiProviders';
+} from './aiProviders.js';
 
 interface LiveVoiceTicketRecord {
   ticket: string;

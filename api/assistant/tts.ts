@@ -44,20 +44,27 @@ export default async function handler(req: VercelLikeRequest, res: ServerRespons
     send(res, 405, { ok: false, error: 'Method Not Allowed' });
     return;
   }
-  const authHeader = String(req.headers.authorization || '').trim();
-  const token = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
-  const check = token ? await verifyStoreFirebaseIdToken(token) : { valid: false };
-  if (!check.valid) {
-    send(res, 401, { ok: false, error: 'يلزم تسجيل الدخول بحساب إدارة المحل المعتمد.' });
-    return;
-  }
-  let body: unknown;
   try {
-    body = await readJson(req);
-  } catch {
-    send(res, 400, { ok: false, error: 'طلب غير صالح.' });
-    return;
+    const authHeader = String(req.headers.authorization || '').trim();
+    const token = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+    const check = token ? await verifyStoreFirebaseIdToken(token) : { valid: false };
+    if (!check.valid) {
+      send(res, 401, { ok: false, error: 'يلزم تسجيل الدخول بحساب إدارة المحل المعتمد.' });
+      return;
+    }
+    let body: unknown;
+    try {
+      body = await readJson(req);
+    } catch {
+      send(res, 400, { ok: false, error: 'طلب غير صالح.' });
+      return;
+    }
+    const result = await synthesizeAssistantSpeech(body, (check as { uid?: string }).uid || 'admin');
+    send(res, result.status, result.json);
+  } catch (err) {
+    console.error('[api/assistant/tts] unexpected error:', err instanceof Error ? err.message : err);
+    if (!res.writableEnded) {
+      send(res, 500, { ok: false, error: 'تعذر تشغيل الرد الصوتي حالياً.' });
+    }
   }
-  const result = await synthesizeAssistantSpeech(body, (check as { uid?: string }).uid || 'admin');
-  send(res, result.status, result.json);
 }

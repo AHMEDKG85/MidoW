@@ -1583,7 +1583,6 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
     const displayText = text || 'تحليل الصورة المرفقة';
     const lastMsg = messages[messages.length - 1];
     const shouldSkipDuplicateUserBubble =
-      Boolean(opts.isRetry) &&
       !attachedImage &&
       lastMsg?.role === 'user' &&
       lastMsg.text.trim() === displayText;
@@ -1664,7 +1663,9 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
             ? 'استغرق الخادم وقتاً أطول من المعتاد، اضغط إعادة المحاولة.'
             : res.status === 401 || res.status === 403
               ? 'يرجى إعادة تسجيل الدخول ثم المحاولة مرة أخرى.'
-              : 'تعذر الوصول للمساعد حالياً، جرّب تاني.';
+              : res.status === 503
+                ? 'خدمة المساعد غير مفعّلة على الخادم حالياً.'
+                : `تعذر الوصول للمساعد حالياً${res.status ? ` (${res.status})` : ''}، جرّب تاني.`;
         throw new Error(data?.error || fallbackErr);
       }
 
