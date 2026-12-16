@@ -1026,12 +1026,26 @@ export async function runAiConnectionTests(): Promise<{
   } else {
     try {
       const ai = getStandardAiClient(geminiKey);
-      const interaction = await ai.interactions.create({
-        model: chatModel,
-        input: 'Reply with OK only.',
-        store: false,
-        generation_config: { thinking_level: 'low' },
-      });
+      let interaction;
+      try {
+        interaction = await ai.interactions.create({
+          model: chatModel,
+          input: 'Reply with OK only.',
+          store: false,
+          generation_config: {
+            thinking_level: chatModel === 'gemini-3.5-flash-lite' ? 'minimal' : 'low',
+          },
+        });
+      } catch (primaryErr) {
+        const primaryMsg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
+        if (/401|403|API_KEY_INVALID|PERMISSION_DENIED|API key not valid/i.test(primaryMsg)) {
+          throw primaryErr;
+        }
+        interaction = await ai.interactions.create({
+          model: chatModel,
+          input: 'Reply with OK only.',
+        });
+      }
       const text = (interaction.output_text || '').trim();
       const latencyMs = Date.now() - t0;
       const ok = Boolean(text);

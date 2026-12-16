@@ -51,44 +51,54 @@ export default async function handler(
   req: VercelLikeRequest,
   res: ServerResponse
 ): Promise<void> {
-  if (req.method !== 'POST') {
-    res.setHeader('Allow', 'POST');
-    sendJson(res, 405, { ok: false, error: 'Method Not Allowed' });
-    return;
-  }
-
-  let parsedBody: Record<string, unknown> = {};
-  if (req.body && typeof req.body === 'object') {
-    parsedBody = req.body as Record<string, unknown>;
-  } else if (typeof req.body === 'string' && req.body.trim()) {
-    try {
-      parsedBody = JSON.parse(req.body) as Record<string, unknown>;
-    } catch {
-      sendJson(res, 400, { ok: false, error: 'Invalid JSON request body' });
+  try {
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', 'POST');
+      sendJson(res, 405, { ok: false, error: 'Method Not Allowed' });
       return;
     }
-  } else {
-    try {
-      const raw = await readRawBody(req);
-      if (raw.trim()) {
-        parsedBody = JSON.parse(raw) as Record<string, unknown>;
+
+    let parsedBody: Record<string, unknown> = {};
+    if (req.body && typeof req.body === 'object') {
+      parsedBody = req.body as Record<string, unknown>;
+    } else if (typeof req.body === 'string' && req.body.trim()) {
+      try {
+        parsedBody = JSON.parse(req.body) as Record<string, unknown>;
+      } catch {
+        sendJson(res, 400, { ok: false, error: 'Invalid JSON request body' });
+        return;
       }
-    } catch {
-      sendJson(res, 400, { ok: false, error: 'Invalid request body' });
-      return;
+    } else {
+      try {
+        const raw = await readRawBody(req);
+        if (raw.trim()) {
+          parsedBody = JSON.parse(raw) as Record<string, unknown>;
+        }
+      } catch {
+        sendJson(res, 400, { ok: false, error: 'Invalid request body' });
+        return;
+      }
+    }
+
+    const result = await verifyTrackingOrder({
+      trackingCode: parsedBody.trackingCode,
+      pin: parsedBody.pin,
+      clientIp: extractClientIp(req),
+    });
+
+    const retryAfter =
+      !result.body.ok && 'retryAfterSeconds' in result.body
+        ? result.body.retryAfterSeconds
+        : undefined;
+
+    sendJson(res, result.httpStatus, result.body, retryAfter);
+  } catch (err) {
+    console.error('[/api/track/verify] unexpected error:', err instanceof Error ? err.message : err);
+    if (!res.writableEnded) {
+      sendJson(res, 500, {
+        ok: false,
+        error: 'تعذر التحقق من حالة الطلب حالياً.',
+      });
     }
   }
-
-  const result = await verifyTrackingOrder({
-    trackingCode: parsedBody.trackingCode,
-    pin: parsedBody.pin,
-    clientIp: extractClientIp(req),
-  });
-
-  const retryAfter =
-    !result.body.ok && 'retryAfterSeconds' in result.body
-      ? result.body.retryAfterSeconds
-      : undefined;
-
-  sendJson(res, result.httpStatus, result.body, retryAfter);
 }

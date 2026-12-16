@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import {
+  appendUserMessageIfNotDuplicate,
   buildAssistantChatPayload,
   clearAssistantThreadState,
+  collapseConsecutiveDuplicateUserMessages,
   compactAssistantThreadState,
   createEmptyAssistantThreadState,
   getAssistantStorageKey,
@@ -10,6 +12,7 @@ import {
   loadAssistantThreadState,
   MAX_STORED_ASSISTANT_MESSAGES,
   parsePersistedAssistantState,
+  sanitizeUtf16Text,
   saveAssistantThreadState,
   type AssistantThreadState,
   type PersistedChatMessage,
@@ -205,3 +208,49 @@ test('assistantStorage: يتجاهل البيانات التالفة بأمان'
   assert.equal(parsed.olderMemory, empty.olderMemory);
   assert.equal(parsed.title, empty.title);
 });
+
+test('assistantStorage: ينظف الفقاعات المكررة المخزنة سابقاً ويمنع التكرار عند إعادة المحاولة', () => {
+  const legacyRaw = JSON.stringify({
+    messages: [
+      { id: '1', role: 'user', text: 'حليلي سوق مصر' },
+      { id: '2', role: 'user', text: 'حليلي سوق مصر' },
+      { id: '3', role: 'user', text: 'ازيك' },
+      { id: '4', role: 'user', text: 'ازيك' },
+      { id: '5', role: 'user', text: 'ازيك' },
+    ],
+  });
+
+  const loaded = parsePersistedAssistantState(legacyRaw);
+  assert.deepEqual(
+    loaded.messages.map((m) => m.text),
+    ['حليلي سوق مصر', 'ازيك'],
+  );
+
+  const afterRetry = appendUserMessageIfNotDuplicate(
+    loaded.messages,
+    { id: '6', role: 'user', text: 'ازيك' },
+    { isRetry: true },
+  );
+  assert.equal(afterRetry.length, 2);
+
+  const afterDistinct = appendUserMessageIfNotDuplicate(
+    afterRetry,
+    { id: '7', role: 'user', text: 'كم مبيعات النهاردة؟' },
+  );
+  assert.equal(afterDistinct.length, 3);
+  assert.equal(afterDistinct[2].text, 'كم مبيعات النهاردة؟');
+
+  const collapsed = collapseConsecutiveDuplicateUserMessages([
+    { id: 'a', role: 'user', text: 'ازيك' },
+    { id: 'b', role: 'assistant', text: 'أهلاً' },
+    { id: 'c', role: 'user', text: 'ازيك' },
+  ]);
+  assert.equal(collapsed.length, 3);
+});
+
+test('assistantStorage: يصلح الـ UTF-16 surrogates المقطوعة عند القص', () => {
+  const broken = 'مرحبا \uD83D عالم \uDC00!';
+  const cleaned = sanitizeUtf16Text(broken);
+  assert.equal(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(cleaned), false);
+});
+

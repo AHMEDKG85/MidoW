@@ -441,9 +441,9 @@ export const CustomerTrackView: React.FC<CustomerTrackViewProps> = ({
         if (saved) {
           setRemoteFeedback(saved);
         }
-      } else if (trackMeta.ownerId && trackMeta.customerId) {
+      } else if (trackMeta.ownerId && trackMeta.customerId && trackMeta.customerId.trim()) {
         const nowMs = Date.now();
-        const customerIdClean = sanitizeId(trackMeta.customerId);
+        const customerIdClean = trackMeta.customerId.trim().slice(0, 64);
         const customerNameClean = (trackMeta.customerName || data.name || 'عميل').trim().slice(0, 120);
         const adjustmentStatus = payload.needsAdjustment ? 'pending' : 'none';
         const adjustmentDetailsClean = payload.adjustmentDetails ?? '';

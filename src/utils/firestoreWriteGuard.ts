@@ -537,3 +537,16 @@ export async function deleteOwnedEntitySafely(params: {
   }
 }
 
+export function reconcileRekeyedEntityList<T extends { id: string }>(
+  prev: T[],
+  rekeyedMap: Map<string, T>,
+  sortFn: (a: T, b: T) => number
+): T[] {
+  if (rekeyedMap.size === 0) return prev;
+  const map = new Map<string, T>();
+  for (const item of prev) {
+    const next = rekeyedMap.get(item.id) || item;
+    map.set(next.id, next);
+  }
+  return Array.from(map.values()).sort(sortFn);
+}

@@ -56,6 +56,7 @@ const STOREFRONT_PRIMARY_ADMIN_EMAILS = new Set([
   'a3972098@gmail.com',
   'ah429034@gmail.com',
   'ahmeddres66@gmail.com',
+  'm43688481@gmail.com',
   'm64152228@gmail.com',
 ]);
 const STOREFRONT_ALLOWED_HOSTS = new Set([
@@ -364,22 +365,26 @@ async function requireOperationsAdmin(
   res: Response,
   next: NextFunction
 ): Promise<void> {
-  if (hasValidConfiguredSyncSecret(req)) {
-    (req as Request & { adminRateKey?: string }).adminRateKey = `secret:${req.ip || 'admin'}`;
-    next();
-    return;
-  }
-  const idToken = extractBearerToken(req);
-  if (idToken) {
-    const check = await verifyStoreFirebaseIdToken(idToken);
-    if (check.valid) {
-      (req as Request & { adminRateKey?: string }).adminRateKey =
-        check.uid || check.email || String(req.ip || 'admin');
+  try {
+    if (hasValidConfiguredSyncSecret(req)) {
+      (req as Request & { adminRateKey?: string }).adminRateKey = `secret:${req.ip || 'admin'}`;
       next();
       return;
     }
+    const idToken = extractBearerToken(req);
+    if (idToken) {
+      const check = await verifyStoreFirebaseIdToken(idToken);
+      if (check.valid) {
+        (req as Request & { adminRateKey?: string }).adminRateKey =
+          check.uid || check.email || String(req.ip || 'admin');
+        next();
+        return;
+      }
+    }
+    res.status(401).json({ ok: false, error: 'يلزم تسجيل الدخول بحساب إدارة المحل المعتمد.' });
+  } catch (err) {
+    next(err);
   }
-  res.status(401).json({ ok: false, error: 'يلزم تسجيل الدخول بحساب إدارة المحل المعتمد.' });
 }
 
 async function requireStorefrontOrOperationsAdmin(
@@ -387,23 +392,27 @@ async function requireStorefrontOrOperationsAdmin(
   res: Response,
   next: NextFunction
 ): Promise<void> {
-  if (hasValidConfiguredSyncSecret(req)) {
-    next();
-    return;
-  }
-  const idToken = extractBearerToken(req);
-  if (idToken) {
-    const opsCheck = await verifyStoreFirebaseIdToken(idToken);
-    if (opsCheck.valid) {
+  try {
+    if (hasValidConfiguredSyncSecret(req)) {
       next();
       return;
     }
-    if (await verifyStorefrontAdminToken(idToken)) {
-      next();
-      return;
+    const idToken = extractBearerToken(req);
+    if (idToken) {
+      const opsCheck = await verifyStoreFirebaseIdToken(idToken);
+      if (opsCheck.valid) {
+        next();
+        return;
+      }
+      if (await verifyStorefrontAdminToken(idToken)) {
+        next();
+        return;
+      }
     }
+    res.status(401).json({ ok: false, error: 'يلزم تسجيل الدخول بحساب إدارة المحل أو المتجر الموثق.' });
+  } catch (err) {
+    next(err);
   }
-  res.status(401).json({ ok: false, error: 'يلزم تسجيل الدخول بحساب إدارة المحل أو المتجر الموثق.' });
 }
 
 function isDisallowedHost(hostname: string): boolean {
@@ -497,151 +506,170 @@ async function startServer() {
   });
 
   app.post('/api/track/verify', async (req: Request, res: Response) => {
-    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
-    const result = await verifyTrackingOrder({
-      trackingCode: body.trackingCode,
-      pin: body.pin,
-      clientIp: req.ip || req.socket.remoteAddress || 'unknown',
-    });
-    res.setHeader('Cache-Control', 'no-store');
-    if (!result.body.ok && 'retryAfterSeconds' in result.body && result.body.retryAfterSeconds) {
-      res.setHeader('Retry-After', String(result.body.retryAfterSeconds));
+    try {
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+      const result = await verifyTrackingOrder({
+        trackingCode: body.trackingCode,
+        pin: body.pin,
+        clientIp: req.ip || req.socket.remoteAddress || 'unknown',
+      });
+      res.setHeader('Cache-Control', 'no-store');
+      if (!result.body.ok && 'retryAfterSeconds' in result.body && result.body.retryAfterSeconds) {
+        res.setHeader('Retry-After', String(result.body.retryAfterSeconds));
+      }
+      res.status(result.httpStatus).json(result.body);
+    } catch (err) {
+      console.error('[/api/track/verify] unexpected error:', err instanceof Error ? err.message : err);
+      res.status(500).setHeader('Cache-Control', 'no-store').json({
+        ok: false,
+        error: 'تعذر التحقق من حالة الطلب حالياً.',
+      });
     }
-    res.status(result.httpStatus).json(result.body);
   });
 
   // Syncs sanitized tracking records into local/RTDB tracker store AND optionally relays to external Vercel portal URL
   app.post('/api/track/relay-sync', async (req: Request, res: Response) => {
-    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
-    const authHeader = String(req.headers.authorization || '').trim();
-    const secretHeader = String(req.headers['x-mido-sync-secret'] || '').trim();
-    const authCheck = await authorizeTrackingSyncRequest({
-      syncSecretHeader: secretHeader,
-      authorizationHeader: authHeader,
-      allowDevFallback: false,
-    });
+    try {
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+      const authHeader = String(req.headers.authorization || '').trim();
+      const secretHeader = String(req.headers['x-mido-sync-secret'] || '').trim();
+      const authCheck = await authorizeTrackingSyncRequest({
+        syncSecretHeader: secretHeader,
+        authorizationHeader: authHeader,
+        allowDevFallback: false,
+      });
 
-    if (!authCheck.authorized) {
-      res.status(401).json({ ok: false, error: 'يلزم تسجيل الدخول بحساب المتجر لمزامنة طلبات التتبع.' });
-      return;
-    }
-
-    const action = body.action === 'delete' ? 'delete' : 'upsert';
-    const orderList = Array.isArray(body.orders)
-      ? body.orders
-      : 'order' in body && body.order
-        ? [body.order]
-        : [body];
-
-    const localResult =
-      action === 'delete'
-        ? await removeTrackingOrder(body.trackingCode)
-        : await syncTrackingOrders(orderList);
-
-    const rawPortalUrl = String(body.trackingPortalUrl || '').trim();
-    let remoteStatus: { attempted: boolean; ok: boolean; status?: number; error?: string } = {
-      attempted: false,
-      ok: false,
-    };
-
-    if (rawPortalUrl) {
-      try {
-        const parsedPortal = new URL(rawPortalUrl);
-        if (parsedPortal.protocol !== 'https:' || isDisallowedHost(parsedPortal.hostname)) {
-          remoteStatus = {
-            attempted: false,
-            ok: false,
-            error: 'رابط موقع التتبع يجب أن يكون HTTPS عاماً وصالحاً.',
-          };
-        } else {
-          const cleanPath =
-            parsedPortal.pathname === '/' ? '' : parsedPortal.pathname.replace(/\/+$/, '');
-          const endpoint = `${parsedPortal.origin}${cleanPath}/api/track/sync`;
-          const headers: Record<string, string> = {
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-          };
-          if (authHeader) {
-            headers.Authorization = authHeader;
-          }
-          const envSecret = String(process.env.MIDO_SYNC_SECRET || '').trim();
-          if (envSecret) {
-            headers['x-mido-sync-secret'] = envSecret;
-          }
-
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 8000);
-          try {
-            const upstream = await fetch(endpoint, {
-              method: action === 'delete' ? 'DELETE' : 'POST',
-              headers,
-              redirect: 'manual',
-              body: JSON.stringify(
-                action === 'delete'
-                  ? { action: 'delete', trackingCode: body.trackingCode }
-                  : { orders: orderList }
-              ),
-              signal: controller.signal,
-            });
-            if (upstream.ok) {
-              remoteStatus = {
-                attempted: true,
-                ok: true,
-                status: upstream.status,
-              };
-            } else {
-              // If the portal hosts the #track- Firestore app without RTDB write-relay secret,
-              // check its /api/track/health — if it runs on Firestore direct (preview-sandbox), do not surface a bogus 401.
-              let firestoreDirectOk = false;
-              if (upstream.status === 401 || upstream.status === 404 || upstream.status === 503) {
-                try {
-                  const healthResp = await fetch(
-                    `${parsedPortal.origin}${cleanPath}/api/track/health`,
-                    { signal: controller.signal }
-                  );
-                  if (healthResp.ok) {
-                    const healthData = (await healthResp.json().catch(() => ({}))) as {
-                      source?: string;
-                    };
-                    if (healthData?.source && healthData.source !== 'firebase-rtdb') {
-                      firestoreDirectOk = true;
-                    }
-                  }
-                } catch {
-                  // Ignore health probe error and report upstream status below
-                }
-              }
-              remoteStatus = firestoreDirectOk
-                ? {
-                    attempted: true,
-                    ok: true,
-                    status: 200,
-                  }
-                : {
-                    attempted: true,
-                    ok: false,
-                    status: upstream.status,
-                    error: `Remote portal responded (${upstream.status})`,
-                  };
-            }
-          } finally {
-            clearTimeout(timer);
-          }
-        }
-      } catch (err) {
-        remoteStatus = {
-          attempted: true,
+      if (!authCheck.authorized) {
+        res.status(401).setHeader('Cache-Control', 'no-store').json({
           ok: false,
-          error: err instanceof Error ? err.message : 'Failed to reach remote tracking portal',
-        };
+          error: 'يلزم تسجيل الدخول بحساب المتجر لمزامنة طلبات التتبع.',
+        });
+        return;
       }
-    }
 
-    res.setHeader('Cache-Control', 'no-store');
-    res.status(localResult.httpStatus).json({
-      ...localResult.body,
-      remote: remoteStatus,
-    });
+      const action = body.action === 'delete' ? 'delete' : 'upsert';
+      const orderList = Array.isArray(body.orders)
+        ? body.orders
+        : 'order' in body && body.order
+          ? [body.order]
+          : [body];
+
+      const localResult =
+        action === 'delete'
+          ? await removeTrackingOrder(body.trackingCode)
+          : await syncTrackingOrders(orderList);
+
+      const rawPortalUrl = String(body.trackingPortalUrl || '').trim();
+      let remoteStatus: { attempted: boolean; ok: boolean; status?: number; error?: string } = {
+        attempted: false,
+        ok: false,
+      };
+
+      if (rawPortalUrl) {
+        try {
+          const parsedPortal = new URL(rawPortalUrl);
+          if (parsedPortal.protocol !== 'https:' || isDisallowedHost(parsedPortal.hostname)) {
+            remoteStatus = {
+              attempted: false,
+              ok: false,
+              error: 'رابط موقع التتبع يجب أن يكون HTTPS عاماً وصالحاً.',
+            };
+          } else {
+            const cleanPath =
+              parsedPortal.pathname === '/' ? '' : parsedPortal.pathname.replace(/\/+$/, '');
+            const endpoint = `${parsedPortal.origin}${cleanPath}/api/track/sync`;
+            const headers: Record<string, string> = {
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+            };
+            if (authHeader) {
+              headers.Authorization = authHeader;
+            }
+            const envSecret = String(process.env.MIDO_SYNC_SECRET || '').trim();
+            if (envSecret) {
+              headers['x-mido-sync-secret'] = envSecret;
+            }
+
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 8000);
+            try {
+              const upstream = await fetch(endpoint, {
+                method: action === 'delete' ? 'DELETE' : 'POST',
+                headers,
+                redirect: 'manual',
+                body: JSON.stringify(
+                  action === 'delete'
+                    ? { action: 'delete', trackingCode: body.trackingCode }
+                    : { orders: orderList }
+                ),
+                signal: controller.signal,
+              });
+              if (upstream.ok) {
+                remoteStatus = {
+                  attempted: true,
+                  ok: true,
+                  status: upstream.status,
+                };
+              } else {
+                // If the portal hosts the #track- Firestore app without RTDB write-relay secret,
+                // check its /api/track/health — if it runs on Firestore direct (preview-sandbox), do not surface a bogus 401.
+                let firestoreDirectOk = false;
+                if (upstream.status === 401 || upstream.status === 404 || upstream.status === 503) {
+                  try {
+                    const healthResp = await fetch(
+                      `${parsedPortal.origin}${cleanPath}/api/track/health`,
+                      { signal: controller.signal }
+                    );
+                    if (healthResp.ok) {
+                      const healthData = (await healthResp.json().catch(() => ({}))) as {
+                        source?: string;
+                      };
+                      if (healthData?.source && healthData.source !== 'firebase-rtdb') {
+                        firestoreDirectOk = true;
+                      }
+                    }
+                  } catch {
+                    // Ignore health probe error and report upstream status below
+                  }
+                }
+                remoteStatus = firestoreDirectOk
+                  ? {
+                      attempted: true,
+                      ok: true,
+                      status: 200,
+                    }
+                  : {
+                      attempted: true,
+                      ok: false,
+                      status: upstream.status,
+                      error: `Remote portal responded (${upstream.status})`,
+                    };
+              }
+            } finally {
+              clearTimeout(timer);
+            }
+          }
+        } catch (err) {
+          remoteStatus = {
+            attempted: true,
+            ok: false,
+            error: err instanceof Error ? err.message : 'Failed to reach remote tracking portal',
+          };
+        }
+      }
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(localResult.httpStatus).json({
+        ...localResult.body,
+        remote: remoteStatus,
+      });
+    } catch (err) {
+      console.error('[/api/track/relay-sync] unexpected error:', err instanceof Error ? err.message : err);
+      res.status(500).setHeader('Cache-Control', 'no-store').json({
+        ok: false,
+        error: 'تعذر مزامنة طلبات التتبع حالياً.',
+      });
+    }
   });
 
   // Receives automatic checkout notifications from mido-web-site.vercel.app
@@ -1088,17 +1116,25 @@ async function startServer() {
   });
 
   app.post('/api/assistant/live-ticket', requireOperationsAdmin, (req: Request, res: Response) => {
-    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
-    const issued = issueLiveVoiceTicket({
-      rateKey: getAdminRateKey(req),
-      voiceName: body.voiceName,
-      language: body.language,
-      allowWebSearch: body.allowWebSearch !== false,
-      contextSnapshot: typeof body.context === 'string' ? body.context : '',
-      historySummary: typeof body.memory === 'string' ? body.memory : '',
-    });
-    res.setHeader('Cache-Control', 'no-store');
-    res.json({ ok: true, ...issued });
+    try {
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+      const issued = issueLiveVoiceTicket({
+        rateKey: getAdminRateKey(req),
+        voiceName: body.voiceName,
+        language: body.language,
+        allowWebSearch: body.allowWebSearch !== false,
+        contextSnapshot: typeof body.context === 'string' ? body.context : '',
+        historySummary: typeof body.memory === 'string' ? body.memory : '',
+      });
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true, ...issued });
+    } catch (err) {
+      console.error('[/api/assistant/live-ticket] unexpected error:', err instanceof Error ? err.message : err);
+      res.status(500).setHeader('Cache-Control', 'no-store').json({
+        ok: false,
+        error: 'تعذر بدء جلسة الصوت المباشر حالياً.',
+      });
+    }
   });
 
   // Safe GitHub repository inspector & eyewear inventory importer (allows only github.com public repos)
@@ -1335,6 +1371,50 @@ async function startServer() {
         error: err instanceof Error ? err.message : 'تعذر الاتصال بخدمة GitHub حالياً',
       });
     }
+  });
+
+  app.use('/api', (_req: Request, res: Response) => {
+    res.status(404).setHeader('Cache-Control', 'no-store').json({
+      ok: false,
+      error: 'مسار API غير موجود.',
+    });
+  });
+
+  app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) {
+      next(err);
+      return;
+    }
+    const errObj = (err && typeof err === 'object' ? err : {}) as {
+      status?: unknown;
+      statusCode?: unknown;
+      type?: unknown;
+    };
+    const isJsonSyntaxError =
+      err instanceof SyntaxError || errObj.type === 'entity.parse.failed';
+    const isPayloadTooLarge = errObj.type === 'entity.too.large' || errObj.status === 413;
+    const status = isPayloadTooLarge
+      ? 413
+      : isJsonSyntaxError
+        ? 400
+        : typeof errObj.status === 'number' && errObj.status >= 400 && errObj.status < 600
+          ? errObj.status
+          : typeof errObj.statusCode === 'number' && errObj.statusCode >= 400 && errObj.statusCode < 600
+            ? errObj.statusCode
+            : 500;
+
+    if (req.path.startsWith('/api')) {
+      res.status(status).setHeader('Cache-Control', 'no-store').json({
+        ok: false,
+        error: isPayloadTooLarge
+          ? 'حجم البيانات المرسلة أكبر من الحد المسموح.'
+          : isJsonSyntaxError
+            ? 'صيغة JSON غير صالحة.'
+            : 'حدث خطأ غير متوقع في الخادم.',
+      });
+      return;
+    }
+    next(err);
   });
 
   let viteServer: { close: () => Promise<void> } | null = null;

@@ -4,6 +4,7 @@ export const AUTHORIZED_SHOP_ADMIN_EMAILS = [
   'a3972098@gmail.com',
   'ah429034@gmail.com',
   'ahmeddres66@gmail.com',
+  'm43688481@gmail.com',
   'm64152228@gmail.com',
 ] as const;
 

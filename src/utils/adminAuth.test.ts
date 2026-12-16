@@ -14,6 +14,7 @@ describe('adminAuth allowlist & route isolation', () => {
       assert.equal(isAuthorizedAdminEmail(email), true);
       assert.equal(isAuthorizedAdminEmail(`  ${email.toUpperCase()}  `), true);
     }
+    assert.equal(isAuthorizedAdminEmail('m43688481@gmail.com'), true);
     assert.equal(isAuthorizedAdminEmail('customer@gmail.com'), false);
     assert.equal(isAuthorizedAdminEmail(''), false);
     assert.equal(isAuthorizedAdminEmail(null), false);

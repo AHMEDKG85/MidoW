@@ -96,9 +96,60 @@ export function getAssistantPrefsKey(userId?: string | null): string {
   return `${ASSISTANT_PREFS_PREFIX}:${clean || 'local'}`;
 }
 
+export function sanitizeUtf16Text(value: string): string {
+  const wellFormed =
+    typeof (value as string & { toWellFormed?: () => string }).toWellFormed === 'function'
+      ? (value as string & { toWellFormed: () => string }).toWellFormed()
+      : value.replace(
+          /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g,
+          '\uFFFD',
+        );
+  // Remove invalid ASCII control chars except tab, newline, and carriage return
+  return wellFormed.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '');
+}
+
+export function collapseConsecutiveDuplicateUserMessages(
+  messages: ReadonlyArray<PersistedChatMessage>,
+): PersistedChatMessage[] {
+  const out: PersistedChatMessage[] = [];
+  for (const msg of messages) {
+    const prev = out[out.length - 1];
+    if (
+      prev &&
+      prev.role === 'user' &&
+      msg.role === 'user' &&
+      prev.text.trim() === msg.text.trim()
+    ) {
+      continue;
+    }
+    out.push(msg);
+  }
+  return out;
+}
+
+export function appendUserMessageIfNotDuplicate(
+  messages: ReadonlyArray<PersistedChatMessage>,
+  userMessage: PersistedChatMessage,
+  options: { hasAttachment?: boolean; isRetry?: boolean } = {},
+): PersistedChatMessage[] {
+  const cleaned = collapseConsecutiveDuplicateUserMessages(messages);
+  const cleanText = userMessage.text.trim();
+  const last = cleaned[cleaned.length - 1];
+  if (
+    !options.hasAttachment &&
+    last &&
+    last.role === 'user' &&
+    (options.isRetry || last.text.trim() === cleanText) &&
+    last.text.trim() === cleanText
+  ) {
+    return cleaned;
+  }
+  return [...cleaned, userMessage];
+}
+
 function clipText(value: unknown, maxLen: number): string {
   if (typeof value !== 'string') return '';
-  return value.trim().slice(0, maxLen);
+  return sanitizeUtf16Text(value.trim().slice(0, maxLen));
 }
 
 function sanitizeDrafts(raw: unknown): AssistantWhatsappDraft[] | undefined {
@@ -251,7 +302,7 @@ function sanitizeExecutionResults(
 
 function summarizeLine(msg: { role: 'user' | 'assistant'; text: string }): string {
   const speaker = msg.role === 'user' ? 'المستخدم' : 'المساعد';
-  const normalized = msg.text.replace(/\s+/g, ' ').trim().slice(0, 180);
+  const normalized = sanitizeUtf16Text(msg.text.replace(/\s+/g, ' ').trim().slice(0, 180));
   return normalized ? `- ${speaker}: ${normalized}` : '';
 }
 
@@ -275,7 +326,7 @@ export function appendMessagesToMemory(
     const addition = kept.length === 0 ? line.length : line.length + 1;
     if (length + addition > maxChars) {
       if (kept.length === 0) {
-        kept.unshift(line.slice(0, maxChars));
+        kept.unshift(sanitizeUtf16Text(line.slice(0, maxChars)));
       }
       break;
     }
@@ -294,14 +345,17 @@ export function compactAssistantThreadState<T extends AssistantThreadState>(
   state: T,
   maxMessages = MAX_STORED_ASSISTANT_MESSAGES,
 ): T {
+  const dedupedMessages = collapseConsecutiveDuplicateUserMessages(state.messages);
   const safeMax = Math.max(1, maxMessages);
-  if (state.messages.length <= safeMax) {
-    return state;
+  if (dedupedMessages.length <= safeMax) {
+    return dedupedMessages.length === state.messages.length
+      ? state
+      : { ...state, messages: dedupedMessages };
   }
 
-  const dropCount = state.messages.length - safeMax;
-  const dropped = state.messages.slice(0, dropCount);
-  const kept = state.messages.slice(dropCount);
+  const dropCount = dedupedMessages.length - safeMax;
+  const dropped = dedupedMessages.slice(0, dropCount);
+  const kept = dedupedMessages.slice(dropCount);
   const keptTokens = new Set<string>(kept.map((m) => m.id));
   for (let idx = 0; idx < kept.length; idx++) {
     keptTokens.add(String(idx + dropCount));
@@ -331,7 +385,7 @@ export function compactAssistantThreadState<T extends AssistantThreadState>(
 
 function parseThreadObject(raw: Record<string, unknown>, fallbackId?: string): AssistantThreadRecord {
   const rawMessages = Array.isArray(raw.messages) ? raw.messages : [];
-  const messages: PersistedChatMessage[] = [];
+  const rawParsedMessages: PersistedChatMessage[] = [];
   for (let i = 0; i < rawMessages.length; i++) {
     const item = rawMessages[i];
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
@@ -344,7 +398,7 @@ function parseThreadObject(raw: Record<string, unknown>, fallbackId?: string): A
     const actions = sanitizeActions(m.suggestedActions);
     const sources = sanitizeSources(m.sources);
     const searchQueries = sanitizeSearchQueries(m.searchQueries);
-    messages.push({
+    rawParsedMessages.push({
       id,
       role,
       text,
@@ -358,10 +412,11 @@ function parseThreadObject(raw: Record<string, unknown>, fallbackId?: string): A
     });
   }
 
+  const messages = collapseConsecutiveDuplicateUserMessages(rawParsedMessages);
   const firstUser = messages.find((m) => m.role === 'user')?.text;
   const title =
     clipText(raw.title, 70) ||
-    (firstUser ? firstUser.slice(0, 42) : 'محادثة جديدة');
+    (firstUser ? sanitizeUtf16Text(firstUser.slice(0, 42)) : 'محادثة جديدة');
 
   return compactAssistantThreadState({
     id: clipText(raw.id, 80) || fallbackId || createAssistantThreadId(),

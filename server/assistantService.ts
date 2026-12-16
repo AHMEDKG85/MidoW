@@ -365,6 +365,17 @@ const ASSISTANT_RESPONSE_SCHEMA = {
   required: ['reply', 'whatsappDrafts', 'suggestedActions'],
 };
 
+function sanitizeUtf16Text(value: string): string {
+  const wellFormed =
+    typeof (value as string & { toWellFormed?: () => string }).toWellFormed === 'function'
+      ? (value as string & { toWellFormed: () => string }).toWellFormed()
+      : value.replace(
+          /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g,
+          '\uFFFD',
+        );
+  return wellFormed.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '');
+}
+
 function parseMessages(raw: unknown): AssistantMessage[] | null {
   if (!Array.isArray(raw) || raw.length === 0) return null;
   const out: AssistantMessage[] = [];
@@ -372,7 +383,7 @@ function parseMessages(raw: unknown): AssistantMessage[] | null {
     if (!item || typeof item !== 'object') return null;
     const { role, text } = item as Record<string, unknown>;
     if ((role !== 'user' && role !== 'assistant') || typeof text !== 'string') return null;
-    const clean = text.trim().slice(0, MAX_MESSAGE_CHARS);
+    const clean = sanitizeUtf16Text(text.trim().slice(0, MAX_MESSAGE_CHARS));
     if (!clean) continue;
     const prev = out[out.length - 1];
     // Collapse consecutive duplicate failed user prompts so retries don't clutter context
@@ -397,7 +408,13 @@ function parseAttachments(raw: unknown): AssistantImageAttachment[] {
     const base64 = String(rec.dataBase64 || '')
       .replace(/^data:[^;]+;base64,/i, '')
       .replace(/\s+/g, '');
-    if (!base64 || Math.floor((base64.length * 3) / 4) > MAX_IMAGE_BYTES) continue;
+    if (
+      !base64 ||
+      !/^[A-Za-z0-9+/=]+$/.test(base64) ||
+      Math.floor((base64.length * 3) / 4) > MAX_IMAGE_BYTES
+    ) {
+      continue;
+    }
     out.push({ mimeType: mimeType === 'image/jpg' ? 'image/jpeg' : mimeType, dataBase64: base64 });
   }
   return out;
@@ -726,47 +743,117 @@ export function shouldFetchImageGallery(latestUserText: string): boolean {
 
 export function parseAssistantMemory(raw: unknown): string {
   if (typeof raw !== 'string') return '';
-  return raw.trim().slice(0, MAX_MEMORY_CHARS);
+  return sanitizeUtf16Text(raw.trim().slice(0, MAX_MEMORY_CHARS));
 }
 
 export function buildInteractionInput(messages: AssistantMessage[], memory?: string): string {
   const cleanMemory = parseAssistantMemory(memory);
   const memoryPrefix = cleanMemory ? `ملخص من محادثات سابقة:\n${cleanMemory}\n\n` : '';
   if (messages.length === 1) {
-    return `${memoryPrefix}${memoryPrefix ? `الطلب الحالي:\n${messages[0].text}` : messages[0].text}`;
+    return sanitizeUtf16Text(
+      `${memoryPrefix}${memoryPrefix ? `الطلب الحالي:\n${messages[0].text}` : messages[0].text}`,
+    );
   }
   const history = messages
     .slice(0, -1)
     .map((m) => `${m.role === 'assistant' ? 'المساعد' : 'المستخدم'}: ${m.text}`)
     .join('\n\n');
   const latest = messages[messages.length - 1].text;
-  return `${memoryPrefix}سجل المحادثة السابق:\n${history}\n\nالطلب الحالي:\n${latest}`;
+  return sanitizeUtf16Text(`${memoryPrefix}سجل المحادثة السابق:\n${history}\n\nالطلب الحالي:\n${latest}`);
 }
 
-function isTransientOrRateLimitError(message: string): boolean {
+interface AiErrorInfo {
+  statusCode?: number;
+  code: string;
+  message: string;
+  combined: string;
+}
+
+function describeAiError(err: unknown): AiErrorInfo {
+  if (err && typeof err === 'object') {
+    const rec = err as {
+      statusCode?: unknown;
+      status?: unknown;
+      message?: unknown;
+      error?: { code?: unknown; message?: unknown };
+      data$?: { error?: { code?: unknown; message?: unknown } };
+      body?: unknown;
+    };
+    const rawStatus =
+      typeof rec.statusCode === 'number'
+        ? rec.statusCode
+        : typeof rec.status === 'number'
+          ? rec.status
+          : undefined;
+    const code = String(rec.error?.code || rec.data$?.error?.code || '').trim();
+    const message = String(rec.message || rec.error?.message || '').trim() || String(err);
+    const bodyText = typeof rec.body === 'string' ? rec.body.slice(0, 320) : '';
+    const combined = [rawStatus ? `HTTP ${rawStatus}` : '', code, message, bodyText]
+      .filter(Boolean)
+      .join(' | ');
+    return {
+      ...(rawStatus ? { statusCode: rawStatus } : {}),
+      code,
+      message,
+      combined,
+    };
+  }
+  const message = String(err || 'Unknown AI error');
+  return { code: '', message, combined: message };
+}
+
+function normalizeAiErrorInfo(errOrMsg: AiErrorInfo | string): AiErrorInfo {
+  return typeof errOrMsg === 'string'
+    ? { code: '', message: errOrMsg, combined: errOrMsg }
+    : errOrMsg;
+}
+
+function isTransientOrRateLimitError(errOrMsg: AiErrorInfo | string): boolean {
+  const info = normalizeAiErrorInfo(errOrMsg);
+  if (
+    info.statusCode === 429 ||
+    info.statusCode === 500 ||
+    info.statusCode === 502 ||
+    info.statusCode === 503 ||
+    info.statusCode === 504
+  ) {
+    return true;
+  }
   return /429|500|502|503|504|UNAVAILABLE|RESOURCE_EXHAUSTED|high demand|overloaded|Rate limit|quota|ECONNRESET|ETIMEDOUT|fetch failed|timeout|AbortError/i.test(
-    message,
+    info.combined,
   );
 }
 
-function isInvalidKeyError(message: string): boolean {
-  return /401|403|API_KEY_INVALID|PERMISSION_DENIED|API key not valid/i.test(message);
+function isInvalidKeyError(errOrMsg: AiErrorInfo | string): boolean {
+  const info = normalizeAiErrorInfo(errOrMsg);
+  if (info.statusCode === 401 || info.statusCode === 403) return true;
+  return /401|403|API_KEY_INVALID|API_KEY_SERVICE_BLOCKED|PERMISSION_DENIED|API key not valid|API key expired|INVALID_API_KEY/i.test(
+    info.combined,
+  );
 }
 
-function isStructuredToolConflictError(message: string): boolean {
+function isFormatOrConfigRecoverableError(errOrMsg: AiErrorInfo | string): boolean {
+  const info = normalizeAiErrorInfo(errOrMsg);
+  if (isInvalidKeyError(info)) return false;
+  if (info.statusCode === 400 || info.statusCode === 501) return true;
   return (
-    /400|INVALID_ARGUMENT|FAILED_PRECONDITION|UNIMPLEMENTED/i.test(message) ||
-    /response_format|mime_type|schema|json|tools|google_search|structured/i.test(message)
+    /400|INVALID_ARGUMENT|FAILED_PRECONDITION|UNIMPLEMENTED/i.test(info.combined) ||
+    /response_format|mime_type|schema|json|tools|google_search|structured|thinking_level|generation_config|store|system_instruction/i.test(
+      info.combined,
+    )
   );
 }
 
-function isTimeoutError(message: string): boolean {
-  return /timeout|timed out|ETIMEDOUT|AbortError|504|DEADLINE_EXCEEDED/i.test(message);
+function isTimeoutError(errOrMsg: AiErrorInfo | string): boolean {
+  const info = normalizeAiErrorInfo(errOrMsg);
+  if (info.statusCode === 504) return true;
+  return /timeout|timed out|ETIMEDOUT|AbortError|504|DEADLINE_EXCEEDED/i.test(info.combined);
 }
 
 function assertInteractionSucceeded(interaction: {
   status?: string;
   error?: unknown;
+  errors?: Array<{ code?: string; message?: string }>;
 }): void {
   if (
     interaction.status === 'failed' ||
@@ -777,12 +864,12 @@ function assertInteractionSucceeded(interaction: {
       interaction.error && typeof interaction.error === 'object'
         ? (interaction.error as Record<string, unknown>)
         : null;
+    const firstListed = Array.isArray(interaction.errors) ? interaction.errors[0] : undefined;
     const detail =
-      typeof errObj?.message === 'string' && errObj.message.trim()
-        ? errObj.message.trim()
-        : typeof interaction.error === 'string'
-          ? interaction.error
-          : `Interaction ${interaction.status}`;
+      (typeof errObj?.message === 'string' && errObj.message.trim()) ||
+      (typeof firstListed?.message === 'string' && firstListed.message.trim()) ||
+      (typeof interaction.error === 'string' && interaction.error.trim()) ||
+      `Interaction ${interaction.status}`;
     throw new Error(detail);
   }
 }
@@ -832,10 +919,28 @@ function mergeSources(tavilyCards: WebSearchResultCard[], geminiSources: Assista
   return Array.from(map.values()).slice(0, 10);
 }
 
-export async function runAssistant(body: unknown, rateKey: string): Promise<AssistantResult> {
+export interface RunAssistantDeps {
+  aiClient?: {
+    interactions: {
+      create: (params: Record<string, unknown>) => Promise<{
+        status?: string;
+        error?: unknown;
+        errors?: Array<{ code?: string; message?: string }>;
+        output_text?: string | null;
+        steps?: unknown;
+      }>;
+    };
+  };
+}
+
+export async function runAssistant(
+  body: unknown,
+  rateKey: string,
+  deps?: RunAssistantDeps,
+): Promise<AssistantResult> {
   const apiKey = resolveGeminiApiKey();
   const nvidiaKey = resolveNvidiaApiKey();
-  if (!apiKey && !nvidiaKey) {
+  if (!apiKey && !nvidiaKey && !deps?.aiClient) {
     return {
       status: 503,
       json: { ok: false, error: 'خدمة المساعد الذكي غير مفعّلة على الخادم حالياً.' },
@@ -866,7 +971,10 @@ export async function runAssistant(body: unknown, rateKey: string): Promise<Assi
     };
   }
 
-  const context = typeof obj.context === 'string' ? obj.context.slice(0, MAX_CONTEXT_CHARS) : '';
+  const context =
+    typeof obj.context === 'string'
+      ? sanitizeUtf16Text(obj.context.slice(0, MAX_CONTEXT_CHARS))
+      : '';
   const memory = parseAssistantMemory(obj.memory);
   const attachments = parseAttachments(obj.attachments);
   const allowWebSearch = obj.allowWebSearch !== false;
@@ -893,12 +1001,14 @@ export async function runAssistant(body: unknown, rateKey: string): Promise<Assi
 
   const tavilyContextBlock =
     tavilyRes && tavilyRes.ok && tavilyRes.results.length > 0
-      ? `\n\n<WEB SEARCH RESULTS (Tavily Verified Sources)>\n${tavilyRes.results
-          .map(
-            (r, idx) =>
-              `${idx + 1}. [${r.title}](${r.url}) (${r.siteName}${r.publishedDate ? ` — ${r.publishedDate}` : ''}): ${r.snippet}`,
-          )
-          .join('\n')}\n</WEB SEARCH RESULTS>`
+      ? sanitizeUtf16Text(
+          `\n\n<WEB SEARCH RESULTS (Tavily Verified Sources)>\n${tavilyRes.results
+            .map(
+              (r, idx) =>
+                `${idx + 1}. [${r.title}](${r.url}) (${r.siteName}${r.publishedDate ? ` — ${r.publishedDate}` : ''}): ${r.snippet}`,
+            )
+            .join('\n')}\n</WEB SEARCH RESULTS>`,
+        )
       : '';
 
   const langHint =
@@ -908,9 +1018,9 @@ export async function runAssistant(body: unknown, rateKey: string): Promise<Assi
         ? '\nUser preference: Prefer English replies unless asked in Arabic.'
         : '';
 
-  const systemInstruction = `${SYSTEM_PROMPT}${langHint}${
-    context ? `\n\n<SHOP DATA>\n${context}\n</SHOP DATA>` : ''
-  }${tavilyContextBlock}`;
+  const systemInstruction = sanitizeUtf16Text(
+    `${SYSTEM_PROMPT}${langHint}${context ? `\n\n<SHOP DATA>\n${context}\n</SHOP DATA>` : ''}${tavilyContextBlock}`,
+  );
 
   const inputText = buildInteractionInput(messages, memory);
 
@@ -949,7 +1059,7 @@ export async function runAssistant(body: unknown, rateKey: string): Promise<Assi
     };
   };
 
-  if (!apiKey && nvidiaKey) {
+  if (!apiKey && nvidiaKey && !deps?.aiClient) {
     const nvAttempt = await runNvidiaFallback();
     if (nvAttempt.ok) return nvAttempt.result;
     return {
@@ -958,7 +1068,17 @@ export async function runAssistant(body: unknown, rateKey: string): Promise<Assi
     };
   }
 
-  const ai = getStandardAiClient(apiKey);
+  const ai = (deps?.aiClient ?? getStandardAiClient(apiKey)) as unknown as {
+    interactions: {
+      create: (params: Record<string, unknown>) => Promise<{
+        status?: string;
+        error?: unknown;
+        errors?: Array<{ code?: string; message?: string }>;
+        output_text?: string | null;
+        steps?: unknown;
+      }>;
+    };
+  };
   const primaryModel: AllowedChatModel = resolveChatModel(obj.model);
   const secondaryModel: AllowedChatModel =
     primaryModel === CORE_GEMINI_MODEL ? FALLBACK_CHAT_GEMINI_MODEL : CORE_GEMINI_MODEL;
@@ -975,23 +1095,37 @@ export async function runAssistant(body: unknown, rateKey: string): Promise<Assi
         ]
       : inputText;
 
-  const createInteraction = async (
-    model: AllowedChatModel,
-    useStructuredJson: boolean,
-    useSearchTool: boolean,
-  ) => {
-    const res = await ai.interactions.create({
+  interface InteractionAttempt {
+    useStructuredJson: boolean;
+    useSearchTool: boolean;
+    includeGenerationConfig: boolean;
+    includeStoreFalse: boolean;
+    mergeSystemIntoInput?: boolean;
+  }
+
+  const createInteraction = async (model: AllowedChatModel, attempt: InteractionAttempt) => {
+    const instructionText = attempt.useStructuredJson
+      ? systemInstruction
+      : `${systemInstruction}\n\nRespond with a valid JSON object containing "reply", "whatsappDrafts", and "suggestedActions", or a clear direct reply if JSON cannot be formatted.`;
+
+    const resolvedInput = attempt.mergeSystemIntoInput
+      ? sanitizeUtf16Text(`${instructionText}\n\n---\n${inputText}`)
+      : modelInput;
+
+    const payload: Record<string, unknown> = {
       model,
-      input: modelInput,
-      system_instruction: useStructuredJson
-        ? systemInstruction
-        : `${systemInstruction}\n\nRespond with a valid JSON object containing "reply", "whatsappDrafts", and "suggestedActions", or a clear direct reply if JSON cannot be formatted.`,
-      ...(useSearchTool ? { tools: [{ type: 'google_search' as const }] } : {}),
-      store: false,
-      generation_config: {
-        thinking_level: model === 'gemini-3.5-flash-lite' ? 'minimal' : 'low',
-      },
-      ...(useStructuredJson
+      input: resolvedInput,
+      ...(!attempt.mergeSystemIntoInput ? { system_instruction: instructionText } : {}),
+      ...(attempt.useSearchTool ? { tools: [{ type: 'google_search' as const }] } : {}),
+      ...(attempt.includeStoreFalse ? { store: false } : {}),
+      ...(attempt.includeGenerationConfig
+        ? {
+            generation_config: {
+              thinking_level: model === 'gemini-3.5-flash-lite' ? 'minimal' : 'low',
+            },
+          }
+        : {}),
+      ...(attempt.useStructuredJson
         ? {
             response_format: {
               type: 'text',
@@ -1000,38 +1134,78 @@ export async function runAssistant(body: unknown, rateKey: string): Promise<Assi
             },
           }
         : {}),
-    });
+    };
+
+    const res = await ai.interactions.create(payload);
     assertInteractionSucceeded(res);
     return res;
   };
 
   const callModel = async (model: AllowedChatModel) => {
-    // Avoid combining strict response_format JSON schema with google_search tool upfront:
-    // search-oriented requests run with google_search + JSON prompt instructions, while
-    // non-search requests run in fast structured JSON mode without search tool overhead.
-    const preferStructuredFirst = !shouldSearch;
-    try {
-      const res = await createInteraction(model, preferStructuredFirst, shouldSearch);
-      if (extractInteractionOutputText(res)) return res;
-      // Fallback attempt if primary mode produced empty output
-      return await createInteraction(model, !shouldSearch, false);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (isInvalidKeyError(msg)) throw err;
-      if (isStructuredToolConflictError(msg) || shouldSearch) {
-        try {
-          const fallbackRes = await createInteraction(model, false, false);
-          if (extractInteractionOutputText(fallbackRes)) return fallbackRes;
-        } catch (secondErr) {
-          const secondMsg = secondErr instanceof Error ? secondErr.message : String(secondErr);
-          if (preferStructuredFirst && !isInvalidKeyError(secondMsg)) {
-            return await createInteraction(model, true, false);
+    // Progressive degradation ladder: start with preferred search/structured mode,
+    // and on any format/400/config/empty response cleanly step down without ever looping back.
+    const attempts: InteractionAttempt[] = [
+      shouldSearch
+        ? {
+            useStructuredJson: false,
+            useSearchTool: true,
+            includeGenerationConfig: true,
+            includeStoreFalse: true,
           }
-          throw secondErr;
+        : {
+            useStructuredJson: true,
+            useSearchTool: false,
+            includeGenerationConfig: true,
+            includeStoreFalse: true,
+          },
+      {
+        useStructuredJson: false,
+        useSearchTool: false,
+        includeGenerationConfig: true,
+        includeStoreFalse: true,
+      },
+      {
+        useStructuredJson: false,
+        useSearchTool: false,
+        includeGenerationConfig: false,
+        includeStoreFalse: false,
+      },
+      {
+        useStructuredJson: false,
+        useSearchTool: false,
+        includeGenerationConfig: false,
+        includeStoreFalse: false,
+        mergeSystemIntoInput: true,
+      },
+    ];
+
+    let lastRes: Awaited<ReturnType<typeof createInteraction>> | null = null;
+    let lastErr: unknown = null;
+
+    for (let idx = 0; idx < attempts.length; idx++) {
+      try {
+        const res = await createInteraction(model, attempts[idx]);
+        lastRes = res;
+        if (extractInteractionOutputText(res)) {
+          return res;
         }
+        recordAiEvent('warn', 'core', `Model ${model} attempt #${idx + 1} returned empty text.`);
+      } catch (err) {
+        lastErr = err;
+        const info = describeAiError(err);
+        if (isInvalidKeyError(info) || !isFormatOrConfigRecoverableError(info)) {
+          throw err;
+        }
+        recordAiEvent(
+          'warn',
+          'core',
+          `Model ${model} attempt #${idx + 1} fallback (${info.combined})`,
+        );
       }
-      throw err;
     }
+
+    if (lastRes) return lastRes;
+    throw lastErr instanceof Error ? lastErr : new Error(String(lastErr || 'Model interaction failed'));
   };
 
   const baseQueue: AllowedChatModel[] =
@@ -1040,7 +1214,7 @@ export async function runAssistant(body: unknown, rateKey: string): Promise<Assi
   const activeQueue = baseQueue.filter((m) => (modelCooldownUntil.get(m) ?? 0) <= now);
   const modelQueue = activeQueue.length > 0 ? activeQueue : baseQueue;
 
-  let lastErrorMessage = '';
+  let lastErrorInfo: AiErrorInfo = { code: '', message: '', combined: '' };
   for (let i = 0; i < modelQueue.length; i++) {
     const model = modelQueue[i];
     try {
@@ -1076,13 +1250,13 @@ export async function runAssistant(body: unknown, rateKey: string): Promise<Assi
         },
       };
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      lastErrorMessage = message;
-      recordAiEvent('error', 'core', `Model ${model} error: ${message}`);
+      const info = describeAiError(err);
+      lastErrorInfo = info;
+      recordAiEvent('error', 'core', `Model ${model} error: ${info.combined}`);
 
-      if (isInvalidKeyError(message)) break;
+      if (isInvalidKeyError(info)) break;
 
-      if (/429|quota|RESOURCE_EXHAUSTED|Rate limit/i.test(message)) {
+      if (info.statusCode === 429 || /429|quota|RESOURCE_EXHAUSTED|Rate limit/i.test(info.combined)) {
         modelCooldownUntil.set(model, Date.now() + 2 * 60_000);
       }
 
@@ -1091,7 +1265,7 @@ export async function runAssistant(body: unknown, rateKey: string): Promise<Assi
         continue;
       }
 
-      if (isTransientOrRateLimitError(message)) {
+      if (isTransientOrRateLimitError(info)) {
         await new Promise((resolve) => setTimeout(resolve, 450));
         try {
           const retryInteraction = await callModel(model);
@@ -1114,8 +1288,8 @@ export async function runAssistant(body: unknown, rateKey: string): Promise<Assi
             };
           }
         } catch (retryErr) {
-          lastErrorMessage = retryErr instanceof Error ? retryErr.message : String(retryErr);
-          recordAiEvent('error', 'core', `Retry on ${model} failed: ${lastErrorMessage}`);
+          lastErrorInfo = describeAiError(retryErr);
+          recordAiEvent('error', 'core', `Retry on ${model} failed: ${lastErrorInfo.combined}`);
         }
       }
       break;
@@ -1127,13 +1301,22 @@ export async function runAssistant(body: unknown, rateKey: string): Promise<Assi
     if (nvAttempt.ok) return nvAttempt.result;
   }
 
-  const quota = /429|quota|RESOURCE_EXHAUSTED|Rate limit/i.test(lastErrorMessage);
-  const overloaded = /503|UNAVAILABLE|high demand|overloaded/i.test(lastErrorMessage);
-  const timedOut = isTimeoutError(lastErrorMessage);
-  const invalidKey = isInvalidKeyError(lastErrorMessage);
-  const notFound = /404|NOT_FOUND|not found for API version/i.test(lastErrorMessage);
-  const badRequest = /400|INVALID_ARGUMENT/i.test(lastErrorMessage);
-  const networkError = /fetch failed|ENOTFOUND|ECONNREFUSED|ECONNRESET|socket hang up/i.test(lastErrorMessage);
+  const quota =
+    lastErrorInfo.statusCode === 429 ||
+    /429|quota|RESOURCE_EXHAUSTED|Rate limit/i.test(lastErrorInfo.combined);
+  const overloaded =
+    lastErrorInfo.statusCode === 503 ||
+    /503|UNAVAILABLE|high demand|overloaded/i.test(lastErrorInfo.combined);
+  const timedOut = isTimeoutError(lastErrorInfo);
+  const invalidKey = isInvalidKeyError(lastErrorInfo);
+  const notFound =
+    lastErrorInfo.statusCode === 404 ||
+    /404|NOT_FOUND|not found for API version/i.test(lastErrorInfo.combined);
+  const badRequest =
+    lastErrorInfo.statusCode === 400 || /400|INVALID_ARGUMENT/i.test(lastErrorInfo.combined);
+  const networkError = /fetch failed|ENOTFOUND|ECONNREFUSED|ECONNRESET|socket hang up/i.test(
+    lastErrorInfo.combined,
+  );
   return {
     status: quota ? 429 : overloaded ? 503 : timedOut ? 504 : invalidKey ? 403 : badRequest ? 400 : 502,
     json: {
@@ -1261,13 +1444,15 @@ export async function runFashionIntelligence(
           .join('\n')
       : 'No external Tavily snippets available; use Google Search tool directly and clearly label analytical forecasts.';
 
-  const prompt = `Analyze the eyewear & optical fashion market in ${lang === 'en' ? 'English' : 'Egyptian Arabic'} for: "${topic}".
+  const cleanTopic = sanitizeUtf16Text(topic);
+  const cleanShopContext = sanitizeUtf16Text(shopContext);
+  const prompt = sanitizeUtf16Text(`Analyze the eyewear & optical fashion market in ${lang === 'en' ? 'English' : 'Egyptian Arabic'} for: "${cleanTopic}".
 Focus on key brands (Ray-Ban, Oakley, Gucci, Prada, Cartier, Dior, Tom Ford, Vogue Eyewear, Versace, Emporio Armani) + shop inventory positioning.
 CRITICAL INTEGRITY RULES:
 - Strictly separate verified sourced facts (only from search snippets/citations, never invent prices or claim product authenticity) from market analysis/recommendations.
 - If exact official retail pricing in Egypt is not present in verified sources, state that local dealer pricing varies by tier rather than guessing an official MSRP.
 <SEARCH EVIDENCE>\n${evidenceBlock}\n</SEARCH EVIDENCE>
-${shopContext ? `<SHOP INVENTORY SNAPSHOT>\n${shopContext}\n</SHOP INVENTORY SNAPSHOT>` : ''}`;
+${cleanShopContext ? `<SHOP INVENTORY SNAPSHOT>\n${cleanShopContext}\n</SHOP INVENTORY SNAPSHOT>` : ''}`);
 
   try {
     if (apiKey) {
@@ -1276,16 +1461,24 @@ ${shopContext ? `<SHOP INVENTORY SNAPSHOT>\n${shopContext}\n</SHOP INVENTORY SNA
         model: AllowedChatModel,
         useSearchTool: boolean,
         useStructuredSchema = true,
+        minimal = false,
       ) => {
         const res = await ai.interactions.create({
           model,
-          input: useStructuredSchema
-            ? prompt
-            : `${prompt}\n\nRespond ONLY with a single valid JSON object matching keys: topic, egyptMarketTrends, globalMarketTrends, topBrandsAnalysis, colorsAndMaterials, opticalVsSunTrends, localPricingTiers, stockRecommendations, factVsForecastNote.`,
-          ...(useSearchTool ? { tools: [{ type: 'google_search' as const }] } : {}),
-          store: false,
-          generation_config: { thinking_level: model === 'gemini-3.5-flash-lite' ? 'minimal' : 'low' },
-          ...(useStructuredSchema
+          input:
+            useStructuredSchema && !minimal
+              ? prompt
+              : `${prompt}\n\nRespond ONLY with a single valid JSON object matching keys: topic, egyptMarketTrends, globalMarketTrends, topBrandsAnalysis, colorsAndMaterials, opticalVsSunTrends, localPricingTiers, stockRecommendations, factVsForecastNote.`,
+          ...(useSearchTool && !minimal ? { tools: [{ type: 'google_search' as const }] } : {}),
+          ...(!minimal
+            ? {
+                store: false,
+                generation_config: {
+                  thinking_level: model === 'gemini-3.5-flash-lite' ? 'minimal' : 'low',
+                },
+              }
+            : {}),
+          ...(useStructuredSchema && !minimal
             ? {
                 response_format: {
                   type: 'text',
@@ -1299,21 +1492,29 @@ ${shopContext ? `<SHOP INVENTORY SNAPSHOT>\n${shopContext}\n</SHOP INVENTORY SNA
         return res;
       };
 
-      let interaction;
-      try {
-        interaction = await runGeminiFashion(CORE_GEMINI_MODEL, true, false);
-        if (!extractInteractionOutputText(interaction)) {
-          interaction = await runGeminiFashion(CORE_GEMINI_MODEL, false, true);
-        }
-      } catch (primaryErr) {
-        const msg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
-        if (isInvalidKeyError(msg)) throw primaryErr;
+      let interaction = null;
+      const fashionAttempts: Array<() => Promise<Awaited<ReturnType<typeof runGeminiFashion>>>> = [
+        () => runGeminiFashion(CORE_GEMINI_MODEL, true, false, false),
+        () => runGeminiFashion(CORE_GEMINI_MODEL, false, true, false),
+        () => runGeminiFashion(CORE_GEMINI_MODEL, false, false, true),
+        () => runGeminiFashion(FALLBACK_CHAT_GEMINI_MODEL, false, true, false),
+        () => runGeminiFashion(FALLBACK_CHAT_GEMINI_MODEL, false, false, true),
+      ];
+      let lastFashionErr: unknown = null;
+      for (const attempt of fashionAttempts) {
         try {
-          interaction = await runGeminiFashion(FALLBACK_CHAT_GEMINI_MODEL, false, true);
-        } catch {
-          if (!nvidiaKey) throw primaryErr;
-          interaction = null;
+          const candidate = await attempt();
+          if (extractInteractionOutputText(candidate)) {
+            interaction = candidate;
+            break;
+          }
+        } catch (err) {
+          lastFashionErr = err;
+          if (isInvalidKeyError(describeAiError(err))) throw err;
         }
+      }
+      if (!interaction && !nvidiaKey && lastFashionErr) {
+        throw lastFashionErr;
       }
 
       if (interaction) {

@@ -304,21 +304,38 @@ export async function upsertLensLedgerEntrySimple(
   ownerId: string,
   entry: LensOrderLedgerEntry
 ): Promise<void> {
-  if (!ownerId || !entry.customerId) return;
+  const customerId = String(entry.customerId || '').trim().slice(0, 64);
+  if (!ownerId || !customerId) return;
+  const ref = doc(db, LENS_LEDGERS_COLLECTION, customerId);
+  const payload: Record<string, unknown> = {
+    customerId,
+    ownerId,
+    state: entry.state === 'restored' ? 'restored' : 'deducted',
+    allocations: Array.isArray(entry.allocations) ? entry.allocations.slice(0, 30) : [],
+    updatedAtMs:
+      typeof entry.updatedAtMs === 'number' && Number.isFinite(entry.updatedAtMs)
+        ? Math.trunc(entry.updatedAtMs)
+        : Date.now(),
+    updatedAt: serverTimestamp(),
+  };
+  if (typeof entry.deductedAtMs === 'number' && Number.isFinite(entry.deductedAtMs)) {
+    payload.deductedAtMs = Math.trunc(entry.deductedAtMs);
+  }
+  if (typeof entry.restoredAtMs === 'number' && Number.isFinite(entry.restoredAtMs)) {
+    payload.restoredAtMs = Math.trunc(entry.restoredAtMs);
+  }
   try {
-    await setDoc(
-      doc(db, LENS_LEDGERS_COLLECTION, entry.customerId),
-      {
-        customerId: entry.customerId,
-        ownerId,
-        state: entry.state || 'deducted',
-        allocations: entry.allocations.slice(0, 30),
-        updatedAtMs: entry.updatedAtMs || Date.now(),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true }
-    );
+    await runTransaction(db, async (tx) => {
+      const existing = await tx.get(ref);
+      if (existing.exists()) {
+        tx.update(ref, payload);
+      } else {
+        tx.set(ref, {
+          ...payload,
+          createdAt: serverTimestamp(),
+        });
+      }
+    });
   } catch (err) {
     handleFirestoreWriteError(err, OperationType.WRITE, LENS_LEDGERS_COLLECTION);
   }

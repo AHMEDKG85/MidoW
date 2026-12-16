@@ -54,6 +54,7 @@ import type {
 import { REPAIR_STAGES } from '../types/optics';
 import { buildAssistantContext } from '../utils/assistantContext';
 import {
+  appendUserMessageIfNotDuplicate,
   AssistantActionExecutionResult,
   AssistantThreadRecord,
   AssistantWorkspaceState,
@@ -1567,12 +1568,15 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
     // If Live Voice WebSocket is open and there's no image attachment, inject text straight into Live session too
     if (liveState !== 'idle' && liveWsRef.current?.readyState === WebSocket.OPEN && !attachedImage) {
       liveWsRef.current.send(JSON.stringify({ type: 'text', text }));
+      const liveUserMessage: PersistedChatMessage = {
+        id: createAssistantMessageId(),
+        role: 'user',
+        text,
+        createdAt: Date.now(),
+      };
       updateActiveThread((prev) => ({
         ...prev,
-        messages: [
-          ...prev.messages,
-          { id: createAssistantMessageId(), role: 'user', text, createdAt: Date.now() },
-        ],
+        messages: appendUserMessageIfNotDuplicate(prev.messages, liveUserMessage),
       }));
       setInput('');
       return;
@@ -1581,19 +1585,16 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
     sendingLockRef.current = true;
     stopActiveSpeech();
     const displayText = text || 'تحليل الصورة المرفقة';
-    const lastMsg = messages[messages.length - 1];
-    const shouldSkipDuplicateUserBubble =
-      !attachedImage &&
-      lastMsg?.role === 'user' &&
-      lastMsg.text.trim() === displayText;
-
     const userMessage: PersistedChatMessage = {
       id: createAssistantMessageId(),
       role: 'user',
       text: attachedImage ? `${displayText}\n[صورة مرفقة: ${attachedImage.name}]` : displayText,
       createdAt: Date.now(),
     };
-    const nextMessages = shouldSkipDuplicateUserBubble ? messages : [...messages, userMessage];
+    const nextMessages = appendUserMessageIfNotDuplicate(messages, userMessage, {
+      hasAttachment: Boolean(attachedImage),
+      isRetry: opts.isRetry,
+    });
     const apiPayload = buildAssistantChatPayload(
       nextMessages,
       olderMemory,
@@ -1603,12 +1604,13 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
     setAttachedImage(null);
     setActiveTab('chat');
 
-    if (!shouldSkipDuplicateUserBubble) {
-      updateActiveThread((prev) => ({
-        ...prev,
-        messages: [...prev.messages, userMessage],
-      }));
-    }
+    updateActiveThread((prev) => ({
+      ...prev,
+      messages: appendUserMessageIfNotDuplicate(prev.messages, userMessage, {
+        hasAttachment: Boolean(pendingImg),
+        isRetry: opts.isRetry,
+      }),
+    }));
     setInput('');
     setError('');
     lastFailedQueryRef.current = null;

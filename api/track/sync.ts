@@ -97,68 +97,78 @@ export default async function handler(
   req: VercelLikeRequest,
   res: ServerResponse
 ): Promise<void> {
-  if (req.method === 'OPTIONS') {
-    const allowedOrigin = resolveAllowedOrigin(req);
-    if (allowedOrigin) {
-      res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
-      res.setHeader('Vary', 'Origin');
-    }
-    res.setHeader('Access-Control-Allow-Methods', 'POST, DELETE, OPTIONS');
-    res.setHeader(
-      'Access-Control-Allow-Headers',
-      'Content-Type, Authorization, x-mido-sync-secret'
-    );
-    res.statusCode = 204;
-    res.end();
-    return;
-  }
-
-  if (req.method !== 'POST' && req.method !== 'DELETE') {
-    res.setHeader('Allow', 'POST, DELETE, OPTIONS');
-    sendJson(req, res, 405, { ok: false, error: 'Method Not Allowed' });
-    return;
-  }
-
-  const authCheck = await authorizeTrackingSyncRequest({
-    syncSecretHeader:
-      typeof req.headers['x-mido-sync-secret'] === 'string'
-        ? req.headers['x-mido-sync-secret']
-        : undefined,
-    authorizationHeader:
-      typeof req.headers.authorization === 'string'
-        ? req.headers.authorization
-        : undefined,
-    allowDevFallback: false,
-  });
-
-  if (!authCheck.authorized) {
-    sendJson(req, res, 401, {
-      ok: false,
-      error: 'Unauthorized tracking sync request',
-    });
-    return;
-  }
-
-  let body: Record<string, unknown>;
   try {
-    body = await parseJsonBody(req);
-  } catch {
-    sendJson(req, res, 400, { ok: false, error: 'Invalid JSON request body' });
-    return;
-  }
+    if (req.method === 'OPTIONS') {
+      const allowedOrigin = resolveAllowedOrigin(req);
+      if (allowedOrigin) {
+        res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
+        res.setHeader('Vary', 'Origin');
+      }
+      res.setHeader('Access-Control-Allow-Methods', 'POST, DELETE, OPTIONS');
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'Content-Type, Authorization, x-mido-sync-secret'
+      );
+      res.statusCode = 204;
+      res.end();
+      return;
+    }
 
-  if (req.method === 'DELETE' || body.action === 'delete') {
-    const result = await removeTrackingOrder(body.trackingCode ?? body.orderNumber);
+    if (req.method !== 'POST' && req.method !== 'DELETE') {
+      res.setHeader('Allow', 'POST, DELETE, OPTIONS');
+      sendJson(req, res, 405, { ok: false, error: 'Method Not Allowed' });
+      return;
+    }
+
+    const authCheck = await authorizeTrackingSyncRequest({
+      syncSecretHeader:
+        typeof req.headers['x-mido-sync-secret'] === 'string'
+          ? req.headers['x-mido-sync-secret']
+          : undefined,
+      authorizationHeader:
+        typeof req.headers.authorization === 'string'
+          ? req.headers.authorization
+          : undefined,
+      allowDevFallback: false,
+    });
+
+    if (!authCheck.authorized) {
+      sendJson(req, res, 401, {
+        ok: false,
+        error: 'Unauthorized tracking sync request',
+      });
+      return;
+    }
+
+    let body: Record<string, unknown>;
+    try {
+      body = await parseJsonBody(req);
+    } catch {
+      sendJson(req, res, 400, { ok: false, error: 'Invalid JSON request body' });
+      return;
+    }
+
+    if (req.method === 'DELETE' || body.action === 'delete') {
+      const result = await removeTrackingOrder(body.trackingCode ?? body.orderNumber);
+      sendJson(req, res, result.httpStatus, result.body);
+      return;
+    }
+
+    const orderList = Array.isArray(body.orders)
+      ? body.orders
+      : 'order' in body && body.order
+        ? [body.order]
+        : [body];
+
+    const result = await syncTrackingOrders(orderList);
     sendJson(req, res, result.httpStatus, result.body);
-    return;
+  } catch (err) {
+    console.error('[/api/track/sync] unexpected error:', err instanceof Error ? err.message : err);
+    if (!res.writableEnded) {
+      sendJson(req, res, 500, {
+        ok: false,
+        error: 'تعذر مزامنة طلبات التتبع حالياً.',
+      });
+    }
   }
-
-  const orderList = Array.isArray(body.orders)
-    ? body.orders
-    : 'order' in body && body.order
-      ? [body.order]
-      : [body];
-
-  const result = await syncTrackingOrders(orderList);
-  sendJson(req, res, result.httpStatus, result.body);
 }

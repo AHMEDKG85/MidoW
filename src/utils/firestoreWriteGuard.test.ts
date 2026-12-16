@@ -8,6 +8,7 @@ import {
   mergeSnapshotWithPendingAndInFlight,
   prepareImportedCustomerForOwner,
   probeOwnedDocExistence,
+  reconcileRekeyedEntityList,
   recoverCustomerWriteAfterPermissionDenied,
   rekeyCustomerForOwner,
   releaseConfirmedInFlightEntries,
@@ -483,4 +484,26 @@ test('shouldFetchSecondaryFromServer respects TTL window unless forced', () => {
   assert.equal(shouldFetchSecondaryFromServer(now - 10_000, { nowMs: now, force: true }), true);
 });
 
+test('reconcileRekeyedEntityList replaces collided IDs/tokens cleanly without creating duplicates', () => {
+  const existing = [
+    { id: 'r_old', tok: 'tok_old', date: '2026-12-10T10:00:00.000Z', name: 'تصليح 1' },
+    { id: 'r_keep', tok: 'tok_keep', date: '2026-12-11T10:00:00.000Z', name: 'تصليح 2' },
+  ];
+  const rekeyedMap = new Map([
+    ['r_old', { id: 'r_fresh', tok: 'tok_fresh', date: '2026-12-10T10:00:00.000Z', name: 'تصليح 1' }],
+  ]);
 
+  const reconciled = reconcileRekeyedEntityList(
+    existing,
+    rekeyedMap,
+    (a, b) => Date.parse(b.date) - Date.parse(a.date)
+  );
+  assert.equal(reconciled.length, 2);
+  assert.deepEqual(
+    reconciled.map((item) => ({ id: item.id, tok: item.tok })),
+    [
+      { id: 'r_keep', tok: 'tok_keep' },
+      { id: 'r_fresh', tok: 'tok_fresh' },
+    ]
+  );
+});

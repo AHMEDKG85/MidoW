@@ -165,6 +165,7 @@ import {
   mergeSnapshotWithPendingAndInFlight,
   prepareImportedCustomerForOwner,
   probeOwnedDocExistence,
+  reconcileRekeyedEntityList,
   recoverCustomerWriteAfterPermissionDenied,
   rekeyCustomerForOwner,
   releaseConfirmedInFlightEntries,
@@ -1812,7 +1813,7 @@ export function useOpticsStore() {
       uid: string,
       shopName: string,
       options?: { isAutoMigration?: boolean }
-    ) => {
+    ): Promise<RepairRecord | null> => {
       let id = sanitizeId(record.id, 'r');
       let tok = sanitizeToken(record.tok);
       let repairRef = doc(db, 'repairs', id);
@@ -1828,7 +1829,7 @@ export function useOpticsStore() {
       let existsOnServer = repairProbe === 'owned';
       if (repairProbe === 'foreign') {
         if (options?.isAutoMigration) {
-          return;
+          return null;
         }
         id = generateRepairId();
         tok = generateToken(16);
@@ -1860,6 +1861,13 @@ export function useOpticsStore() {
       } else {
         trackExists = trackProbe === 'owned';
       }
+
+      const committedRecord: RepairRecord = {
+        ...record,
+        id,
+        tok,
+        ownerId: uid,
+      };
 
       const batch = writeBatch(db);
       const safeCost = clampNumber(record.cost);
@@ -2000,9 +2008,10 @@ export function useOpticsStore() {
         if (trackProbeUnknown) {
           await ensureRepairTrackDocSynced();
         }
+        return committedRecord;
       } catch (err) {
         if (options?.isAutoMigration && isFirestorePermissionDeniedError(err)) {
-          return;
+          return null;
         }
         try {
           if (existsOnServer) {
@@ -2014,7 +2023,7 @@ export function useOpticsStore() {
           if (!skipTrackInBatch || trackProbeUnknown) {
             await ensureRepairTrackDocSynced();
           }
-          return;
+          return committedRecord;
         } catch (standaloneErr) {
           if (
             String((standaloneErr as { code?: unknown })?.code ?? '').includes('not-found')
@@ -2022,7 +2031,7 @@ export function useOpticsStore() {
             knownServerRepairIds.current.delete(id);
           }
           if (options?.isAutoMigration && isFirestorePermissionDeniedError(standaloneErr)) {
-            return;
+            return null;
           }
           handleFirestoreWriteError(standaloneErr, OperationType.WRITE, `repairs/${id}`);
         }
@@ -2515,6 +2524,7 @@ export function useOpticsStore() {
 
       const repairOpsToRun = haltFlush ? [] : [...pendingRepairOpsRef.current];
       const doneRepairOpIds = new Set<string>();
+      const rekeyedRepairs = new Map<string, RepairRecord>();
       for (const op of repairOpsToRun) {
         if (haltFlush) break;
         if (inFlightRepairUpsertsRef.current.has(op.repairId)) {
@@ -2527,7 +2537,7 @@ export function useOpticsStore() {
         }
         try {
           if (op.type === 'upsert' && op.record) {
-            await commitRepairUpsertToFirestore(
+            const committed = await commitRepairUpsertToFirestore(
               op.record,
               user.uid,
               settingsRef.current.shopName,
@@ -2535,6 +2545,27 @@ export function useOpticsStore() {
                 isAutoMigration: op.id.startsWith('migrate_'),
               }
             );
+            if (!committed && op.id.startsWith('migrate_')) {
+              droppedStaleCrossAccountCount += 1;
+            } else if (committed && (committed.id !== op.record.id || committed.tok !== op.record.tok)) {
+              rekeyedRepairs.set(op.record.id, committed);
+              inFlightRepairUpsertsRef.current.delete(op.record.id);
+              const nextSeq = (repairSeqRef.current.get(committed.id) ?? 0) + 1;
+              repairSeqRef.current.set(committed.id, nextSeq);
+              inFlightRepairUpsertsRef.current.set(committed.id, {
+                seq: nextSeq,
+                record: { ...committed, ownerId: user.uid },
+                committedAtMs: Date.now(),
+              });
+            } else if (committed) {
+              const nextSeq = (repairSeqRef.current.get(committed.id) ?? 0) + 1;
+              repairSeqRef.current.set(committed.id, nextSeq);
+              inFlightRepairUpsertsRef.current.set(committed.id, {
+                seq: nextSeq,
+                record: { ...committed, ownerId: user.uid },
+                committedAtMs: Date.now(),
+              });
+            }
           } else if (op.type === 'delete') {
             await commitRepairDeleteToFirestore(op.repairId, op.tok);
           }
@@ -2548,6 +2579,15 @@ export function useOpticsStore() {
             doneRepairOpIds
           );
         }
+      }
+      if (rekeyedRepairs.size > 0) {
+        applyRepairsUpdate((prev) =>
+          reconcileRekeyedEntityList(
+            prev,
+            rekeyedRepairs,
+            (a, b) => Date.parse(b.date) - Date.parse(a.date)
+          )
+        );
       }
       if (doneRepairOpIds.size > 0) {
         applyPendingRepairOpsUpdate((prev) =>
@@ -5037,7 +5077,7 @@ export function useOpticsStore() {
       inFlightRepairUpsertsRef.current.set(record.id, { seq: nextSeq, record });
 
       if (user && user.emailVerified) {
-        if (!isOnline) {
+        if (!isOnline || quotaPausedRef.current || permissionPausedRef.current) {
           applyPendingRepairOpsUpdate((prev) => [
             ...prev.filter((op) => op.repairId !== record.id),
             {
@@ -5073,22 +5113,53 @@ export function useOpticsStore() {
               return;
             }
             try {
-              await commitRepairUpsertToFirestore(
+              const committed = await commitRepairUpsertToFirestore(
                 record,
                 user.uid,
                 settingsRef.current.shopName
               );
-              if (inFlightRepairUpsertsRef.current.get(record.id)?.seq === nextSeq) {
+              const curInFlight = inFlightRepairUpsertsRef.current.get(record.id);
+              if (committed && (committed.id !== record.id || committed.tok !== record.tok)) {
+                applyRepairsUpdate((prev) =>
+                  reconcileRekeyedEntityList(
+                    prev,
+                    new Map([[record.id, committed]]),
+                    (a, b) => Date.parse(b.date) - Date.parse(a.date)
+                  )
+                );
+                if (curInFlight?.seq === nextSeq) {
+                  inFlightRepairUpsertsRef.current.delete(record.id);
+                  const freshSeq = (repairSeqRef.current.get(committed.id) ?? 0) + 1;
+                  repairSeqRef.current.set(committed.id, freshSeq);
+                  inFlightRepairUpsertsRef.current.set(committed.id, {
+                    seq: freshSeq,
+                    record: { ...committed, ownerId: user.uid },
+                    committedAtMs: Date.now(),
+                  });
+                }
+              } else if (curInFlight?.seq === nextSeq) {
                 inFlightRepairUpsertsRef.current.set(record.id, {
                   seq: nextSeq,
-                  record: { ...record, ownerId: user.uid },
+                  record: { ...(committed || record), ownerId: user.uid },
                   committedAtMs: Date.now(),
                 });
               }
               markSyncSuccess();
             } catch (err) {
               if (!shouldSkipSupersededCommit(repairSeqRef.current.get(record.id), nextSeq)) {
-                setSyncError(err instanceof Error ? err.message : 'تعذر المزامنة');
+                if (isFirestorePermissionDeniedError(err)) {
+                  permissionPausedRef.current = true;
+                }
+                if (isFirestoreQuotaError(err)) {
+                  quotaPausedRef.current = true;
+                }
+                setSyncError(
+                  isFirestorePermissionDeniedError(err)
+                    ? 'صلاحيات الكتابة في Firestore مرفوضة على قاعدة البيانات الحالية (يلزم نشر firestore.rules على المشروع). البيانات محفوظة محلياً.'
+                    : err instanceof Error
+                      ? err.message
+                      : 'تعذر المزامنة'
+                );
                 appendSyncErrorLog({
                   source: 'firestore',
                   operationType: OperationType.WRITE,
@@ -5135,6 +5206,7 @@ export function useOpticsStore() {
       user,
       isOnline,
       commitRepairUpsertToFirestore,
+      applyRepairsUpdate,
       applyPendingRepairOpsUpdate,
       appendSyncErrorLog,
       markSyncSuccess,

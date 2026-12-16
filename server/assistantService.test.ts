@@ -402,4 +402,143 @@ test('aiProviders: يحظر روابط الشبكة الداخلية وSSRF وي
   assert.equal(safe?.domain, 'essilor.com');
 });
 
+test('assistant: يتعافى من خطأ 400 (Schema/Config) بالتدرج النظيف دون العودة لإرسال schema المعقدة', async () => {
+  const calls: Array<Record<string, unknown>> = [];
+  const fakeAiClient = {
+    interactions: {
+      create: async (params: Record<string, unknown>) => {
+        calls.push(params);
+        if (params.response_format) {
+          const err = new Error('Nested schema is too complex') as Error & { statusCode?: number };
+          err.statusCode = 400;
+          throw err;
+        }
+        if (params.generation_config || params.store === false) {
+          const err = new Error('Unsupported config field') as Error & { statusCode?: number };
+          err.statusCode = 400;
+          throw err;
+        }
+        return {
+          status: 'completed',
+          output_text: JSON.stringify({
+            reply: 'أهلاً بك يا فندم، كله تمام!',
+            whatsappDrafts: [],
+            suggestedActions: [],
+          }),
+        };
+      },
+    },
+  };
 
+  const result = await runAssistant(
+    {
+      messages: [{ role: 'user', text: 'ازيك' }],
+      allowWebSearch: false,
+    },
+    'fallback-schema-user',
+    { aiClient: fakeAiClient },
+  );
+
+  assert.equal(result.status, 200);
+  assert.equal(result.json.ok, true);
+  assert.equal(result.json.reply, 'أهلاً بك يا فندم، كله تمام!');
+  assert.equal(calls.length, 3);
+  assert.ok(calls[0].response_format);
+  assert.equal(calls[1].response_format, undefined);
+  assert.ok(calls[1].generation_config);
+  assert.equal(calls[2].response_format, undefined);
+  assert.equal(calls[2].generation_config, undefined);
+  assert.equal(calls[2].store, undefined);
+});
+
+test('assistant: يتعافى من رفض أداة google_search إلى الرد النصي بدون 400', async () => {
+  const calls: Array<Record<string, unknown>> = [];
+  const fakeAiClient = {
+    interactions: {
+      create: async (params: Record<string, unknown>) => {
+        calls.push(params);
+        if (Array.isArray(params.tools) && params.tools.length > 0) {
+          const err = new Error('google_search tool rejected') as Error & { statusCode?: number };
+          err.statusCode = 400;
+          throw err;
+        }
+        return {
+          status: 'completed',
+          output_text: JSON.stringify({
+            reply: 'سوق البصريات في مصر يشهد إقبالاً على عدسات البلوكت والفوتوكروميك.',
+            whatsappDrafts: [],
+            suggestedActions: [],
+          }),
+        };
+      },
+    },
+  };
+
+  const result = await runAssistant(
+    {
+      messages: [{ role: 'user', text: 'حليلي سوق مصر' }],
+      allowWebSearch: true,
+    },
+    'fallback-search-user',
+    { aiClient: fakeAiClient },
+  );
+
+  assert.equal(result.status, 200);
+  assert.equal(result.json.ok, true);
+  assert.match(result.json.reply ?? '', /سوق البصريات في مصر/);
+  assert.equal(calls.length, 2);
+  assert.ok(Array.isArray(calls[0].tools));
+  assert.equal(calls[1].tools, undefined);
+});
+
+test('assistant: ينظف الـ surrogate المنفصل ويمرر statusCode 403 فوراً بدون التباس', async () => {
+  let capturedInput = '';
+  const fakeSanitizeClient = {
+    interactions: {
+      create: async (params: Record<string, unknown>) => {
+        capturedInput = String(params.input || '') + String(params.system_instruction || '');
+        return {
+          status: 'completed',
+          output_text: '{"reply":"تم تنظيف النص بنجاح.","whatsappDrafts":[],"suggestedActions":[]}',
+        };
+      },
+    },
+  };
+
+  const brokenText = `عميل \uD83D من الملاحظات`;
+  const okRes = await runAssistant(
+    {
+      messages: [{ role: 'user', text: 'ازيك' }],
+      context: brokenText,
+      memory: `ذاكرة \uDC00 سابقة`,
+      allowWebSearch: false,
+    },
+    'sanitize-user',
+    { aiClient: fakeSanitizeClient },
+  );
+  assert.equal(okRes.status, 200);
+  assert.equal(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(capturedInput), false);
+
+  let authCalls = 0;
+  const fakeAuthClient = {
+    interactions: {
+      create: async () => {
+        authCalls++;
+        const err = new Error('Access denied') as Error & { statusCode?: number };
+        err.statusCode = 403;
+        throw err;
+      },
+    },
+  };
+
+  const forbiddenRes = await runAssistant(
+    {
+      messages: [{ role: 'user', text: 'ازيك' }],
+      allowWebSearch: false,
+    },
+    'forbidden-user',
+    { aiClient: fakeAuthClient },
+  );
+  assert.equal(forbiddenRes.status, 403);
+  assert.equal(authCalls, 1);
+});
