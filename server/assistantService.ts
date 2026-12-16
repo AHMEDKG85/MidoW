@@ -517,7 +517,13 @@ export function parseStructuredAssistantOutput(rawText: string): {
 
   const fencedMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
   const unfenced = trimmed.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
-  const candidateJson = fencedMatch ? fencedMatch[1].trim() : unfenced;
+  const rawCandidate = fencedMatch ? fencedMatch[1].trim() : unfenced;
+  const firstBrace = rawCandidate.indexOf('{');
+  const lastBrace = rawCandidate.lastIndexOf('}');
+  const candidateJson =
+    firstBrace > 0 && lastBrace > firstBrace
+      ? rawCandidate.slice(firstBrace, lastBrace + 1)
+      : rawCandidate;
 
   try {
     const parsed = JSON.parse(candidateJson) as Record<string, unknown>;
@@ -678,6 +684,15 @@ export function extractGroundingEvidence(steps: unknown): {
 export function shouldPreferSearchModel(latestUserText: string): boolean {
   const clean = latestUserText.trim();
   if (!clean) return true;
+  const looksLikeGreetingOrChitchat =
+    /^(?:ازيك|أزيك|ازيّك|عامل\s+ايه|عامل\s+إيه|اخبارك|أخبارك|السلام\s+عليكم|اهلا|أهلا|أهلاً|مرحبا|مرحباً|صباح\s+الخير|مساء\s+الخير|تمام|الحمد\s+لله|شكرا|شكراً|متشكر|تسلم|حبيبي|يا\s+فندم|يا\s+باشا)(?:[\s،,.!؟?]*)$/i.test(
+      clean,
+    ) ||
+    /^(?:hi|hello|hey|good\s+(?:morning|afternoon|evening)|how\s+are\s+you|thanks|thank\s+you|ok|okay|yo|sup)[!?. ]*$/i.test(
+      clean,
+    );
+  if (looksLikeGreetingOrChitchat) return false;
+
   const looksLikeQuickCommand =
     /^(?:افتح|روح|وديني|ضيف|أضف|سجل|عدّل|عدل|غيّر|غير|احذف)(?=$|[\s،,.!؟?])/.test(clean) ||
     /^(?:open|go\s+to|navigate(?:\s+to)?|show|add|create|register|new|edit|update|change|delete|remove|mark|deliver)\b/i.test(
@@ -722,7 +737,7 @@ export function buildInteractionInput(messages: AssistantMessage[], memory?: str
 }
 
 function isTransientOrRateLimitError(message: string): boolean {
-  return /429|500|502|503|504|UNAVAILABLE|RESOURCE_EXHAUSTED|high demand|overloaded|Rate limit|quota|ECONNRESET|ETIMEDOUT|fetch failed/i.test(
+  return /429|500|502|503|504|UNAVAILABLE|RESOURCE_EXHAUSTED|high demand|overloaded|Rate limit|quota|ECONNRESET|ETIMEDOUT|fetch failed|timeout|AbortError/i.test(
     message,
   );
 }
@@ -732,7 +747,38 @@ function isInvalidKeyError(message: string): boolean {
 }
 
 function isStructuredToolConflictError(message: string): boolean {
-  return /400|INVALID_ARGUMENT/i.test(message) && /response_format|mime_type|schema|json|tools|google_search/i.test(message);
+  return (
+    /400|INVALID_ARGUMENT|FAILED_PRECONDITION|UNIMPLEMENTED/i.test(message) ||
+    /response_format|mime_type|schema|json|tools|google_search|structured/i.test(message)
+  );
+}
+
+function isTimeoutError(message: string): boolean {
+  return /timeout|timed out|ETIMEDOUT|AbortError|504|DEADLINE_EXCEEDED/i.test(message);
+}
+
+function extractInteractionOutputText(interaction: {
+  output_text?: string | null;
+  steps?: unknown;
+}): string {
+  const direct = typeof interaction.output_text === 'string' ? interaction.output_text.trim() : '';
+  if (direct) return direct;
+  if (!Array.isArray(interaction.steps)) return '';
+  const chunks: string[] = [];
+  for (const rawStep of interaction.steps) {
+    if (!rawStep || typeof rawStep !== 'object') continue;
+    const step = rawStep as Record<string, unknown>;
+    if (step.type === 'model_output' && Array.isArray(step.content)) {
+      for (const rawBlock of step.content) {
+        if (!rawBlock || typeof rawBlock !== 'object') continue;
+        const block = rawBlock as Record<string, unknown>;
+        if (block.type === 'text' && typeof block.text === 'string' && block.text.trim()) {
+          chunks.push(block.text.trim());
+        }
+      }
+    }
+  }
+  return chunks.join('\n').trim();
 }
 
 function mergeSources(tavilyCards: WebSearchResultCard[], geminiSources: AssistantWebSource[]): AssistantWebSource[] {
@@ -803,7 +849,12 @@ export async function runAssistant(body: unknown, rateKey: string): Promise<Assi
 
   const [tavilyRes, pexelsRes] = await Promise.all([
     shouldSearch
-      ? searchWebWithTavily({ query: latestUserText, maxResults: 5, includeAnswer: true })
+      ? searchWebWithTavily({
+          query: latestUserText,
+          maxResults: 5,
+          includeAnswer: true,
+          timeoutMs: 4500,
+        })
       : Promise.resolve(null),
     shouldImages
       ? searchEyewearImagesWithPexels({ query: latestUserText, perPage: 6 })
@@ -894,12 +945,18 @@ export async function runAssistant(body: unknown, rateKey: string): Promise<Assi
         ]
       : inputText;
 
-  const createInteraction = (model: AllowedChatModel, useStructuredJson: boolean) =>
+  const createInteraction = (
+    model: AllowedChatModel,
+    useStructuredJson: boolean,
+    useSearchTool: boolean,
+  ) =>
     ai.interactions.create({
       model,
       input: modelInput,
-      system_instruction: systemInstruction,
-      ...(allowWebSearch ? { tools: [{ type: 'google_search' as const }] } : {}),
+      system_instruction: useStructuredJson
+        ? systemInstruction
+        : `${systemInstruction}\n\nRespond with a valid JSON object containing "reply", "whatsappDrafts", and "suggestedActions", or a clear direct reply if JSON cannot be formatted.`,
+      ...(useSearchTool ? { tools: [{ type: 'google_search' as const }] } : {}),
       store: false,
       generation_config: {
         thinking_level: model === 'gemini-3.5-flash-lite' ? 'minimal' : 'low',
@@ -917,11 +974,23 @@ export async function runAssistant(body: unknown, rateKey: string): Promise<Assi
 
   const callModel = async (model: AllowedChatModel) => {
     try {
-      return await createInteraction(model, true);
+      const res = await createInteraction(model, true, allowWebSearch);
+      if (extractInteractionOutputText(res)) return res;
+      // Empty response with structured JSON + search -> retry plain mode
+      return await createInteraction(model, false, allowWebSearch);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      if (isInvalidKeyError(msg)) throw err;
       if (isStructuredToolConflictError(msg)) {
-        return await createInteraction(model, false);
+        try {
+          return await createInteraction(model, false, allowWebSearch);
+        } catch (secondErr) {
+          const secondMsg = secondErr instanceof Error ? secondErr.message : String(secondErr);
+          if (allowWebSearch && !isInvalidKeyError(secondMsg) && isStructuredToolConflictError(secondMsg)) {
+            return await createInteraction(model, false, false);
+          }
+          throw secondErr;
+        }
       }
       throw err;
     }
@@ -939,11 +1008,15 @@ export async function runAssistant(body: unknown, rateKey: string): Promise<Assi
     try {
       const interaction = await callModel(model);
       modelCooldownUntil.delete(model);
-      const parsed = parseStructuredAssistantOutput(interaction.output_text ?? '');
+      const parsed = parseStructuredAssistantOutput(extractInteractionOutputText(interaction));
       const evidence = extractGroundingEvidence(interaction.steps);
       const mergedSources = mergeSources(tavilyRes?.results ?? [], evidence.sources);
 
       if (!parsed.reply) {
+        if (i < modelQueue.length - 1) {
+          recordAiEvent('warn', 'core', `Model ${model} returned empty output; trying next model.`);
+          continue;
+        }
         return { status: 502, json: { ok: false, error: 'المساعد ما رجّعش رد، جرّب تصيغ السؤال بشكل تاني.' } };
       }
       return {
@@ -976,15 +1049,15 @@ export async function runAssistant(body: unknown, rateKey: string): Promise<Assi
       }
 
       const hasNextModel = i < modelQueue.length - 1;
-      if (hasNextModel && isTransientOrRateLimitError(message)) {
+      if (hasNextModel) {
         continue;
       }
 
-      if (!hasNextModel && /500|502|503|504|UNAVAILABLE|high demand|overloaded/i.test(message)) {
+      if (isTransientOrRateLimitError(message)) {
         await new Promise((resolve) => setTimeout(resolve, 600));
         try {
           const retryInteraction = await callModel(model);
-          const parsedRetry = parseStructuredAssistantOutput(retryInteraction.output_text ?? '');
+          const parsedRetry = parseStructuredAssistantOutput(extractInteractionOutputText(retryInteraction));
           const retryEvidence = extractGroundingEvidence(retryInteraction.steps);
           const mergedRetrySources = mergeSources(tavilyRes?.results ?? [], retryEvidence.sources);
           if (parsedRetry.reply) {
@@ -1018,18 +1091,21 @@ export async function runAssistant(body: unknown, rateKey: string): Promise<Assi
 
   const quota = /429|quota|RESOURCE_EXHAUSTED|Rate limit/i.test(lastErrorMessage);
   const overloaded = /503|UNAVAILABLE|high demand|overloaded/i.test(lastErrorMessage);
+  const timedOut = isTimeoutError(lastErrorMessage);
   const invalidKey = isInvalidKeyError(lastErrorMessage);
   return {
-    status: quota ? 429 : overloaded ? 503 : invalidKey ? 403 : 502,
+    status: quota ? 429 : overloaded ? 503 : timedOut ? 504 : invalidKey ? 403 : 502,
     json: {
       ok: false,
       error: quota
         ? 'خدمة المساعد وصلت للحد المسموح حالياً، جرّب بعد شوية.'
         : overloaded
           ? 'خوادم المساعد مزدحمة حالياً، جرّب تاني بعد ثواني.'
-          : invalidKey
-            ? 'مفتاح المساعد غير صالح أو لا يملك الصلاحية المطلوبة.'
-            : 'تعذر الوصول للمساعد حالياً، جرّب تاني.',
+          : timedOut
+            ? 'الرد استغرق وقتاً أطول من المعتاد، اضغط إعادة المحاولة.'
+            : invalidKey
+              ? 'مفتاح المساعد غير صالح أو لا يملك الصلاحية المطلوبة.'
+              : 'تعذر الوصول للمساعد حالياً، جرّب تاني.',
     },
   };
 }
@@ -1149,39 +1225,59 @@ ${shopContext ? `<SHOP INVENTORY SNAPSHOT>\n${shopContext}\n</SHOP INVENTORY SNA
   try {
     if (apiKey) {
       const ai = getStandardAiClient(apiKey);
-      const interaction = await ai.interactions.create({
-        model: CORE_GEMINI_MODEL,
-        input: prompt,
-        tools: [{ type: 'google_search' }],
-        store: false,
-        generation_config: { thinking_level: 'low' },
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: FASHION_REPORT_SCHEMA,
-        },
-      });
-
-      const rawText = (interaction.output_text || '').trim();
-      const parsed = JSON.parse(rawText) as Omit<
-        FashionIntelligenceReport,
-        'generatedAtIso' | 'sources'
-      >;
-      const grounding = extractGroundingEvidence(interaction.steps);
-      const sources = mergeSources(combinedSearchCards, grounding.sources);
-
-      return {
-        status: 200,
-        json: {
-          ok: true,
-          report: {
-            ...parsed,
-            generatedAtIso: new Date().toISOString(),
-            sources,
+      const runGeminiFashion = async (model: AllowedChatModel, useSearchTool: boolean) =>
+        ai.interactions.create({
+          model,
+          input: prompt,
+          ...(useSearchTool ? { tools: [{ type: 'google_search' as const }] } : {}),
+          store: false,
+          generation_config: { thinking_level: model === 'gemini-3.5-flash-lite' ? 'minimal' : 'low' },
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: FASHION_REPORT_SCHEMA,
           },
-          ...(pexelsRes.images.length > 0 ? { images: pexelsRes.images } : {}),
-        },
-      };
+        });
+
+      let interaction;
+      try {
+        interaction = await runGeminiFashion(CORE_GEMINI_MODEL, true);
+      } catch (primaryErr) {
+        const msg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
+        if (isInvalidKeyError(msg)) throw primaryErr;
+        try {
+          interaction = await runGeminiFashion(FALLBACK_CHAT_GEMINI_MODEL, false);
+        } catch {
+          if (!nvidiaKey) throw primaryErr;
+          interaction = null;
+        }
+      }
+
+      if (interaction) {
+        const rawText = extractInteractionOutputText(interaction)
+          .replace(/^```(?:json)?\s*/i, '')
+          .replace(/\s*```$/i, '')
+          .trim();
+        const parsed = JSON.parse(rawText) as Omit<
+          FashionIntelligenceReport,
+          'generatedAtIso' | 'sources'
+        >;
+        const grounding = extractGroundingEvidence(interaction.steps);
+        const sources = mergeSources(combinedSearchCards, grounding.sources);
+
+        return {
+          status: 200,
+          json: {
+            ok: true,
+            report: {
+              ...parsed,
+              generatedAtIso: new Date().toISOString(),
+              sources,
+            },
+            ...(pexelsRes.images.length > 0 ? { images: pexelsRes.images } : {}),
+          },
+        };
+      }
     }
 
     const nvFashion = await callNvidiaChatCompletion({

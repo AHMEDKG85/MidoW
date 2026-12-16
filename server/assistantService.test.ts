@@ -22,13 +22,17 @@ test('assistant: النموذج الافتراضي هو gemini-4-hydrogen', () =
   assert.equal(CORE_GEMINI_MODEL, 'gemini-4-hydrogen');
 });
 
-test('assistant: يميّز الأوامر السريعة والبحث بالعربي والإنجليزي', () => {
+test('assistant: يميّز الأوامر السريعة والتحيات والبحث بالعربي والإنجليزي', () => {
+  assert.equal(shouldPreferSearchModel('ازيك'), false);
+  assert.equal(shouldPreferSearchModel('السلام عليكم'), false);
+  assert.equal(shouldPreferSearchModel('hi'), false);
   assert.equal(shouldPreferSearchModel('افتح صفحة المخزون'), false);
   assert.equal(shouldPreferSearchModel('open inventory'), false);
   assert.equal(shouldPreferSearchModel('add customer Ahmed frame 1200'), false);
   assert.equal(shouldPreferSearchModel('search blue cut lens prices in Egypt'), true);
   assert.equal(shouldPreferSearchModel('analyze monthly sales and suggest offers'), true);
   assert.equal(shouldPreferSearchModel('حلل السوق وأداء المحل'), true);
+  assert.equal(shouldPreferSearchModel('حلّيلي سوق مصر'), true);
 });
 
 test('assistant: يستخرج المصادر واستعلامات البحث الموثقة من خطوات Google Search', () => {
@@ -237,6 +241,12 @@ test('assistant: تحليل المخرجات المنظمة لرسائل وات�
   assert.equal(plain.reply, 'رد نصي مباشر بدون JSON');
   assert.deepEqual(plain.whatsappDrafts, []);
   assert.deepEqual(plain.suggestedActions, []);
+
+  const wrappedJson = parseStructuredAssistantOutput(
+    'تفضل الملخص:\n{"reply":"أهلاً بك في Mido Optics!","whatsappDrafts":[],"suggestedActions":[]}\nبالتوفيق.',
+  );
+  assert.equal(wrappedJson.reply, 'أهلاً بك في Mido Optics!');
+  assert.deepEqual(wrappedJson.suggestedActions, []);
 });
 
 test('assistant: بدون مفتاح يرجّع 503 برسالة واضحة', async () => {

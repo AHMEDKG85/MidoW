@@ -366,6 +366,8 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const sendingLockRef = useRef(false);
+  const lastFailedQueryRef = useRef<{ raw: string; opts: { fromVoice?: boolean } } | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
   const fabRef = useRef<HTMLButtonElement | null>(null);
   const genieAnimRef = useRef<Animation | null>(null);
@@ -1555,9 +1557,12 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
     }
   };
 
-  const send = async (raw: string, opts: { fromVoice?: boolean } = {}) => {
+  const send = async (
+    raw: string,
+    opts: { fromVoice?: boolean; isRetry?: boolean } = {},
+  ) => {
     const text = raw.trim();
-    if ((!text && !attachedImage) || loading) return;
+    if ((!text && !attachedImage) || loading || sendingLockRef.current) return;
 
     // If Live Voice WebSocket is open and there's no image attachment, inject text straight into Live session too
     if (liveState !== 'idle' && liveWsRef.current?.readyState === WebSocket.OPEN && !attachedImage) {
@@ -1573,15 +1578,23 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
       return;
     }
 
+    sendingLockRef.current = true;
     stopActiveSpeech();
     const displayText = text || 'تحليل الصورة المرفقة';
+    const lastMsg = messages[messages.length - 1];
+    const shouldSkipDuplicateUserBubble =
+      Boolean(opts.isRetry) &&
+      !attachedImage &&
+      lastMsg?.role === 'user' &&
+      lastMsg.text.trim() === displayText;
+
     const userMessage: PersistedChatMessage = {
       id: createAssistantMessageId(),
       role: 'user',
       text: attachedImage ? `${displayText}\n[صورة مرفقة: ${attachedImage.name}]` : displayText,
       createdAt: Date.now(),
     };
-    const nextMessages = [...messages, userMessage];
+    const nextMessages = shouldSkipDuplicateUserBubble ? messages : [...messages, userMessage];
     const apiPayload = buildAssistantChatPayload(
       nextMessages,
       olderMemory,
@@ -1591,19 +1604,22 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
     setAttachedImage(null);
     setActiveTab('chat');
 
-    updateActiveThread((prev) => ({
-      ...prev,
-      messages: [...prev.messages, userMessage],
-    }));
+    if (!shouldSkipDuplicateUserBubble) {
+      updateActiveThread((prev) => ({
+        ...prev,
+        messages: [...prev.messages, userMessage],
+      }));
+    }
     setInput('');
     setError('');
+    lastFailedQueryRef.current = null;
     setLoading(true);
 
     const controller = new AbortController();
     abortRef.current = controller;
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      const idToken = await auth.currentUser?.getIdToken();
+      const idToken = await auth.currentUser?.getIdToken().catch(() => undefined);
       if (idToken) headers.Authorization = `Bearer ${idToken}`;
 
       const context = buildAssistantContext(shopName, customers, repairs, {
@@ -1643,7 +1659,13 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
       } | null;
 
       if (!res.ok || !data?.ok || !data.reply) {
-        throw new Error(data?.error || 'تعذر الوصول للمساعد حالياً.');
+        const fallbackErr =
+          res.status === 504
+            ? 'استغرق الخادم وقتاً أطول من المعتاد، اضغط إعادة المحاولة.'
+            : res.status === 401 || res.status === 403
+              ? 'يرجى إعادة تسجيل الدخول ثم المحاولة مرة أخرى.'
+              : 'تعذر الوصول للمساعد حالياً، جرّب تاني.';
+        throw new Error(data?.error || fallbackErr);
       }
 
       const actions = Array.isArray(data.suggestedActions) ? data.suggestedActions : [];
@@ -1689,8 +1711,12 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
       }
     } catch (err) {
       if ((err as Error).name === 'AbortError') return;
+      if (text) {
+        lastFailedQueryRef.current = { raw: text, opts: { fromVoice: opts.fromVoice } };
+      }
       setError(err instanceof Error ? err.message : 'حصل خطأ غير متوقع.');
     } finally {
+      sendingLockRef.current = false;
       setLoading(false);
     }
   };
@@ -2723,13 +2749,26 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
                   )}
 
                   {error && (
-                    <p
+                    <div
                       role="alert"
-                      className="rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50/80 dark:bg-rose-950/30 px-3 py-2 text-xs font-semibold text-rose-700 dark:text-rose-300"
+                      className="rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50/80 dark:bg-rose-950/30 px-3 py-2 flex items-center justify-between gap-2 text-xs font-semibold text-rose-700 dark:text-rose-300"
                       dir="auto"
                     >
-                      {error}
-                    </p>
+                      <span>{error}</span>
+                      {lastFailedQueryRef.current && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const last = lastFailedQueryRef.current;
+                            if (!last) return;
+                            void send(last.raw, { ...last.opts, isRetry: true });
+                          }}
+                          className="shrink-0 px-2.5 py-1 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold cursor-pointer"
+                        >
+                          إعادة المحاولة
+                        </button>
+                      )}
+                    </div>
                   )}
                   <div ref={endRef} />
                 </div>

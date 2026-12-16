@@ -374,6 +374,7 @@ export async function searchWebWithTavily(params: {
   maxResults?: number;
   searchDepth?: 'basic' | 'advanced';
   includeAnswer?: boolean;
+  timeoutMs?: number;
 }): Promise<WebSearchResponse> {
   const cleanQuery = String(params.query || '').trim().slice(0, 320);
   if (!cleanQuery) {
@@ -399,8 +400,12 @@ export async function searchWebWithTavily(params: {
     };
   }
 
+  const timeoutMs =
+    typeof params.timeoutMs === 'number' && Number.isFinite(params.timeoutMs)
+      ? Math.max(1500, Math.min(15_000, Math.trunc(params.timeoutMs)))
+      : 11_000;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 11_000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch('https://api.tavily.com/search', {
       method: 'POST',

@@ -36,6 +36,7 @@ const updateSW = registerSW({
     const triggerCheck = () => {
       void registration.update().catch(() => {});
     };
+    triggerCheck();
     window.addEventListener('focus', triggerCheck);
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {

@@ -12,7 +12,7 @@ function readJson(req: VercelLikeRequest): Promise<unknown> {
     req.on('data', (chunk: Buffer | string) => {
       const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;
       total += buf.length;
-      if (total > 512 * 1024) {
+      if (total > 4 * 1024 * 1024) {
         reject(new Error('Payload too large'));
         req.destroy();
         return;
