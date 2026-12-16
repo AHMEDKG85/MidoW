@@ -1,0 +1,1156 @@
+import { GoogleGenAI } from '@google/genai';
+import net from 'node:net';
+
+export const CORE_GEMINI_MODEL = 'gemini-4-hydrogen';
+export const FALLBACK_CHAT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+export const LIVE_VOICE_GEMINI_MODEL = 'gemini-4-live';
+export const TRANSCRIBE_GEMINI_MODEL = 'gemini-3.5-transcribe';
+export const TTS_GEMINI_MODEL = 'gemini-3.8-flash-lite-tts';
+export const DEFAULT_NVIDIA_MODEL = 'meta/llama-3.3-70b-instruct';
+
+export const ALLOWED_CHAT_MODELS = [
+  'gemini-4-hydrogen',
+  'gemini-3.5-flash-lite',
+] as const;
+
+export type AllowedChatModel = (typeof ALLOWED_CHAT_MODELS)[number];
+
+export const ALLOWED_LIVE_VOICES = ['Kore', 'Zephyr', 'Aoede', 'Puck'] as const;
+export type AllowedLiveVoice = (typeof ALLOWED_LIVE_VOICES)[number];
+
+export interface WebSearchResultCard {
+  id: string;
+  title: string;
+  snippet: string;
+  siteName: string;
+  domain: string;
+  url: string;
+  publishedDate?: string;
+  thumbnailUrl?: string;
+  provider: 'tavily' | 'google_search';
+  score?: number;
+}
+
+export interface WebSearchResponse {
+  ok: boolean;
+  configured: boolean;
+  provider: 'tavily' | 'google_search' | 'none';
+  query: string;
+  answer?: string;
+  results: WebSearchResultCard[];
+  notice?: string;
+  error?: string;
+}
+
+export interface ExtractedPagePreview {
+  ok: boolean;
+  url: string;
+  domain: string;
+  title: string;
+  summaryText: string;
+  wordCount: number;
+  publishedDate?: string;
+  provider: 'tavily' | 'direct_fetch';
+  error?: string;
+}
+
+export interface ProductImageCard {
+  id: string;
+  title: string;
+  queryTag: string;
+  imageUrl: string;
+  thumbnailUrl: string;
+  photographer: string;
+  sourceName: 'Pexels';
+  sourceUrl: string;
+  width: number;
+  height: number;
+}
+
+export interface ImageSearchResponse {
+  ok: boolean;
+  configured: boolean;
+  query: string;
+  images: ProductImageCard[];
+  notice?: string;
+  error?: string;
+}
+
+export interface AiEventLogEntry {
+  id: string;
+  atMs: number;
+  level: 'info' | 'warn' | 'error';
+  area: 'core' | 'live' | 'search' | 'images' | 'fashion' | 'tools';
+  message: string;
+}
+
+export interface ProviderHealthStatus {
+  id: 'gemini_core' | 'gemini_live' | 'nvidia_nim' | 'tavily_search' | 'pexels_images';
+  labelAr: string;
+  labelEn: string;
+  configured: boolean;
+  activeModel?: string;
+  status: 'ready' | 'unconfigured' | 'degraded';
+  detailAr: string;
+  detailEn: string;
+}
+
+export interface AiUsageSummary {
+  minuteCount: number;
+  minuteLimit: number;
+  dailyCount: number;
+  dailyLimit: number;
+}
+
+const MAX_LOG_ENTRIES = 80;
+const aiEventLogs: AiEventLogEntry[] = [];
+const dailyUsageByRateKey = new Map<string, { dayKey: string; count: number }>();
+const minuteBucketsByRateKey = new Map<string, number[]>();
+
+const DAILY_LIMIT_DEFAULT = 250;
+const MINUTE_LIMIT_DEFAULT = 20;
+
+let cachedStandardAiKey = '';
+let cachedStandardAi: GoogleGenAI | null = null;
+let cachedV1BetaAiKey = '';
+let cachedV1BetaAi: GoogleGenAI | null = null;
+
+export function resolveGeminiApiKey(): string {
+  return String(
+    process.env.GEMINI_API_KEY ||
+      process.env.GOOGLE_API_KEY ||
+      process.env.API_KEY ||
+      process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
+      '',
+  ).trim();
+}
+
+export function resolveTavilyApiKey(): string {
+  return String(process.env.TAVILY_API_KEY || '').trim();
+}
+
+export function resolvePexelsApiKey(): string {
+  return String(process.env.PEXELS_API_KEY || '').trim();
+}
+
+export function resolveNvidiaApiKey(): string {
+  return String(process.env.NVIDIA_API_KEY || process.env.NVAPI_KEY || '').trim();
+}
+
+export function resolveNvidiaModel(): string {
+  return String(process.env.NVIDIA_MODEL || '').trim() || DEFAULT_NVIDIA_MODEL;
+}
+
+export function resolveChatModel(preferred?: unknown): AllowedChatModel {
+  const pref = typeof preferred === 'string' ? preferred.trim() : '';
+  if ((ALLOWED_CHAT_MODELS as readonly string[]).includes(pref)) {
+    return pref as AllowedChatModel;
+  }
+  const envModel = String(process.env.GEMINI_MODEL || '').trim();
+  if ((ALLOWED_CHAT_MODELS as readonly string[]).includes(envModel)) {
+    return envModel as AllowedChatModel;
+  }
+  return CORE_GEMINI_MODEL;
+}
+
+export function resolveVoiceName(preferred?: unknown): AllowedLiveVoice {
+  const pref = typeof preferred === 'string' ? preferred.trim() : '';
+  if ((ALLOWED_LIVE_VOICES as readonly string[]).includes(pref)) {
+    return pref as AllowedLiveVoice;
+  }
+  return 'Kore';
+}
+
+export function getStandardAiClient(apiKey: string): GoogleGenAI {
+  if (cachedStandardAi && cachedStandardAiKey === apiKey) {
+    return cachedStandardAi;
+  }
+  cachedStandardAiKey = apiKey;
+  cachedStandardAi = new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      timeout: 45_000,
+      retryOptions: { attempts: 1 },
+      headers: { 'User-Agent': 'aistudio-build' },
+    },
+  });
+  return cachedStandardAi;
+}
+
+export function getV1BetaAiClient(apiKey: string): GoogleGenAI {
+  if (cachedV1BetaAi && cachedV1BetaAiKey === apiKey) {
+    return cachedV1BetaAi;
+  }
+  cachedV1BetaAiKey = apiKey;
+  cachedV1BetaAi = new GoogleGenAI({
+    apiKey,
+    apiVersion: 'v1beta',
+    httpOptions: {
+      timeout: 45_000,
+      retryOptions: { attempts: 1 },
+      headers: { 'User-Agent': 'aistudio-build' },
+    },
+  });
+  return cachedV1BetaAi;
+}
+
+export function recordAiEvent(
+  level: AiEventLogEntry['level'],
+  area: AiEventLogEntry['area'],
+  message: string,
+): void {
+  const cleanMsg = String(message || '')
+    .replace(/AIza[0-9A-Za-z_-]{20,}/g, '[redacted-key]')
+    .replace(/tvly-[0-9A-Za-z_-]{12,}/gi, '[redacted-key]')
+    .replace(/nvapi-[0-9A-Za-z_-]{12,}/gi, '[redacted-key]')
+    .replace(/Bearer\s+[0-9A-Za-z._-]+/gi, 'Bearer [redacted]')
+    .trim()
+    .slice(0, 320);
+  if (!cleanMsg) return;
+  aiEventLogs.unshift({
+    id: `ailog_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    atMs: Date.now(),
+    level,
+    area,
+    message: cleanMsg,
+  });
+  if (aiEventLogs.length > MAX_LOG_ENTRIES) {
+    aiEventLogs.length = MAX_LOG_ENTRIES;
+  }
+}
+
+export function getAiEventLogs(limit = 30): AiEventLogEntry[] {
+  const safeLimit = Math.max(1, Math.min(80, Math.trunc(limit)));
+  return aiEventLogs.slice(0, safeLimit);
+}
+
+function getTodayKey(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+export function consumeAiQuota(
+  rateKey: string,
+  minuteLimit = MINUTE_LIMIT_DEFAULT,
+  dailyLimit = DAILY_LIMIT_DEFAULT,
+): { allowed: boolean; reason?: 'minute' | 'daily'; usage: AiUsageSummary } {
+  const now = Date.now();
+  const safeMinuteLimit = Math.max(1, Math.min(60, Math.trunc(minuteLimit)));
+  const safeDailyLimit = Math.max(10, Math.min(2000, Math.trunc(dailyLimit)));
+  const bucketKey = rateKey || 'admin';
+
+  const recent = (minuteBucketsByRateKey.get(bucketKey) ?? []).filter((t) => now - t < 60_000);
+  const dayKey = getTodayKey();
+  const existingDaily = dailyUsageByRateKey.get(bucketKey);
+  const currentDaily = existingDaily && existingDaily.dayKey === dayKey ? existingDaily.count : 0;
+
+  if (recent.length >= safeMinuteLimit) {
+    minuteBucketsByRateKey.set(bucketKey, recent);
+    return {
+      allowed: false,
+      reason: 'minute',
+      usage: {
+        minuteCount: recent.length,
+        minuteLimit: safeMinuteLimit,
+        dailyCount: currentDaily,
+        dailyLimit: safeDailyLimit,
+      },
+    };
+  }
+
+  if (currentDaily >= safeDailyLimit) {
+    return {
+      allowed: false,
+      reason: 'daily',
+      usage: {
+        minuteCount: recent.length,
+        minuteLimit: safeMinuteLimit,
+        dailyCount: currentDaily,
+        dailyLimit: safeDailyLimit,
+      },
+    };
+  }
+
+  recent.push(now);
+  minuteBucketsByRateKey.set(bucketKey, recent);
+  dailyUsageByRateKey.set(bucketKey, { dayKey, count: currentDaily + 1 });
+
+  if (minuteBucketsByRateKey.size > 400) {
+    for (const [k, v] of minuteBucketsByRateKey) {
+      if (!v.some((t) => now - t < 60_000)) minuteBucketsByRateKey.delete(k);
+    }
+  }
+
+  return {
+    allowed: true,
+    usage: {
+      minuteCount: recent.length,
+      minuteLimit: safeMinuteLimit,
+      dailyCount: currentDaily + 1,
+      dailyLimit: safeDailyLimit,
+    },
+  };
+}
+
+export function getAiUsageSummary(rateKey: string): AiUsageSummary {
+  const now = Date.now();
+  const bucketKey = rateKey || 'admin';
+  const recent = (minuteBucketsByRateKey.get(bucketKey) ?? []).filter((t) => now - t < 60_000);
+  const dayKey = getTodayKey();
+  const existingDaily = dailyUsageByRateKey.get(bucketKey);
+  const currentDaily = existingDaily && existingDaily.dayKey === dayKey ? existingDaily.count : 0;
+  return {
+    minuteCount: recent.length,
+    minuteLimit: MINUTE_LIMIT_DEFAULT,
+    dailyCount: currentDaily,
+    dailyLimit: DAILY_LIMIT_DEFAULT,
+  };
+}
+
+export function isUnsafePublicUrlHostname(hostname: string): boolean {
+  const clean = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!clean) return true;
+  if (
+    clean === 'localhost' ||
+    clean === '0.0.0.0' ||
+    clean === '::1' ||
+    clean.endsWith('.local') ||
+    clean.endsWith('.internal') ||
+    clean.endsWith('.localhost')
+  ) {
+    return true;
+  }
+
+  const ipType = net.isIP(clean);
+  if (ipType === 4) {
+    const parts = clean.split('.').map(Number);
+    if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n))) return true;
+    const [a, b] = parts;
+    if (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 100 && b >= 64 && b <= 127)
+    ) {
+      return true;
+    }
+  } else if (ipType === 6) {
+    if (
+      clean === '::' ||
+      clean === '::1' ||
+      clean.startsWith('fc') ||
+      clean.startsWith('fd') ||
+      clean.startsWith('fe80') ||
+      clean.startsWith('::ffff:')
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function validateExternalHttpUrl(rawUrl: unknown): { url: string; domain: string } | null {
+  if (typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 1500) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    if (parsed.username || parsed.password) return null;
+    if (isUnsafePublicUrlHostname(parsed.hostname)) return null;
+    return {
+      url: parsed.toString(),
+      domain: parsed.hostname.replace(/^www\./i, ''),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function searchWebWithTavily(params: {
+  query: string;
+  maxResults?: number;
+  searchDepth?: 'basic' | 'advanced';
+  includeAnswer?: boolean;
+}): Promise<WebSearchResponse> {
+  const cleanQuery = String(params.query || '').trim().slice(0, 320);
+  if (!cleanQuery) {
+    return {
+      ok: false,
+      configured: Boolean(resolveTavilyApiKey()),
+      provider: 'none',
+      query: '',
+      results: [],
+      error: 'يرجى إدخال عبارة بحث صالحة.',
+    };
+  }
+
+  const tavilyKey = resolveTavilyApiKey();
+  if (!tavilyKey) {
+    return {
+      ok: false,
+      configured: false,
+      provider: 'none',
+      query: cleanQuery,
+      results: [],
+      notice: 'مفتاح Tavily غير مضاف على الخادم حالياً (TAVILY_API_KEY). سيتم الاعتماد على بحث Gemini عند الحاجة.',
+    };
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 11_000);
+  try {
+    const response = await fetch('https://api.tavily.com/search', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        api_key: tavilyKey,
+        query: cleanQuery,
+        search_depth: params.searchDepth || 'basic',
+        max_results: Math.max(1, Math.min(8, params.maxResults ?? 6)),
+        include_answer: params.includeAnswer !== false,
+        include_images: true,
+        include_raw_content: false,
+      }),
+      signal: controller.signal,
+    });
+
+    const data = (await response.json().catch(() => ({}))) as {
+      answer?: string;
+      results?: Array<{
+        title?: string;
+        url?: string;
+        content?: string;
+        published_date?: string;
+        score?: number;
+      }>;
+      images?: Array<string | { url?: string }>;
+      detail?: { error?: string };
+      error?: string;
+    };
+
+    if (!response.ok) {
+      const errMsg = data?.detail?.error || data?.error || `HTTP ${response.status}`;
+      recordAiEvent('error', 'search', `Tavily search failed (${response.status}): ${errMsg}`);
+      return {
+        ok: false,
+        configured: true,
+        provider: 'tavily',
+        query: cleanQuery,
+        results: [],
+        error: `تعذر إتمام البحث عبر Tavily (${response.status}).`,
+      };
+    }
+
+    const rawImages = Array.isArray(data.images)
+      ? data.images
+          .map((img) => (typeof img === 'string' ? img : img?.url))
+          .map((u) => validateExternalHttpUrl(u)?.url || '')
+          .filter(Boolean)
+      : [];
+
+    const cards: WebSearchResultCard[] = [];
+    const seenUrls = new Set<string>();
+    const rawResults = Array.isArray(data.results) ? data.results : [];
+
+    for (let i = 0; i < rawResults.length; i++) {
+      const item = rawResults[i];
+      const safe = validateExternalHttpUrl(item?.url);
+      if (!safe || seenUrls.has(safe.url)) continue;
+      seenUrls.add(safe.url);
+      const title = String(item?.title || safe.domain).trim().slice(0, 180);
+      const snippet = String(item?.content || '').replace(/\s+/g, ' ').trim().slice(0, 460);
+      const publishedDate =
+        typeof item?.published_date === 'string' && item.published_date.trim()
+          ? item.published_date.trim().slice(0, 40)
+          : undefined;
+      cards.push({
+        id: `tav_${i}_${safe.domain}`,
+        title,
+        snippet,
+        siteName: safe.domain,
+        domain: safe.domain,
+        url: safe.url,
+        ...(publishedDate ? { publishedDate } : {}),
+        ...(rawImages[i] ? { thumbnailUrl: rawImages[i] } : {}),
+        provider: 'tavily',
+        ...(typeof item?.score === 'number' ? { score: Math.round(item.score * 100) / 100 } : {}),
+      });
+    }
+
+    return {
+      ok: true,
+      configured: true,
+      provider: 'tavily',
+      query: cleanQuery,
+      ...(typeof data.answer === 'string' && data.answer.trim()
+        ? { answer: data.answer.trim().slice(0, 1400) }
+        : {}),
+      results: cards,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    recordAiEvent('error', 'search', `Tavily request error: ${msg}`);
+    return {
+      ok: false,
+      configured: true,
+      provider: 'tavily',
+      query: cleanQuery,
+      results: [],
+      error: 'تعذر الاتصال بخدمة البحث حالياً.',
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function stripHtmlToReadableText(html: string): { title: string; text: string } {
+  const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const title = titleMatch
+    ? titleMatch[1].replace(/\s+/g, ' ').replace(/&amp;/g, '&').trim().slice(0, 180)
+    : '';
+  const cleaned = html
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
+    .replace(/<(?:p|div|li|br|h[1-6]|tr)[^>]*>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  return { title, text: cleaned.slice(0, 6000) };
+}
+
+export async function extractWebPageSafely(rawUrl: unknown): Promise<ExtractedPagePreview> {
+  const safe = validateExternalHttpUrl(rawUrl);
+  if (!safe) {
+    return {
+      ok: false,
+      url: '',
+      domain: '',
+      title: '',
+      summaryText: '',
+      wordCount: 0,
+      provider: 'direct_fetch',
+      error: 'الرابط غير صالح أو غير مسموح بفتحه.',
+    };
+  }
+
+  const tavilyKey = resolveTavilyApiKey();
+  if (tavilyKey) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 11_000);
+    try {
+      const resp = await fetch('https://api.tavily.com/extract', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ api_key: tavilyKey, urls: [safe.url] }),
+        signal: controller.signal,
+      });
+      if (resp.ok) {
+        const json = (await resp.json().catch(() => ({}))) as {
+          results?: Array<{ url?: string; raw_content?: string; title?: string }>;
+        };
+        const first = Array.isArray(json.results) ? json.results[0] : undefined;
+        const content = String(first?.raw_content || '').trim();
+        if (content) {
+          const clipped = content.slice(0, 5000);
+          const wordCount = clipped.split(/\s+/).filter(Boolean).length;
+          return {
+            ok: true,
+            url: safe.url,
+            domain: safe.domain,
+            title: String(first?.title || safe.domain).trim().slice(0, 180),
+            summaryText: clipped,
+            wordCount,
+            provider: 'tavily',
+          };
+        }
+      }
+    } catch (err) {
+      recordAiEvent('warn', 'search', `Tavily extract fallback for ${safe.domain}: ${String(err)}`);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  // Safe direct fetch fallback (HTTPS/HTTP public hosts only, no redirects to private hosts)
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 9000);
+  try {
+    const resp = await fetch(safe.url, {
+      method: 'GET',
+      headers: {
+        'User-Agent': 'Mido-Optics-Reader/1.0',
+        Accept: 'text/html,text/plain;q=0.9',
+      },
+      redirect: 'manual',
+      signal: controller.signal,
+    });
+    if (resp.status >= 300 && resp.status < 400) {
+      return {
+        ok: false,
+        url: safe.url,
+        domain: safe.domain,
+        title: safe.domain,
+        summaryText: '',
+        wordCount: 0,
+        provider: 'direct_fetch',
+        error: 'هذا الرابط يقوم بإعادة توجيه، يرجى فتح المصدر الأصلي في نافذة آمنة.',
+      };
+    }
+    if (!resp.ok) {
+      return {
+        ok: false,
+        url: safe.url,
+        domain: safe.domain,
+        title: safe.domain,
+        summaryText: '',
+        wordCount: 0,
+        provider: 'direct_fetch',
+        error: `تعذر قراءة الصفحة (${resp.status}).`,
+      };
+    }
+    const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+    if (!contentType.includes('text/html') && !contentType.includes('text/plain')) {
+      return {
+        ok: false,
+        url: safe.url,
+        domain: safe.domain,
+        title: safe.domain,
+        summaryText: '',
+        wordCount: 0,
+        provider: 'direct_fetch',
+        error: 'نوع الملف غير مدعوم للمعاينة النصية داخل التطبيق.',
+      };
+    }
+    const rawBody = (await resp.text()).slice(0, 250_000);
+    const extracted = contentType.includes('text/html')
+      ? stripHtmlToReadableText(rawBody)
+      : { title: safe.domain, text: rawBody.slice(0, 5000) };
+    const wordCount = extracted.text.split(/\s+/).filter(Boolean).length;
+    return {
+      ok: true,
+      url: safe.url,
+      domain: safe.domain,
+      title: extracted.title || safe.domain,
+      summaryText: extracted.text,
+      wordCount,
+      provider: 'direct_fetch',
+    };
+  } catch (err) {
+    recordAiEvent('warn', 'search', `Safe reader error for ${safe.domain}: ${String(err)}`);
+    return {
+      ok: false,
+      url: safe.url,
+      domain: safe.domain,
+      title: safe.domain,
+      summaryText: '',
+      wordCount: 0,
+      provider: 'direct_fetch',
+      error: 'تعذر تحميل معاينة الصفحة حالياً.',
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function searchEyewearImagesWithPexels(params: {
+  query: string;
+  perPage?: number;
+}): Promise<ImageSearchResponse> {
+  const cleanQuery = String(params.query || '').trim().slice(0, 140);
+  if (!cleanQuery) {
+    return {
+      ok: false,
+      configured: Boolean(resolvePexelsApiKey()),
+      query: '',
+      images: [],
+      error: 'اكتب اسم الموديل أو نوع النظارة للبحث عن صور.',
+    };
+  }
+
+  const pexelsKey = resolvePexelsApiKey();
+  if (!pexelsKey) {
+    return {
+      ok: false,
+      configured: false,
+      query: cleanQuery,
+      images: [],
+      notice:
+        'مفتاح Pexels غير مضاف على الخادم حالياً (PEXELS_API_KEY). أضفه في إعدادات البيئة لتفعيل معرض الصور الحقيقية.',
+    };
+  }
+
+  const normalizedQuery = /glasses|eyewear|sunglasses|frames|opti|نظار/i.test(cleanQuery)
+    ? cleanQuery
+    : `${cleanQuery} eyewear sunglasses`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10_000);
+  try {
+    const url = `https://api.pexels.com/v1/search?query=${encodeURIComponent(normalizedQuery)}&per_page=${Math.max(
+      1,
+      Math.min(12, params.perPage ?? 8),
+    )}&orientation=landscape`;
+
+    const resp = await fetch(url, {
+      headers: {
+        Authorization: pexelsKey,
+        Accept: 'application/json',
+      },
+      signal: controller.signal,
+    });
+
+    if (!resp.ok) {
+      recordAiEvent('error', 'images', `Pexels HTTP ${resp.status}`);
+      return {
+        ok: false,
+        configured: true,
+        query: cleanQuery,
+        images: [],
+        error: `تعذر جلب الصور من Pexels (${resp.status}).`,
+      };
+    }
+
+    const json = (await resp.json().catch(() => ({}))) as {
+      photos?: Array<{
+        id?: number;
+        width?: number;
+        height?: number;
+        url?: string;
+        photographer?: string;
+        alt?: string;
+        src?: {
+          large?: string;
+          medium?: string;
+          original?: string;
+        };
+      }>;
+    };
+
+    const images: ProductImageCard[] = [];
+    for (const p of json.photos ?? []) {
+      const imageUrl = validateExternalHttpUrl(p?.src?.large || p?.src?.original)?.url;
+      const thumbnailUrl = validateExternalHttpUrl(p?.src?.medium || p?.src?.large)?.url;
+      const sourceUrl = validateExternalHttpUrl(p?.url)?.url || 'https://www.pexels.com';
+      if (!imageUrl || !thumbnailUrl) continue;
+      images.push({
+        id: `px_${p.id ?? Math.random().toString(36).slice(2, 8)}`,
+        title: String(p.alt || cleanQuery).trim().slice(0, 140),
+        queryTag: cleanQuery,
+        imageUrl,
+        thumbnailUrl,
+        photographer: String(p.photographer || 'Pexels Creator').trim().slice(0, 80),
+        sourceName: 'Pexels',
+        sourceUrl,
+        width: Number(p.width) || 1200,
+        height: Number(p.height) || 800,
+      });
+    }
+
+    return {
+      ok: true,
+      configured: true,
+      query: cleanQuery,
+      images,
+    };
+  } catch (err) {
+    recordAiEvent('error', 'images', `Pexels request error: ${String(err)}`);
+    return {
+      ok: false,
+      configured: true,
+      query: cleanQuery,
+      images: [],
+      error: 'تعذر الاتصال بخدمة الصور حالياً.',
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function callNvidiaChatCompletion(params: {
+  systemInstruction: string;
+  userPrompt: string;
+  expectJson?: boolean;
+  maxTokens?: number;
+}): Promise<{
+  ok: boolean;
+  text?: string;
+  modelUsed: string;
+  status?: number;
+  error?: string;
+}> {
+  const nvidiaKey = resolveNvidiaApiKey();
+  const modelUsed = resolveNvidiaModel();
+  if (!nvidiaKey) {
+    return {
+      ok: false,
+      modelUsed,
+      status: 503,
+      error: 'NVIDIA_API_KEY is not configured.',
+    };
+  }
+
+  const runRequest = async (useJsonFormat: boolean) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 25_000);
+    try {
+      const response = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          Authorization: `Bearer ${nvidiaKey}`,
+        },
+        body: JSON.stringify({
+          model: modelUsed,
+          messages: [
+            { role: 'system', content: params.systemInstruction },
+            { role: 'user', content: params.userPrompt },
+          ],
+          temperature: 0.25,
+          max_tokens: params.maxTokens ?? 1800,
+          ...(useJsonFormat ? { response_format: { type: 'json_object' } } : {}),
+        }),
+        signal: controller.signal,
+      });
+
+      const payload = (await response.json().catch(() => ({}))) as {
+        choices?: Array<{ message?: { content?: string } }>;
+        error?: { message?: string };
+        detail?: string;
+      };
+      if (!response.ok) {
+        return {
+          ok: false,
+          modelUsed,
+          status: response.status,
+          error:
+            payload?.error?.message ||
+            payload?.detail ||
+            `NVIDIA NIM HTTP ${response.status}`,
+        };
+      }
+      const text = String(payload?.choices?.[0]?.message?.content || '').trim();
+      if (!text) {
+        return {
+          ok: false,
+          modelUsed,
+          status: 502,
+          error: 'Empty NVIDIA NIM response.',
+        };
+      }
+      return { ok: true, text, modelUsed };
+    } catch (err) {
+      return {
+        ok: false,
+        modelUsed,
+        status: 502,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  let res = await runRequest(Boolean(params.expectJson));
+  if (!res.ok && params.expectJson && res.status === 400) {
+    res = await runRequest(false);
+  }
+  if (!res.ok) {
+    recordAiEvent('error', 'core', `NVIDIA NIM (${modelUsed}) error: ${res.error || 'unknown'}`);
+  }
+  return res;
+}
+
+export function getAiServicesStatus(rateKey = 'admin'): {
+  ok: boolean;
+  defaultModel: AllowedChatModel;
+  liveModel: string;
+  transcribeModel: string;
+  ttsModel: string;
+  availableModels: readonly AllowedChatModel[];
+  availableVoices: readonly AllowedLiveVoice[];
+  usage: AiUsageSummary;
+  providers: ProviderHealthStatus[];
+} {
+  const hasGemini = Boolean(resolveGeminiApiKey());
+  const hasNvidia = Boolean(resolveNvidiaApiKey());
+  const hasTavily = Boolean(resolveTavilyApiKey());
+  const hasPexels = Boolean(resolvePexelsApiKey());
+  const activeChatModel = resolveChatModel();
+  const nvidiaModel = resolveNvidiaModel();
+
+  const providers: ProviderHealthStatus[] = [
+    {
+      id: 'gemini_core',
+      labelAr: 'العقل الأساسي (Gemini Core)',
+      labelEn: 'AI Core (Gemini)',
+      configured: hasGemini,
+      activeModel: activeChatModel,
+      status: hasGemini ? 'ready' : hasNvidia ? 'degraded' : 'unconfigured',
+      detailAr: hasGemini
+        ? `مفعّل ويعمل بالنموذج ${activeChatModel}`
+        : hasNvidia
+          ? 'غير مضبوط؛ يعمل المساعد نصياً عبر بديل NVIDIA NIM لحين إضافة GEMINI_API_KEY.'
+          : 'أضف GEMINI_API_KEY على الخادم لتفعيل المساعد.',
+      detailEn: hasGemini
+        ? `Active with ${activeChatModel}`
+        : hasNvidia
+          ? 'Not set; text chat is using NVIDIA NIM fallback until GEMINI_API_KEY is added.'
+          : 'Configure GEMINI_API_KEY on server secrets.',
+    },
+    {
+      id: 'gemini_live',
+      labelAr: 'الصوت المباشر (Gemini Live)',
+      labelEn: 'Live Voice (Gemini Live)',
+      configured: hasGemini,
+      activeModel: LIVE_VOICE_GEMINI_MODEL,
+      status: hasGemini ? 'ready' : 'unconfigured',
+      detailAr: hasGemini
+        ? `مفعّل ثنائي الاتجاه (${LIVE_VOICE_GEMINI_MODEL})`
+        : 'يعتمد على GEMINI_API_KEY على الخادم.',
+      detailEn: hasGemini
+        ? `Two-way audio ready (${LIVE_VOICE_GEMINI_MODEL})`
+        : 'Requires GEMINI_API_KEY on server.',
+    },
+    {
+      id: 'nvidia_nim',
+      labelAr: 'محرك احتياطي (NVIDIA NIM)',
+      labelEn: 'Fallback LLM (NVIDIA NIM)',
+      configured: hasNvidia,
+      activeModel: nvidiaModel,
+      status: hasNvidia ? 'ready' : 'unconfigured',
+      detailAr: hasNvidia
+        ? `مفعّل بنموذج ${nvidiaModel} كمحرك نصي وتحليل بديل`
+        : 'اختياري: أضف NVIDIA_API_KEY كبديل نصي عند غياب Gemini.',
+      detailEn: hasNvidia
+        ? `Active fallback via ${nvidiaModel}`
+        : 'Optional: add NVIDIA_API_KEY as fallback chat engine.',
+    },
+    {
+      id: 'tavily_search',
+      labelAr: 'بحث الإنترنت (Tavily Search)',
+      labelEn: 'Web Search (Tavily)',
+      configured: hasTavily,
+      status: hasTavily ? 'ready' : 'unconfigured',
+      detailAr: hasTavily
+        ? 'مفعّل لنتائج الويب واستخراج المقالات'
+        : 'اختياري: أضف TAVILY_API_KEY لبطاقات بحث متقدمة (بحث Gemini متاح كبديل).',
+      detailEn: hasTavily
+        ? 'Configured for structured web search & page extract'
+        : 'Optional: add TAVILY_API_KEY for rich search cards.',
+    },
+    {
+      id: 'pexels_images',
+      labelAr: 'معرض الصور (Pexels Gallery)',
+      labelEn: 'Image Gallery (Pexels)',
+      configured: hasPexels,
+      status: hasPexels ? 'ready' : 'unconfigured',
+      detailAr: hasPexels
+        ? 'مفعّل لجلب صور النظارات الحقيقية مع حفظ حقوق المصدر'
+        : 'أضف PEXELS_API_KEY على الخادم لتفعيل معرض صور النظارات.',
+      detailEn: hasPexels
+        ? 'Configured for licensed eyewear photography'
+        : 'Add PEXELS_API_KEY on server for real eyewear photos.',
+    },
+  ];
+
+  return {
+    ok: true,
+    defaultModel: activeChatModel,
+    liveModel: LIVE_VOICE_GEMINI_MODEL,
+    transcribeModel: TRANSCRIBE_GEMINI_MODEL,
+    ttsModel: TTS_GEMINI_MODEL,
+    availableModels: ALLOWED_CHAT_MODELS,
+    availableVoices: ALLOWED_LIVE_VOICES,
+    usage: getAiUsageSummary(rateKey),
+    providers,
+  };
+}
+
+export async function runAiConnectionTests(): Promise<{
+  ok: boolean;
+  testedAtMs: number;
+  results: Array<{
+    id: ProviderHealthStatus['id'];
+    ok: boolean;
+    latencyMs: number;
+    messageAr: string;
+    messageEn: string;
+  }>;
+}> {
+  const results: Array<{
+    id: ProviderHealthStatus['id'];
+    ok: boolean;
+    latencyMs: number;
+    messageAr: string;
+    messageEn: string;
+  }> = [];
+
+  const geminiKey = resolveGeminiApiKey();
+  const chatModel = resolveChatModel();
+
+  // 1. Test Gemini Core
+  const t0 = Date.now();
+  if (!geminiKey) {
+    results.push({
+      id: 'gemini_core',
+      ok: false,
+      latencyMs: 0,
+      messageAr: 'مفتاح GEMINI_API_KEY غير مضبوط على الخادم.',
+      messageEn: 'GEMINI_API_KEY is missing on server.',
+    });
+    results.push({
+      id: 'gemini_live',
+      ok: false,
+      latencyMs: 0,
+      messageAr: 'يلزم ضبط GEMINI_API_KEY لتفعيل Gemini Live.',
+      messageEn: 'GEMINI_API_KEY required for Live Voice.',
+    });
+  } else {
+    try {
+      const ai = getStandardAiClient(geminiKey);
+      const interaction = await ai.interactions.create({
+        model: chatModel,
+        input: 'Reply with OK only.',
+        store: false,
+        generation_config: { thinking_level: 'low' },
+      });
+      const text = (interaction.output_text || '').trim();
+      const latencyMs = Date.now() - t0;
+      const ok = Boolean(text);
+      results.push({
+        id: 'gemini_core',
+        ok,
+        latencyMs,
+        messageAr: ok ? `متصل بنجاح (${chatModel}) — ${latencyMs}ms` : 'استجابة فارغة من Gemini',
+        messageEn: ok ? `Connected (${chatModel}) in ${latencyMs}ms` : 'Empty Gemini response',
+      });
+      results.push({
+        id: 'gemini_live',
+        ok,
+        latencyMs,
+        messageAr: ok
+          ? `مصادقة Live جاهزة (${LIVE_VOICE_GEMINI_MODEL})`
+          : 'تعذر التحقق من صلاحية Live',
+        messageEn: ok
+          ? `Live auth ready (${LIVE_VOICE_GEMINI_MODEL})`
+          : 'Live check failed',
+      });
+    } catch (err) {
+      const latencyMs = Date.now() - t0;
+      const msg = err instanceof Error ? err.message : String(err);
+      recordAiEvent('error', 'core', `Connection test failed: ${msg}`);
+      results.push({
+        id: 'gemini_core',
+        ok: false,
+        latencyMs,
+        messageAr: 'فشل الاتصال بنموذج Gemini. تحقق من صلاحية المفتاح.',
+        messageEn: 'Gemini connection failed. Verify server key.',
+      });
+      results.push({
+        id: 'gemini_live',
+        ok: false,
+        latencyMs,
+        messageAr: 'تعذر التحقق من قناة الصوت المباشر.',
+        messageEn: 'Live voice check failed.',
+      });
+    }
+  }
+
+  // 2. Test NVIDIA NIM (if configured)
+  const tNvidia = Date.now();
+  if (resolveNvidiaApiKey()) {
+    const nvRes = await callNvidiaChatCompletion({
+      systemInstruction: 'Reply with OK only.',
+      userPrompt: 'OK',
+      expectJson: false,
+      maxTokens: 16,
+    });
+    const latencyMs = Date.now() - tNvidia;
+    results.push({
+      id: 'nvidia_nim',
+      ok: nvRes.ok,
+      latencyMs,
+      messageAr: nvRes.ok
+        ? `متصل بنجاح (${nvRes.modelUsed}) — ${latencyMs}ms`
+        : nvRes.error || 'فشل الاتصال بـ NVIDIA NIM',
+      messageEn: nvRes.ok
+        ? `Connected (${nvRes.modelUsed}) in ${latencyMs}ms`
+        : nvRes.error || 'NVIDIA NIM failed',
+    });
+  } else {
+    results.push({
+      id: 'nvidia_nim',
+      ok: false,
+      latencyMs: 0,
+      messageAr: 'غير مفعّل (NVIDIA_API_KEY اختياري غير موجود).',
+      messageEn: 'Not configured (optional NVIDIA_API_KEY missing).',
+    });
+  }
+
+  // 3. Test Tavily
+  const t1 = Date.now();
+  if (!resolveTavilyApiKey()) {
+    results.push({
+      id: 'tavily_search',
+      ok: false,
+      latencyMs: 0,
+      messageAr: 'غير مفعّل (TAVILY_API_KEY غير موجود في البيئة).',
+      messageEn: 'Not configured (TAVILY_API_KEY missing).',
+    });
+  } else {
+    const searchRes = await searchWebWithTavily({
+      query: 'Ray-Ban optical frames',
+      maxResults: 1,
+      includeAnswer: false,
+    });
+    const latencyMs = Date.now() - t1;
+    results.push({
+      id: 'tavily_search',
+      ok: searchRes.ok,
+      latencyMs,
+      messageAr: searchRes.ok ? `متصل بنجاح — ${latencyMs}ms` : searchRes.error || 'فشل الاتصال بـ Tavily',
+      messageEn: searchRes.ok ? `Connected in ${latencyMs}ms` : searchRes.error || 'Tavily failed',
+    });
+  }
+
+  // 4. Test Pexels
+  const t2 = Date.now();
+  if (!resolvePexelsApiKey()) {
+    results.push({
+      id: 'pexels_images',
+      ok: false,
+      latencyMs: 0,
+      messageAr: 'غير مفعّل (PEXELS_API_KEY غير موجود في البيئة).',
+      messageEn: 'Not configured (PEXELS_API_KEY missing).',
+    });
+  } else {
+    const imgRes = await searchEyewearImagesWithPexels({ query: 'eyeglasses', perPage: 1 });
+    const latencyMs = Date.now() - t2;
+    results.push({
+      id: 'pexels_images',
+      ok: imgRes.ok,
+      latencyMs,
+      messageAr: imgRes.ok ? `متصل بنجاح — ${latencyMs}ms` : imgRes.error || 'فشل الاتصال بـ Pexels',
+      messageEn: imgRes.ok ? `Connected in ${latencyMs}ms` : imgRes.error || 'Pexels failed',
+    });
+  }
+
+  return {
+    ok: results.some((r) => r.ok),
+    testedAtMs: Date.now(),
+    results,
+  };
+}

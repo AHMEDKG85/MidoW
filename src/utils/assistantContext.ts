@@ -5,12 +5,21 @@ import {
 } from '../types/optics';
 import type {
   CustomerRecord,
+  LensInventorySnapshot,
   OrderFeedbackRecord,
   PriceItem,
   RepairRecord,
 } from '../types/optics';
-import type { InvVariant } from '../inventory/types';
-import { calculateRemaining, getOrderStageLabel, getPickupUrgency } from './optics';
+import type { InvMovement, InvVariant } from '../inventory/types';
+import {
+  calculateRemaining,
+  detectSheetPolarity,
+  getOrderStageLabel,
+  getPickupUrgency,
+  summarizeLensInventory,
+} from './optics';
+import { searchLensInventoryCells } from './midoAiBi';
+import { deriveTrackingCode } from './trackingSync';
 
 const MAX_ACTIVE_ORDERS = 45;
 const MAX_DELIVERED_ORDERS = 8;
@@ -18,6 +27,7 @@ const MAX_REPAIRS = 25;
 const MAX_LOW_STOCK = 15;
 const MAX_VARIANTS = 20;
 const MAX_PRICES = 25;
+const MAX_MOVEMENTS = 12;
 
 const stage = (list: readonly string[], i: number) =>
   list[Math.min(Math.max(i, 0), list.length - 1)] ?? '';
@@ -26,13 +36,14 @@ export interface AssistantContextExtras {
   priceItems?: PriceItem[];
   variants?: InvVariant[];
   lowStockAlerts?: InvVariant[];
+  movements?: InvMovement[];
+  lensInventory?: LensInventorySnapshot | null;
   orderFeedbacks?: OrderFeedbackRecord[];
 }
 
 /**
  * ملخص عملي مضغوط لحالة المحل يُرسل مع كل سؤال للمساعد.
- * يتضمن المعرفات [id:...] لربط الاقتراحات ورسائل واتساب بالعميل الصحيح في الواجهة،
- * دون إرسال أرقام الهواتف الحساسة للنموذج.
+ * يتضمن المعرفات [id:...] والعدسات وحركات المخزون دون إرسال أرقام الهواتف الحساسة للنموذج.
  */
 export function buildAssistantContext(
   shopName: string,
@@ -68,12 +79,14 @@ export function buildAssistantContext(
     (f) => f.needsAdjustment && f.adjustmentStatus === 'pending',
   );
 
-  // تحليلات السوق وأداء المبيعات والتسعير وسلوك العملاء
   const allCustomersCount = customers.length;
   const totalSales = customers.reduce((sum, c) => sum + Math.max(0, Number(c.total) || 0), 0);
   const totalCollected = customers.reduce((sum, c) => sum + Math.max(0, Number(c.paid) || 0), 0);
   const avgTicket = allCustomersCount > 0 ? Math.round(totalSales / allCustomersCount) : 0;
   const collectionPct = totalSales > 0 ? Math.round((totalCollected / totalSales) * 100) : 0;
+
+  const todayCustomers = customers.filter((c) => (c.date || '').slice(0, 10) === todayIso);
+  const todayRevenue = todayCustomers.reduce((s, c) => s + Math.max(0, Number(c.total) || 0), 0);
 
   const thisMonthKey = todayIso.slice(0, 7);
   const prevMonthDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
@@ -107,6 +120,10 @@ export function buildAssistantContext(
     if (identityKey) customerVisitCounts.set(identityKey, (customerVisitCounts.get(identityKey) ?? 0) + 1);
   }
 
+  const lastAddedCustomer = [...customers].sort(
+    (a, b) => (Date.parse(b.date || '') || 0) - (Date.parse(a.date || '') || 0),
+  )[0];
+
   const uniqueCustomers = customerVisitCounts.size;
   const repeatCustomers = Array.from(customerVisitCounts.values()).filter((n) => n > 1).length;
   const topFrames = [...frameCounts.entries()]
@@ -135,15 +152,46 @@ export function buildAssistantContext(
       ? (feedbacks.reduce((s, f) => s + (Number(f.glassesRating) || 0), 0) / feedbacks.length).toFixed(1)
       : '';
 
+  const lensSummary = summarizeLensInventory(extras.lensInventory ?? null);
+  const lowStockLenses = searchLensInventoryCells(extras.lensInventory, {
+    onlyLowStock: true,
+    limit: 10,
+  });
+
   const lines: string[] = [
     `المحل: ${shopName || 'Mido Optics'} | تاريخ اليوم: ${todayIso}`,
     `الملخص: طلبات نشطة=${activeOrders.length} (جاهز للاستلام=${readyOrders.length}، متأخر=${overdueOrders.length}، باقي مستحق=${totalActiveRemaining} ج.م) | طلبات مسلّمة=${deliveredOrders.length} | تصليحات نشطة=${activeRepairs.length} (باقي=${totalRepairRemaining} ج.م) | نواقص مخزون=${lowStock.length} | طلبات ضبط معلقة=${pendingAdjustments.length}`,
+    `مبيعات اليوم (${todayIso}): ${todayCustomers.length} فاتورة بإجمالي ${todayRevenue} ج.م${lastAddedCustomer ? ` | آخر عميل مضاف: [id:${lastAddedCustomer.id}] ${lastAddedCustomer.name} (${lastAddedCustomer.total} ج.م)` : ''}`,
     `تحليلات الأداء والسوق: إجمالي الفواتير=${allCustomersCount} (مبيعات=${totalSales} ج.م، تحصيل=${collectionPct}%، متوسط الفاتورة=${avgTicket} ج.م) | هذا الشهر(${thisMonthKey})=${thisMonthOrders} طلب/${thisMonthRevenue} ج.م مقابل الشهر السابق(${prevMonthKey})=${prevMonthOrders} طلب/${prevMonthRevenue} ج.م | عملاء متكررون=${repeatCustomers}/${uniqueCustomers} | تصليحات إجمالية=${repairs.length} (${totalRepairSales} ج.م)`,
     `الطلب حسب النوع: مسافات=${usageCounts.distance}، قراءة=${usageCounts.reading}، مسافات+قراءة=${usageCounts.distance_reading}${topFrames.length ? ` | أكثر الشمبرات طلباً: ${topFrames.join('، ')}` : ''}${topLenses.length ? ` | أكثر العدسات طلباً: ${topLenses.join('، ')}` : ''}`,
     `المخزون والتقييمات: أصناف منتهية=${outOfStockVariants} | أصناف بكميات كبيرة للترويج=${highStockVariants.join('، ') || 'لا يوجد'}${feedbacks.length ? ` | تقييمات(${feedbacks.length}): خدمة=${avgServiceRating}/5، نظارة=${avgGlassesRating}/5` : ' | لا توجد تقييمات مسجلة بعد'}`,
-    '',
-    'الطلبات النشطة ([id] الاسم | المرحلة(رقم/5) | موعد التسليم | الكلي/المدفوع/الباقي ج.م | الإطار / العدسة | الاستخدام):',
   ];
+
+  if (extras.lensInventory && lensSummary.sheetCount > 0) {
+    const sheetDetails = extras.lensInventory.sheetOrder
+      .map((id) => {
+        const s = extras.lensInventory?.sheets[id];
+        if (!s) return '';
+        const pol = detectSheetPolarity(id, s.name);
+        const units = Object.values(s.q || {}).reduce((acc, q) => acc + Math.max(0, Number(q) || 0), 0);
+        return `${s.name}[${pol}]: ${units}ق`;
+      })
+      .filter(Boolean)
+      .join(' | ');
+    lines.push(
+      `مخزون العدسات (Positive/Negative/Mix/SPH/CYL/B.N./PH.G): صفحات=${lensSummary.sheetCount} | مقاسات متوفرة=${lensSummary.stockedPowersCount} | إجمالي الوحدات=${lensSummary.totalUnits}${sheetDetails ? ` (${sheetDetails})` : ''}`,
+    );
+    if (lowStockLenses.length > 0) {
+      lines.push(
+        `نواقص العدسات: ${lowStockLenses.map((l) => `${l.sheetName}(${l.sph}/${l.cyl}:${l.qty})`).join('، ')}`,
+      );
+    }
+  }
+
+  lines.push(
+    '',
+    'الطلبات النشطة ([id] الكود | الاسم | المرحلة | موعد التسليم | الكلي/المدفوع/الباقي ج.م | الإطار / العدسة | الاستخدام):',
+  );
 
   const byUrgency = [...activeOrders].sort((a, b) =>
     (a.pickupDate || '9999').localeCompare(b.pickupDate || '9999'),
@@ -156,8 +204,9 @@ export function buildAssistantContext(
       c.r.some((v) => v && v !== '-') || c.l.some((v) => v && v !== '-')
         ? `R(${c.r.join('/')}) L(${c.l.join('/')})`
         : '';
+    const code = deriveTrackingCode(c);
     lines.push(
-      `- [id:${c.id}] ${c.name} | ${getOrderStageLabel(c.status)}(${c.status >= 4 ? '4' : '0'}/4) | ${c.pickupDate || 'بدون موعد'}${u.label ? ` (${u.label})` : ''} | ${c.total}/${c.paid}/${remaining} | ${[c.frame, c.lens].filter(Boolean).join(' / ') || '-'}${usage ? ` | ${usage}` : ''}${rx ? ` | ${rx}` : ''}`,
+      `- [id:${c.id}] ${code ? `#${code} ` : ''}${c.name} | ${getOrderStageLabel(c.status)}(${c.status >= 4 ? '4' : '0'}/4) | ${c.pickupDate || 'بدون موعد'}${u.label ? ` (${u.label})` : ''} | ${c.total}/${c.paid}/${remaining} | ${[c.frame, c.lens].filter(Boolean).join(' / ') || '-'}${usage ? ` | ${usage}` : ''}${rx ? ` | ${rx}` : ''}`,
     );
   }
   if (activeOrders.length > MAX_ACTIVE_ORDERS) {
@@ -170,8 +219,9 @@ export function buildAssistantContext(
       .sort((a, b) => (b.date || '').localeCompare(a.date || ''))
       .slice(0, MAX_DELIVERED_ORDERS);
     for (const c of recentDelivered) {
+      const code = deriveTrackingCode(c);
       lines.push(
-        `- [id:${c.id}] ${c.name} | ${(c.date || '').slice(0, 10) || '-'} | ${c.total}/${c.paid} | ${[c.frame, c.lens].filter(Boolean).join(' / ') || '-'}`,
+        `- [id:${c.id}] ${code ? `#${code} ` : ''}${c.name} | ${(c.date || '').slice(0, 10) || '-'} | ${c.total}/${c.paid} | ${[c.frame, c.lens].filter(Boolean).join(' / ') || '-'}`,
       );
     }
   }
@@ -201,6 +251,18 @@ export function buildAssistantContext(
       for (const v of inStock) {
         lines.push(`- ${v.brand ? `${v.brand} ` : ''}${v.modelName} | ${v.sku} | ${v.colorName || '-'} | كمية=${v.qty} | ${v.price} ج.م`);
       }
+    }
+  }
+
+  if (extras.movements && extras.movements.length > 0) {
+    const latestMovs = [...extras.movements]
+      .sort((a, b) => b.createdAtMs - a.createdAtMs)
+      .slice(0, MAX_MOVEMENTS);
+    lines.push('', 'أحدث حركات المخزون:');
+    for (const m of latestMovs) {
+      lines.push(
+        `- ${new Date(m.createdAtMs).toISOString().slice(0, 10)} | ${m.modelName} (${m.colorName || '-'}) | ${m.type} (${m.delta > 0 ? `+${m.delta}` : m.delta}) | بعد=${m.qtyAfter}`,
+      );
     }
   }
 

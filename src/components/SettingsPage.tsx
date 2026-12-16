@@ -29,6 +29,7 @@ import type { InvVariant } from '../inventory/types';
 import { LensInventoryPanel } from './LensInventoryPanel';
 import { SyncToolbar } from './SyncToolbar';
 import { ThemePicker } from './ThemePicker';
+import { AiSettingsSection } from './assistant/AiSettingsSection';
 import {
   CustomerProfile,
   CustomerRecord,
@@ -69,6 +70,7 @@ import {
 } from '../utils/shopFeatures';
 
 interface SettingsPageProps {
+  userId?: string | null;
   settings: ShopSettings;
   lensBridge: ReturnType<typeof useLensInventory>;
   trackingSyncStatus?: TrackingSyncStatus;
@@ -208,6 +210,7 @@ const SAMPLE_CUSTOMER: CustomerRecord = {
 };
 
 export const SettingsPage: React.FC<SettingsPageProps> = ({
+  userId,
   settings,
   lensBridge,
   trackingSyncStatus,
@@ -608,6 +611,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       {accountSync && <SyncToolbar variant="card" {...accountSync} onToast={onToast} />}
 
       <ThemePicker />
+
+      <AiSettingsSection userId={userId} uiLanguage={uiLanguage} onToast={onToast} />
 
       <form onSubmit={(e) => void handleSaveAll(e)} className="space-y-6">
         {/* 1. Interface Language + Quick Launchers + Phone Validation + Rx Lens Suggestion Calculator */}

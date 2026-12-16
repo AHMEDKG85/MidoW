@@ -1,0 +1,453 @@
+import type { InvMovement, InvVariant } from '../inventory/types';
+import type {
+  CustomerRecord,
+  LensInventorySnapshot,
+  NavPage,
+  RepairRecord,
+} from '../types/optics';
+import { calculateRemaining, getOrderStageLabel } from './optics';
+import { buildBusinessIntelligence, searchLensInventoryCells } from './midoAiBi';
+import {
+  CLIENT_MUTATION_ACTION_TYPES,
+  type AssistantSuggestedAction,
+  type PendingConfirmationItem,
+} from './midoAiTypes';
+import { deriveTrackingCode } from './trackingSync';
+
+export interface MidoRouteEntry {
+  id: NavPage;
+  labelAr: string;
+  labelEn: string;
+  aliases: string[];
+}
+
+export const MIDO_ROUTE_REGISTRY: MidoRouteEntry[] = [
+  { id: 'customers', labelAr: 'العملاء والفواتير', labelEn: 'Customers & Invoices', aliases: ['customers', 'home', 'العملاء', 'الرئيسية', 'الفواتير', 'الزباين'] },
+  { id: 'orders', labelAr: 'متابعة وواتساب الطلبات', labelEn: 'Orders & WhatsApp', aliases: ['orders', 'الطلبات', 'واتساب', 'متابعة'] },
+  { id: 'inventory', labelAr: 'المخزون', labelEn: 'Inventory', aliases: ['inventory', 'stock', 'المخزون', 'المخزن'] },
+  { id: 'glasses-catalog', labelAr: 'كتالوج النظارات', labelEn: 'Glasses Catalog', aliases: ['glasses-catalog', 'catalog', 'الكتالوج'] },
+  { id: 'reviews', labelAr: 'التقييمات وطلبات الضبط', labelEn: 'Reviews', aliases: ['reviews', 'التقييمات'] },
+  { id: 'repairs', labelAr: 'التصليحات واللحام', labelEn: 'Repairs', aliases: ['repairs', 'التصليحات', 'اللحام'] },
+  { id: 'repair-orders', labelAr: 'واتساب التصليحات', labelEn: 'Repair WhatsApp', aliases: ['repair-orders', 'واتساب التصليحات'] },
+  { id: 'archive', labelAr: 'الأرشيف', labelEn: 'Archive', aliases: ['archive', 'الأرشيف'] },
+  { id: 'prices', labelAr: 'قائمة الأسعار', labelEn: 'Price List', aliases: ['prices', 'الأسعار'] },
+  { id: 'stats', labelAr: 'الإحصائيات والتقارير', labelEn: 'Reports & Stats', aliases: ['stats', 'reports', 'الإحصائيات', 'التقارير'] },
+  { id: 'settings', labelAr: 'الإعدادات', labelEn: 'Settings', aliases: ['settings', 'الإعدادات'] },
+  { id: 'sync-status', labelAr: 'حالة المزامنة', labelEn: 'Sync Status', aliases: ['sync-status', 'sync', 'المزامنة'] },
+];
+
+const VALID_NAV_SET = new Set<string>(MIDO_ROUTE_REGISTRY.map((r) => r.id));
+
+export function resolveRegisteredRoute(rawPage: string): NavPage | null {
+  const clean = String(rawPage || '').trim().toLowerCase();
+  if (!clean) return null;
+  if (VALID_NAV_SET.has(clean)) return clean as NavPage;
+  const matched = MIDO_ROUTE_REGISTRY.find((r) =>
+    r.aliases.some((a) => a.toLowerCase() === clean),
+  );
+  return matched ? matched.id : null;
+}
+
+export function isConfirmationRequiredAction(action: AssistantSuggestedAction): boolean {
+  return CLIENT_MUTATION_ACTION_TYPES.has(action.type) || Boolean(action.requiresConfirmation);
+}
+
+export function buildConfirmationSummary(
+  action: AssistantSuggestedAction,
+  customers: CustomerRecord[],
+  lang: 'ar' | 'en' = 'ar',
+): PendingConfirmationItem {
+  const lines: Array<{ label: string; value: string }> = [];
+  const p = action.payload || {};
+  const matchedCustomer = action.recordId
+    ? customers.find((c) => c.id === action.recordId)
+    : p.name
+      ? customers.find((c) => c.name.toLowerCase().includes(p.name!.toLowerCase()))
+      : undefined;
+
+  if (action.type === 'create_customer') {
+    if (p.name) lines.push({ label: lang === 'en' ? 'Customer Name' : 'اسم العميل', value: p.name });
+    if (p.phone) lines.push({ label: lang === 'en' ? 'Phone' : 'الهاتف', value: p.phone });
+    if (p.frame) lines.push({ label: lang === 'en' ? 'Frame' : 'الإطار', value: p.frame });
+    if (p.lens) lines.push({ label: lang === 'en' ? 'Lens' : 'العدسة', value: p.lens });
+    if (p.total !== undefined) lines.push({ label: lang === 'en' ? 'Total' : 'الإجمالي', value: `${p.total} ج.م` });
+    if (p.paid !== undefined) lines.push({ label: lang === 'en' ? 'Paid' : 'المدفوع', value: `${p.paid} ج.م` });
+    if (p.pickupDate) lines.push({ label: lang === 'en' ? 'Pickup Date' : 'موعد التسليم', value: p.pickupDate });
+  } else if (action.type === 'update_customer_phone') {
+    lines.push({
+      label: lang === 'en' ? 'Customer' : 'العميل',
+      value: matchedCustomer?.name || p.name || action.recordId,
+    });
+    if (matchedCustomer?.phone) {
+      lines.push({ label: lang === 'en' ? 'Current Phone' : 'الهاتف الحالي', value: matchedCustomer.phone });
+    }
+    if (p.phone) {
+      lines.push({ label: lang === 'en' ? 'New Phone' : 'الهاتف الجديد', value: p.phone });
+    }
+  } else if (action.type === 'create_inventory_product') {
+    if (p.name || p.frame) lines.push({ label: lang === 'en' ? 'Model' : 'الموديل', value: p.name || p.frame || '' });
+    if (p.brand) lines.push({ label: lang === 'en' ? 'Brand' : 'الماركة', value: p.brand });
+    if (p.colorName) lines.push({ label: lang === 'en' ? 'Color' : 'اللون', value: p.colorName });
+    if (p.qty !== undefined) lines.push({ label: lang === 'en' ? 'Quantity' : 'الكمية', value: String(p.qty) });
+    if (p.total !== undefined) lines.push({ label: lang === 'en' ? 'Price' : 'السعر', value: `${p.total} ج.م` });
+  } else if (action.type === 'deliver_customer' || action.type === 'advance_stage') {
+    lines.push({
+      label: lang === 'en' ? 'Customer / Invoice' : 'العميل / الفاتورة',
+      value: matchedCustomer?.name || action.recordId,
+    });
+    if (matchedCustomer) {
+      const rem = calculateRemaining(matchedCustomer.total, matchedCustomer.paid);
+      lines.push({
+        label: lang === 'en' ? 'Total / Paid / Remaining' : 'الكلي / المدفوع / الباقي',
+        value: `${matchedCustomer.total} / ${matchedCustomer.paid} / ${rem} ج.م`,
+      });
+    }
+    lines.push({
+      label: lang === 'en' ? 'Operation' : 'العملية',
+      value:
+        action.type === 'deliver_customer'
+          ? lang === 'en'
+            ? 'Mark as Delivered'
+            : 'تأكيد تسليم النظارة للعميل'
+          : `${lang === 'en' ? 'Move to stage' : 'تحديث المرحلة إلى'}: ${getOrderStageLabel(action.nextStage)}`,
+    });
+  } else if (action.type === 'create_repair') {
+    if (p.name) lines.push({ label: lang === 'en' ? 'Customer' : 'العميل', value: p.name });
+    if (p.glassesType || p.weldingType) {
+      lines.push({
+        label: lang === 'en' ? 'Repair Details' : 'التفاصيل',
+        value: [p.glassesType, p.weldingType].filter(Boolean).join(' — '),
+      });
+    }
+    if (p.total !== undefined) lines.push({ label: lang === 'en' ? 'Cost' : 'التكلفة', value: `${p.total} ج.م` });
+    if (p.paid !== undefined) lines.push({ label: lang === 'en' ? 'Paid' : 'المدفوع', value: `${p.paid} ج.م` });
+  } else if (action.type === 'add_price_item') {
+    if (p.name) lines.push({ label: lang === 'en' ? 'Item' : 'الصنف', value: p.name });
+    if (p.total !== undefined) lines.push({ label: lang === 'en' ? 'Price' : 'السعر', value: `${p.total} ج.م` });
+  } else {
+    lines.push({ label: lang === 'en' ? 'Action' : 'الإجراء', value: action.label });
+    if (action.recordId) lines.push({ label: 'ID', value: action.recordId });
+  }
+
+  return {
+    id: `conf_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    action,
+    title: action.label,
+    summaryLines: lines,
+    createdAtMs: Date.now(),
+  };
+}
+
+export interface MidoReadToolInput {
+  operation: string;
+  query?: string;
+  recordId?: string;
+  sph?: string;
+  cyl?: string;
+  polarity?: 'plus' | 'minus' | 'mix' | 'any';
+  customers: CustomerRecord[];
+  repairs: RepairRecord[];
+  variants: InvVariant[];
+  movements?: InvMovement[];
+  lensInventory?: LensInventorySnapshot | null;
+}
+
+export function executeMidoReadTool(input: MidoReadToolInput): {
+  ok: boolean;
+  summaryText: string;
+  matchedRecordId?: string;
+  data?: Record<string, unknown>;
+} {
+  const q = String(input.query || '').trim().toLowerCase();
+  const op = input.operation;
+
+  if (op === 'search_customers') {
+    const matches = input.customers
+      .filter((c) => {
+        if (!q) return true;
+        const code = deriveTrackingCode(c).toLowerCase();
+        return (
+          c.name.toLowerCase().includes(q) ||
+          (c.phone || '').includes(q) ||
+          code.includes(q) ||
+          (c.frame || '').toLowerCase().includes(q)
+        );
+      })
+      .slice(0, 10);
+
+    if (matches.length === 0) {
+      return { ok: true, summaryText: q ? `لم يتم العثور على عملاء مطابقين لـ "${input.query}".` : 'لا يوجد عملاء مسجلون بعد.', data: { count: 0, customers: [] } };
+    }
+    const text = matches
+      .map(
+        (c) =>
+          `• [id:${c.id}] ${c.name} | هاتف: ${c.phone || '-'} | ${c.delivered ? 'تم التسليم' : getOrderStageLabel(c.status)} | الإجمالي ${c.total} / الباقي ${calculateRemaining(c.total, c.paid)} ج.م`,
+      )
+      .join('\n');
+    return {
+      ok: true,
+      matchedRecordId: matches[0].id,
+      summaryText: `نتائج البحث عن العملاء (${matches.length}):\n${text}`,
+      data: {
+        count: matches.length,
+        customers: matches.map((c) => ({
+          id: c.id,
+          name: c.name,
+          phone: c.phone,
+          frame: c.frame,
+          lens: c.lens,
+          total: c.total,
+          paid: c.paid,
+          remaining: calculateRemaining(c.total, c.paid),
+          delivered: c.delivered,
+          trackingCode: deriveTrackingCode(c),
+        })),
+      },
+    };
+  }
+
+  if (op === 'get_last_customer') {
+    if (input.customers.length === 0) {
+      return { ok: true, summaryText: 'لا يوجد عملاء مسجلون حالياً.' };
+    }
+    const sorted = [...input.customers].sort(
+      (a, b) => (Date.parse(b.date || '') || 0) - (Date.parse(a.date || '') || 0),
+    );
+    const last = sorted[0];
+    return {
+      ok: true,
+      matchedRecordId: last.id,
+      summaryText: `آخر عميل مضاف: ${last.name} | الهاتف: ${last.phone || '-'} | الإطار: ${last.frame || '-'} | العدسة: ${last.lens || '-'} | الإجمالي: ${last.total} ج.م | المدفوع: ${last.paid} ج.م | الباقي: ${calculateRemaining(last.total, last.paid)} ج.م`,
+      data: { customer: { id: last.id, name: last.name, phone: last.phone, frame: last.frame, lens: last.lens, total: last.total, paid: last.paid, date: last.date } },
+    };
+  }
+
+  if (op === 'get_customer_history') {
+    const target = input.recordId
+      ? input.customers.find((c) => c.id === input.recordId)
+      : input.customers.find((c) => c.name.toLowerCase().includes(q) || (c.phone || '').includes(q));
+    if (!target) {
+      return { ok: false, summaryText: 'لم يتم العثور على العميل المطلوب لعرض تاريخ مشترياته.' };
+    }
+    const history = input.customers.filter(
+      (c) =>
+        (target.customerProfileId && c.customerProfileId === target.customerProfileId) ||
+        (target.phone && c.phone === target.phone) ||
+        c.name.trim().toLowerCase() === target.name.trim().toLowerCase(),
+    );
+    const totalSpent = history.reduce((s, c) => s + (Number(c.total) || 0), 0);
+    const lines = history
+      .slice(0, 10)
+      .map(
+        (h) =>
+          `• ${(h.date || '').slice(0, 10) || '-'} | ${h.frame || '-'} / ${h.lens || '-'} | ${h.total} ج.م (${h.delivered ? 'مُسلّم' : 'نشط'})`,
+      )
+      .join('\n');
+    return {
+      ok: true,
+      matchedRecordId: target.id,
+      summaryText: `تاريخ مشتريات "${target.name}" (${history.length} فواتير، إجمالي ${totalSpent} ج.م):\n${lines}`,
+      data: { customerName: target.name, ordersCount: history.length, totalSpent },
+    };
+  }
+
+  if (op === 'list_undelivered_customers') {
+    const pending = input.customers.filter((c) => !c.delivered);
+    const summary = pending
+      .slice(0, 12)
+      .map(
+        (c) =>
+          `• ${c.name} | ${getOrderStageLabel(c.status)} | تسليم: ${c.pickupDate || 'بدون موعد'} | باقي: ${calculateRemaining(c.total, c.paid)} ج.م`,
+      )
+      .join('\n');
+    return {
+      ok: true,
+      summaryText:
+        pending.length === 0
+          ? 'جميع الطلبات الحالية تم تسليمها.'
+          : `العملاء الذين لم يستلموا طلباتهم (${pending.length}):\n${summary}`,
+      data: { count: pending.length },
+    };
+  }
+
+  if (op === 'search_inventory') {
+    const active = input.variants.filter((v) => v.status === 'active');
+    const matches = active
+      .filter((v) => {
+        if (!q) return true;
+        const hay = `${v.brand} ${v.modelName} ${v.sku} ${v.colorName} ${v.barcode}`.toLowerCase();
+        return hay.includes(q);
+      })
+      .slice(0, 12);
+    if (matches.length === 0) {
+      return { ok: true, summaryText: `لم يتم العثور على موديلات مطابقة لـ "${input.query || ''}" في المخزون.` };
+    }
+    const lines = matches
+      .map(
+        (v) => `• ${v.brand ? `${v.brand} ` : ''}${v.modelName} (${v.colorName || 'أساسي'}) | SKU: ${v.sku} | الكمية: ${v.qty} | السعر: ${v.price} ج.م`,
+      )
+      .join('\n');
+    return {
+      ok: true,
+      summaryText: `نتائج المخزون (${matches.length}):\n${lines}`,
+      data: { count: matches.length, variants: matches.map((v) => ({ id: v.id, brand: v.brand, modelName: v.modelName, colorName: v.colorName, qty: v.qty, price: v.price })) },
+    };
+  }
+
+  if (op === 'get_low_stock_items') {
+    const bi = buildBusinessIntelligence({
+      customers: input.customers,
+      repairs: input.repairs,
+      variants: input.variants,
+      movements: input.movements,
+      lensInventory: input.lensInventory,
+    });
+    const frameLines = bi.lowStockFrames
+      .map((f) => `• [إطار] ${f.brand ? `${f.brand} ` : ''}${f.name} (${f.colorName}) — متبقي: ${f.qty}`)
+      .join('\n');
+    const lensLines = bi.lowStockLenses
+      .slice(0, 8)
+      .map((l) => `• [عدسة] ${l.sheetName} (SPH ${l.sph} / CYL ${l.cyl}) — متبقي: ${l.qty}`)
+      .join('\n');
+    return {
+      ok: true,
+      summaryText: [
+        `الأصناف التي قاربت على النفاد:`,
+        frameLines || 'لا توجد نواقص في الشمبرات.',
+        lensLines ? `\nنواقص مخزون العدسات:\n${lensLines}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+      data: { lowFramesCount: bi.lowStockFrames.length, lowLensesCount: bi.lowStockLenses.length },
+    };
+  }
+
+  if (op === 'get_top_selling_products') {
+    const bi = buildBusinessIntelligence({
+      customers: input.customers,
+      repairs: input.repairs,
+      variants: input.variants,
+      movements: input.movements,
+      lensInventory: input.lensInventory,
+    });
+    const lines = bi.topSellingFrames
+      .map((f, idx) => `${idx + 1}. ${f.name} — ${f.count} مرة (${f.revenue} ج.م)`)
+      .join('\n');
+    return {
+      ok: true,
+      summaryText: lines ? `أكثر الموديلات مبيعاً:\n${lines}` : 'لا توجد بيانات مبيعات كافية بعد.',
+      data: { topSellingFrames: bi.topSellingFrames },
+    };
+  }
+
+  if (op === 'get_inventory_movements') {
+    const movs = (input.movements ?? [])
+      .filter((m) =>
+        q
+          ? `${m.modelName} ${m.sku} ${m.colorName} ${m.reason}`.toLowerCase().includes(q)
+          : true,
+      )
+      .sort((a, b) => b.createdAtMs - a.createdAtMs)
+      .slice(0, 12);
+    if (movs.length === 0) {
+      return { ok: true, summaryText: 'لا توجد حركات مخزون مطابقة مسجلة.' };
+    }
+    const lines = movs
+      .map(
+        (m) =>
+          `• ${new Date(m.createdAtMs).toISOString().slice(0, 10)} | ${m.modelName} (${m.colorName}) | ${m.type} (${m.delta > 0 ? `+${m.delta}` : m.delta}) | بعد: ${m.qtyAfter}${m.reason ? ` — ${m.reason}` : ''}`,
+      )
+      .join('\n');
+    return { ok: true, summaryText: `حركات المخزون (${movs.length}):\n${lines}` };
+  }
+
+  if (op === 'search_lenses') {
+    const matches = searchLensInventoryCells(input.lensInventory, {
+      query: input.query,
+      sph: input.sph,
+      cyl: input.cyl,
+      polarity: input.polarity,
+      limit: 15,
+    });
+    if (!input.lensInventory) {
+      return { ok: false, summaryText: 'مخزون العدسات غير مربوط أو غير محمل حالياً.' };
+    }
+    if (matches.length === 0) {
+      return {
+        ok: true,
+        summaryText: `لا توجد عدسات متوفرة مطابقة للبحث "${input.query || `${input.sph || ''} ${input.cyl || ''}`}".`,
+      };
+    }
+    const lines = matches
+      .map(
+        (m) =>
+          `• ${m.sheetName} [${m.tags.join(', ')}] | SPH: ${m.sph} | CYL: ${m.cyl} | المتاح: ${m.qty}${m.isLowStock ? ' (منخفض)' : ''}`,
+      )
+      .join('\n');
+    return {
+      ok: true,
+      summaryText: `نتائج مخزون العدسات (${matches.length}):\n${lines}`,
+      data: { count: matches.length, matches },
+    };
+  }
+
+  if (op === 'get_today_invoices') {
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const todayList = input.customers.filter((c) => (c.date || '').slice(0, 10) === todayIso);
+    const totalToday = todayList.reduce((s, c) => s + (Number(c.total) || 0), 0);
+    if (todayList.length === 0) {
+      return { ok: true, summaryText: `لا توجد فواتير مسجلة اليوم (${todayIso}).` };
+    }
+    const lines = todayList
+      .map((c) => `• [id:${c.id}] ${c.name} | ${c.total} ج.م (مدفوع ${c.paid})`)
+      .join('\n');
+    return {
+      ok: true,
+      summaryText: `فواتير اليوم (${todayIso}): ${todayList.length} فاتورة بإجمالي ${totalToday} ج.م\n${lines}`,
+      data: { count: todayList.length, totalToday },
+    };
+  }
+
+  if (op === 'lookup_invoice') {
+    const needle = String(input.recordId || input.query || '').trim().toLowerCase();
+    const match = input.customers.find(
+      (c) =>
+        c.id.toLowerCase() === needle ||
+        deriveTrackingCode(c).toLowerCase() === needle ||
+        c.id.toLowerCase().endsWith(needle) ||
+        c.name.toLowerCase().includes(needle),
+    );
+    if (!match) {
+      return { ok: false, summaryText: `لم يتم العثور على فاتورة مطابقة لـ "${input.query || input.recordId || ''}".` };
+    }
+    const rem = calculateRemaining(match.total, match.paid);
+    const code = deriveTrackingCode(match);
+    return {
+      ok: true,
+      matchedRecordId: match.id,
+      summaryText: `فاتورة ${match.name} (${code || match.id}): الإطار ${match.frame || '-'} | العدسة ${match.lens || '-'} | الإجمالي ${match.total} ج.م | المدفوع ${match.paid} ج.م | الباقي ${rem} ج.م`,
+      data: { customerId: match.id, name: match.name, total: match.total, paid: match.paid, remaining: rem },
+    };
+  }
+
+  if (op === 'get_monthly_sales_summary' || op === 'show_bi_report') {
+    const bi = buildBusinessIntelligence({
+      customers: input.customers,
+      repairs: input.repairs,
+      variants: input.variants,
+      movements: input.movements,
+      lensInventory: input.lensInventory,
+    });
+    const growthTxt =
+      bi.monthGrowthPct === null
+        ? ''
+        : ` (${bi.monthGrowthPct >= 0 ? `+${bi.monthGrowthPct}%` : `${bi.monthGrowthPct}%`} عن الشهر السابق)`;
+    return {
+      ok: true,
+      summaryText: `مبيعات شهر ${bi.thisMonthKey}: ${bi.thisMonthOrders} فاتورة بإجمالي ${bi.thisMonthRevenue} ج.م${growthTxt} | متوسط الفاتورة: ${bi.avgInvoiceValue} ج.م | نسبة التحصيل: ${bi.collectionRatePct}% | إجمالي المبيعات الكلي: ${bi.totalSales} ج.م.`,
+      data: { bi },
+    };
+  }
+
+  return { ok: false, summaryText: `الأداة "${op}" غير معروفة.` };
+}

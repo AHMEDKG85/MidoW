@@ -18,9 +18,22 @@ import {
 } from './server/trackingService';
 import {
   runAssistant,
+  runFashionIntelligence,
   synthesizeAssistantSpeech,
   transcribeAssistantAudio,
 } from './server/assistantService';
+import {
+  extractWebPageSafely,
+  getAiEventLogs,
+  getAiServicesStatus,
+  runAiConnectionTests,
+  searchEyewearImagesWithPexels,
+  searchWebWithTavily,
+} from './server/aiProviders';
+import {
+  attachLiveVoiceWebSocket,
+  issueLiveVoiceTicket,
+} from './server/liveVoiceBridge';
 import {
   extractCategoriesFromTypesTs,
   parseGitHubInventoryText,
@@ -352,6 +365,7 @@ async function requireOperationsAdmin(
   next: NextFunction
 ): Promise<void> {
   if (hasValidConfiguredSyncSecret(req)) {
+    (req as Request & { adminRateKey?: string }).adminRateKey = `secret:${req.ip || 'admin'}`;
     next();
     return;
   }
@@ -359,6 +373,8 @@ async function requireOperationsAdmin(
   if (idToken) {
     const check = await verifyStoreFirebaseIdToken(idToken);
     if (check.valid) {
+      (req as Request & { adminRateKey?: string }).adminRateKey =
+        check.uid || check.email || String(req.ip || 'admin');
       next();
       return;
     }
@@ -469,6 +485,8 @@ async function startServer() {
             '',
         ).trim(),
       ),
+      tavilyConfigured: Boolean(String(process.env.TAVILY_API_KEY || '').trim()),
+      pexelsConfigured: Boolean(String(process.env.PEXELS_API_KEY || '').trim()),
       pendingWebhookOrders: webhookOrders.length,
     });
   });
@@ -939,20 +957,84 @@ async function startServer() {
     }
   });
 
-  // مساعد AI ذكي (عربي/إنجليزي): المفتاح على السيرفر فقط، والمسار لإدارة المحل المعتمدة
+  // مساعد Mido AI الذكي (عربي/إنجليزي + بحث + صور + صوت مباشر): المفاتيح على السيرفر فقط
+  const getAdminRateKey = (req: Request) =>
+    (req as Request & { adminRateKey?: string }).adminRateKey || String(req.ip || 'admin');
+
   app.post('/api/assistant/chat', requireOperationsAdmin, async (req: Request, res: Response) => {
-    const result = await runAssistant(req.body, String(req.ip || 'admin'));
+    const result = await runAssistant(req.body, getAdminRateKey(req));
     res.status(result.status).setHeader('Cache-Control', 'no-store').json(result.json);
   });
 
   app.post('/api/assistant/transcribe', requireOperationsAdmin, async (req: Request, res: Response) => {
-    const result = await transcribeAssistantAudio(req.body, String(req.ip || 'admin'));
+    const result = await transcribeAssistantAudio(req.body, getAdminRateKey(req));
     res.status(result.status).setHeader('Cache-Control', 'no-store').json(result.json);
   });
 
   app.post('/api/assistant/tts', requireOperationsAdmin, async (req: Request, res: Response) => {
-    const result = await synthesizeAssistantSpeech(req.body, String(req.ip || 'admin'));
+    const result = await synthesizeAssistantSpeech(req.body, getAdminRateKey(req));
     res.status(result.status).setHeader('Cache-Control', 'no-store').json(result.json);
+  });
+
+  app.get('/api/assistant/status', requireOperationsAdmin, (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(getAiServicesStatus(getAdminRateKey(req)));
+  });
+
+  app.post('/api/assistant/test', requireOperationsAdmin, async (_req: Request, res: Response) => {
+    const report = await runAiConnectionTests();
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(report);
+  });
+
+  app.get('/api/assistant/logs', requireOperationsAdmin, (req: Request, res: Response) => {
+    const limit = Number(req.query.limit) || 25;
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, logs: getAiEventLogs(limit) });
+  });
+
+  app.post('/api/assistant/search', requireOperationsAdmin, async (req: Request, res: Response) => {
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const result = await searchWebWithTavily({
+      query: String(body.query || ''),
+      maxResults: typeof body.maxResults === 'number' ? body.maxResults : 6,
+      searchDepth: body.searchDepth === 'advanced' ? 'advanced' : 'basic',
+    });
+    res.status(result.ok || !result.configured ? 200 : 502).setHeader('Cache-Control', 'no-store').json(result);
+  });
+
+  app.post('/api/assistant/extract', requireOperationsAdmin, async (req: Request, res: Response) => {
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const preview = await extractWebPageSafely(body.url);
+    res.status(preview.ok ? 200 : 400).setHeader('Cache-Control', 'no-store').json(preview);
+  });
+
+  app.post('/api/assistant/images', requireOperationsAdmin, async (req: Request, res: Response) => {
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const result = await searchEyewearImagesWithPexels({
+      query: String(body.query || ''),
+      perPage: typeof body.perPage === 'number' ? body.perPage : 8,
+    });
+    res.status(result.ok || !result.configured ? 200 : 502).setHeader('Cache-Control', 'no-store').json(result);
+  });
+
+  app.post('/api/assistant/fashion', requireOperationsAdmin, async (req: Request, res: Response) => {
+    const result = await runFashionIntelligence(req.body, getAdminRateKey(req));
+    res.status(result.status).setHeader('Cache-Control', 'no-store').json(result.json);
+  });
+
+  app.post('/api/assistant/live-ticket', requireOperationsAdmin, (req: Request, res: Response) => {
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const issued = issueLiveVoiceTicket({
+      rateKey: getAdminRateKey(req),
+      voiceName: body.voiceName,
+      language: body.language,
+      allowWebSearch: body.allowWebSearch !== false,
+      contextSnapshot: typeof body.context === 'string' ? body.context : '',
+      historySummary: typeof body.memory === 'string' ? body.memory : '',
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, ...issued });
   });
 
   // Safe GitHub repository inspector & eyewear inventory importer (allows only github.com public repos)
@@ -1237,6 +1319,8 @@ async function startServer() {
 
   process.once('SIGINT', () => void shutdown());
   process.once('SIGTERM', () => void shutdown());
+
+  attachLiveVoiceWebSocket(httpServer);
 
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`[server] Mido Optics listening on http://0.0.0.0:${PORT}`);

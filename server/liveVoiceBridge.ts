@@ -1,0 +1,570 @@
+import crypto from 'node:crypto';
+import type http from 'node:http';
+import {
+  Behavior,
+  type FunctionDeclaration,
+  InteractionStatus,
+  type LiveServerMessage,
+  Modality,
+  type Session,
+  ThinkingLevel,
+  Type,
+} from '@google/genai';
+import { WebSocket, WebSocketServer } from 'ws';
+import {
+  type AllowedLiveVoice,
+  getV1BetaAiClient,
+  LIVE_VOICE_GEMINI_MODEL,
+  recordAiEvent,
+  resolveGeminiApiKey,
+  resolveVoiceName,
+  searchEyewearImagesWithPexels,
+  searchWebWithTavily,
+} from './aiProviders';
+
+interface LiveVoiceTicketRecord {
+  ticket: string;
+  rateKey: string;
+  voiceName: AllowedLiveVoice;
+  language: 'ar' | 'en' | 'auto';
+  allowWebSearch: boolean;
+  contextSnapshot: string;
+  historySummary: string;
+  expiresAtMs: number;
+}
+
+const liveTickets = new Map<string, LiveVoiceTicketRecord>();
+
+export function issueLiveVoiceTicket(params: {
+  rateKey: string;
+  voiceName?: unknown;
+  language?: unknown;
+  allowWebSearch?: boolean;
+  contextSnapshot?: string;
+  historySummary?: string;
+}): { ticket: string; expiresInSec: number; voiceName: AllowedLiveVoice } {
+  const now = Date.now();
+  for (const [k, v] of liveTickets) {
+    if (v.expiresAtMs <= now) liveTickets.delete(k);
+  }
+  const ticket = crypto.randomBytes(24).toString('base64url');
+  const voiceName = resolveVoiceName(params.voiceName);
+  const language: 'ar' | 'en' | 'auto' =
+    params.language === 'en' || params.language === 'ar' ? params.language : 'auto';
+  liveTickets.set(ticket, {
+    ticket,
+    rateKey: params.rateKey || 'admin',
+    voiceName,
+    language,
+    allowWebSearch: params.allowWebSearch !== false,
+    contextSnapshot: String(params.contextSnapshot || '').slice(0, 18_000),
+    historySummary: String(params.historySummary || '').slice(0, 2400),
+    expiresAtMs: now + 90_000,
+  });
+  return { ticket, expiresInSec: 90, voiceName };
+}
+
+export function consumeLiveVoiceTicket(ticket: string): LiveVoiceTicketRecord | null {
+  const clean = String(ticket || '').trim();
+  if (!clean) return null;
+  const entry = liveTickets.get(clean);
+  if (!entry) return null;
+  liveTickets.delete(clean);
+  if (entry.expiresAtMs <= Date.now()) return null;
+  return entry;
+}
+
+function buildLiveTools(allowWebSearch: boolean): Array<{ functionDeclarations: FunctionDeclaration[] }> {
+  const declarations: FunctionDeclaration[] = [
+    {
+      name: 'mido_navigate',
+      description:
+        'Navigate inside Mido Optics app pages without full reload. Pages: customers, orders, inventory, glasses-catalog, reviews, repairs, repair-orders, archive, prices, stats, settings, sync-status.',
+      behavior: Behavior.NON_BLOCKING,
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          page: { type: Type.STRING, description: 'Target page route ID.' },
+        },
+        required: ['page'],
+      },
+    },
+    {
+      name: 'mido_query_app_data',
+      description:
+        'Read live shop data: search customers, last added customer, customer history, undelivered orders, search frames/inventory, low stock, top sellers, stock movements, lens availability (Positive/Negative/Mix/SPH/CYL/B.N./PH.G), today invoices, lookup invoice, monthly sales, or open BI report.',
+      behavior: Behavior.NON_BLOCKING,
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          operation: {
+            type: Type.STRING,
+            description:
+              'search_customers | get_last_customer | get_customer_history | list_undelivered_customers | search_inventory | get_low_stock_items | get_top_selling_products | get_inventory_movements | search_lenses | get_today_invoices | lookup_invoice | get_monthly_sales_summary | show_bi_report',
+          },
+          query: { type: Type.STRING, description: 'Search text, customer name, frame name, invoice/tracking code, or lens power like -1.25 / +2.00 / Mix / B.N. / PH.G.' },
+          sph: { type: Type.STRING },
+          cyl: { type: Type.STRING },
+          polarity: { type: Type.STRING, description: 'plus | minus | mix | any' },
+          recordId: { type: Type.STRING },
+        },
+        required: ['operation'],
+      },
+    },
+    {
+      name: 'mido_open_record',
+      description: 'Open customer order modal, invoice modal, customer profile, or WhatsApp dispatch in Mido app.',
+      behavior: Behavior.NON_BLOCKING,
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          action: {
+            type: Type.STRING,
+            description: 'open_order | open_invoice | open_customer_profile | open_whatsapp | open_add_customer | open_add_repair',
+          },
+          recordId: { type: Type.STRING },
+          customerName: { type: Type.STRING },
+        },
+        required: ['action'],
+      },
+    },
+    {
+      name: 'mido_propose_confirmed_action',
+      description:
+        'Prepare a confirmation card for ANY mutation (create_customer, update_customer_phone, create_inventory_product, create_repair, add_price_item, advance_stage, deliver_customer, advance_repair_stage, deliver_repair). NEVER executes silently; displays summary to user for explicit approval.',
+      behavior: Behavior.NON_BLOCKING,
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          actionType: {
+            type: Type.STRING,
+            description:
+              'create_customer | update_customer_phone | create_inventory_product | create_repair | add_price_item | advance_stage | deliver_customer | advance_repair_stage | deliver_repair',
+          },
+          summaryLabel: { type: Type.STRING },
+          recordId: { type: Type.STRING },
+          name: { type: Type.STRING },
+          phone: { type: Type.STRING },
+          frame: { type: Type.STRING },
+          brand: { type: Type.STRING },
+          colorName: { type: Type.STRING },
+          qty: { type: Type.NUMBER },
+          framePrice: { type: Type.NUMBER },
+          lens: { type: Type.STRING },
+          lensPrice: { type: Type.NUMBER },
+          total: { type: Type.NUMBER },
+          paid: { type: Type.NUMBER },
+          notes: { type: Type.STRING },
+          nextStage: { type: Type.NUMBER },
+        },
+        required: ['actionType', 'summaryLabel'],
+      },
+    },
+    {
+      name: 'mido_search_images',
+      description: 'Search real licensed eyewear photos via Pexels gallery (Ray-Ban, aviator, sunglasses, optical frames).',
+      behavior: Behavior.NON_BLOCKING,
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          query: { type: Type.STRING },
+        },
+        required: ['query'],
+      },
+    },
+  ];
+
+  if (allowWebSearch) {
+    declarations.push({
+      name: 'mido_web_search',
+      description:
+        'Search the live web (via Tavily) for eyewear prices, optical brands, market trends, fashion analysis, or product specs.',
+      behavior: Behavior.NON_BLOCKING,
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          query: { type: Type.STRING },
+        },
+        required: ['query'],
+      },
+    });
+  }
+
+  return [{ functionDeclarations: declarations }];
+}
+
+function buildLiveSystemInstruction(ticket: LiveVoiceTicketRecord): string {
+  const langRule =
+    ticket.language === 'ar'
+      ? 'Respond primarily in natural friendly Egyptian Arabic unless the speaker switches to English.'
+      : ticket.language === 'en'
+        ? 'Respond primarily in clear natural English unless the speaker switches to Arabic.'
+        : 'Automatically match the speaker language: natural Egyptian Arabic when spoken to in Arabic, English when spoken to in English, and smoothly understand mixed Arabic+English eyewear terms.';
+
+  return [
+    'You are Mido AI, the real-time voice business partner built inside Mido Optics.',
+    langRule,
+    'Keep spoken answers concise, warm, direct, and easy to interrupt.',
+    'Currency is EGP / ج.م.',
+    'Use tools to actually inspect Mido data or navigate pages instead of guessing.',
+    'IMPORTANT SAFETY RULE: Never mutate customers, phones, inventory products, repairs, or financial/delivery approvals without calling mido_propose_confirmed_action so the user confirms on screen first.',
+    'Never invent customer names, stock counts, prices, lens powers, or external links.',
+    ticket.historySummary ? `<RECENT THREAD MEMORY>\n${ticket.historySummary}\n</RECENT THREAD MEMORY>` : '',
+    ticket.contextSnapshot ? `<SHOP DATA>\n${ticket.contextSnapshot}\n</SHOP DATA>` : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+export function attachLiveVoiceWebSocket(httpServer: http.Server): WebSocketServer {
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
+
+  httpServer.on('upgrade', (request, socket, head) => {
+    try {
+      const host = request.headers.host || 'localhost';
+      const parsed = new URL(request.url || '/', `http://${host}`);
+      if (parsed.pathname !== '/api/assistant/live') {
+        return;
+      }
+      const ticketId = parsed.searchParams.get('ticket') || '';
+      const ticket = consumeLiveVoiceTicket(ticketId);
+      if (!ticket) {
+        socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+
+      wss.handleUpgrade(request, socket, head, (clientWs) => {
+        wss.emit('connection', clientWs, request, ticket);
+      });
+    } catch {
+      try {
+        socket.destroy();
+      } catch {
+        // ignore
+      }
+    }
+  });
+
+  wss.on('connection', async (clientWs: WebSocket, _req: http.IncomingMessage, ticket: LiveVoiceTicketRecord) => {
+    const apiKey = resolveGeminiApiKey();
+    if (!apiKey) {
+      clientWs.send(
+        JSON.stringify({
+          type: 'error',
+          error: 'خدمة Gemini Live غير مفعّلة على الخادم حالياً (GEMINI_API_KEY).',
+        }),
+      );
+      clientWs.close(1011, 'Gemini key not configured');
+      return;
+    }
+
+    const sendToClient = (payload: Record<string, unknown>) => {
+      if (clientWs.readyState === WebSocket.OPEN) {
+        try {
+          clientWs.send(JSON.stringify(payload));
+        } catch {
+          // ignore closed socket race
+        }
+      }
+    };
+
+    const liveAi = getV1BetaAiClient(apiKey);
+    let session: Session | null = null;
+    let closed = false;
+    const pendingClientToolTimeouts = new Map<string, ReturnType<typeof setTimeout>>();
+
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
+      for (const t of pendingClientToolTimeouts.values()) clearTimeout(t);
+      pendingClientToolTimeouts.clear();
+      try {
+        session?.close();
+      } catch {
+        // ignore
+      }
+      session = null;
+    };
+
+    try {
+      sendToClient({ type: 'status', state: 'connecting', model: LIVE_VOICE_GEMINI_MODEL });
+      session = await liveAi.live.connect({
+        model: LIVE_VOICE_GEMINI_MODEL,
+        config: {
+          responseModalities: [Modality.AUDIO],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: {
+                voiceName: ticket.voiceName,
+              },
+            },
+          },
+          thinkingConfig: {
+            thinkingLevel: ThinkingLevel.LOW,
+          },
+          inputAudioTranscription: {},
+          outputAudioTranscription: {},
+          tools: buildLiveTools(ticket.allowWebSearch),
+          systemInstruction: buildLiveSystemInstruction(ticket),
+        },
+        callbacks: {
+          onopen: () => {
+            sendToClient({
+              type: 'ready',
+              model: LIVE_VOICE_GEMINI_MODEL,
+              voiceName: ticket.voiceName,
+            });
+          },
+          onmessage: async (message: LiveServerMessage) => {
+            if (closed) return;
+
+            const serverContent = message.serverContent;
+            if (serverContent?.interrupted) {
+              sendToClient({ type: 'interrupted' });
+            }
+
+            if (serverContent?.inputTranscription?.text) {
+              sendToClient({
+                type: 'input_transcript',
+                text: serverContent.inputTranscription.text,
+                finished: Boolean(serverContent.inputTranscription.finished),
+              });
+            }
+
+            if (serverContent?.outputTranscription?.text) {
+              sendToClient({
+                type: 'output_transcript',
+                text: serverContent.outputTranscription.text,
+                finished: Boolean(serverContent.outputTranscription.finished),
+              });
+            }
+
+            for (const part of serverContent?.modelTurn?.parts ?? []) {
+              if (part.inlineData?.data) {
+                sendToClient({
+                  type: 'audio',
+                  data: part.inlineData.data,
+                  mimeType: part.inlineData.mimeType || 'audio/pcm;rate=24000',
+                });
+              }
+            }
+
+            const status = serverContent?.interactionStatus;
+            if (status === InteractionStatus.IN_PROGRESS) {
+              sendToClient({ type: 'interaction_status', status: 'in_progress' });
+            } else if (status === InteractionStatus.IDLE) {
+              sendToClient({ type: 'interaction_status', status: 'idle' });
+            } else if (serverContent?.turnComplete) {
+              sendToClient({ type: 'turn_complete' });
+            }
+
+            for (const call of message.toolCall?.functionCalls ?? []) {
+              const callId = call.id || `call_${Date.now().toString(36)}`;
+              const callName = call.name || '';
+              const args = (call.args && typeof call.args === 'object' ? call.args : {}) as Record<
+                string,
+                unknown
+              >;
+
+              if (callName === 'mido_web_search') {
+                const searchRes = await searchWebWithTavily({
+                  query: String(args.query || ''),
+                  maxResults: 5,
+                });
+                if (searchRes.results.length > 0) {
+                  sendToClient({
+                    type: 'tool_side_effect',
+                    kind: 'web_search',
+                    data: searchRes,
+                  });
+                }
+                session?.sendToolResponse({
+                  functionResponses: [
+                    {
+                      id: callId,
+                      name: callName,
+                      response: searchRes.ok
+                        ? {
+                            ok: true,
+                            answer: searchRes.answer || '',
+                            results: searchRes.results.map((r) => ({
+                              title: r.title,
+                              url: r.url,
+                              site: r.siteName,
+                              snippet: r.snippet,
+                              date: r.publishedDate || '',
+                            })),
+                          }
+                        : {
+                            ok: false,
+                            notice: searchRes.notice || searchRes.error || 'Search unavailable',
+                          },
+                    },
+                  ],
+                });
+                continue;
+              }
+
+              if (callName === 'mido_search_images') {
+                const imgRes = await searchEyewearImagesWithPexels({
+                  query: String(args.query || ''),
+                  perPage: 6,
+                });
+                if (imgRes.images.length > 0) {
+                  sendToClient({
+                    type: 'tool_side_effect',
+                    kind: 'images',
+                    data: imgRes,
+                  });
+                }
+                session?.sendToolResponse({
+                  functionResponses: [
+                    {
+                      id: callId,
+                      name: callName,
+                      response: imgRes.ok
+                        ? {
+                            ok: true,
+                            count: imgRes.images.length,
+                            images: imgRes.images.map((img) => ({
+                              title: img.title,
+                              photographer: img.photographer,
+                              sourceUrl: img.sourceUrl,
+                            })),
+                          }
+                        : {
+                            ok: false,
+                            notice: imgRes.notice || imgRes.error || 'Image search unavailable',
+                          },
+                    },
+                  ],
+                });
+                continue;
+              }
+
+              // Forward Mido in-app tools to connected browser client and await response (max 7s)
+              sendToClient({
+                type: 'client_tool_call',
+                id: callId,
+                name: callName,
+                args,
+              });
+
+              const timeoutId = setTimeout(() => {
+                pendingClientToolTimeouts.delete(callId);
+                try {
+                  session?.sendToolResponse({
+                    functionResponses: [
+                      {
+                        id: callId,
+                        name: callName,
+                        response: {
+                          ok: false,
+                          error: 'Client tool execution timed out.',
+                        },
+                      },
+                    ],
+                  });
+                } catch {
+                  // ignore
+                }
+              }, 7000);
+              pendingClientToolTimeouts.set(callId, timeoutId);
+            }
+          },
+          onerror: (err: unknown) => {
+            const msg = err instanceof Error ? err.message : 'Live session error';
+            recordAiEvent('error', 'live', `Gemini Live error: ${msg}`);
+            sendToClient({ type: 'error', error: 'حدث خطأ مؤقت في جلسة الصوت المباشر، جارٍ محاولة إعادة التوصيل.' });
+          },
+          onclose: () => {
+            sendToClient({ type: 'closed' });
+            cleanup();
+            if (clientWs.readyState === WebSocket.OPEN) {
+              clientWs.close(1000, 'Gemini live closed');
+            }
+          },
+        },
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      recordAiEvent('error', 'live', `Failed to open Gemini Live session: ${msg}`);
+      sendToClient({
+        type: 'error',
+        error: 'تعذر فتح جلسة الصوت المباشر حالياً، تأكد من الاتصال وصلاحية الخدمة.',
+      });
+      cleanup();
+      clientWs.close(1011, 'Live connection failed');
+      return;
+    }
+
+    clientWs.on('message', (raw) => {
+      if (closed || !session) return;
+      try {
+        const msg = JSON.parse(raw.toString()) as {
+          type?: string;
+          audio?: string;
+          text?: string;
+          context?: string;
+          id?: string;
+          name?: string;
+          result?: Record<string, unknown>;
+        };
+
+        if (msg.type === 'audio' && typeof msg.audio === 'string' && msg.audio) {
+          session.sendRealtimeInput({
+            audio: {
+              data: msg.audio,
+              mimeType: 'audio/pcm;rate=16000',
+            },
+          });
+        } else if (msg.type === 'text' && typeof msg.text === 'string' && msg.text.trim()) {
+          session.sendClientContent({
+            turns: [{ role: 'user', parts: [{ text: msg.text.trim().slice(0, 2000) }] }],
+            turnComplete: true,
+          });
+        } else if (msg.type === 'context' && typeof msg.context === 'string') {
+          session.sendContextUpdate({
+            systemInstruction: buildLiveSystemInstruction({
+              ...ticket,
+              contextSnapshot: msg.context.slice(0, 18_000),
+            }),
+          });
+        } else if (msg.type === 'client_tool_result' && typeof msg.id === 'string') {
+          const t = pendingClientToolTimeouts.get(msg.id);
+          if (t) {
+            clearTimeout(t);
+            pendingClientToolTimeouts.delete(msg.id);
+          }
+          session.sendToolResponse({
+            functionResponses: [
+              {
+                id: msg.id,
+                name: String(msg.name || 'mido_query_app_data'),
+                response:
+                  msg.result && typeof msg.result === 'object'
+                    ? msg.result
+                    : { ok: true },
+              },
+            ],
+          });
+        } else if (msg.type === 'end_audio') {
+          session.sendRealtimeInput({ audioStreamEnd: true });
+        }
+      } catch {
+        // ignore malformed frames
+      }
+    });
+
+    clientWs.on('close', () => {
+      cleanup();
+    });
+
+    clientWs.on('error', () => {
+      cleanup();
+    });
+  });
+
+  return wss;
+}

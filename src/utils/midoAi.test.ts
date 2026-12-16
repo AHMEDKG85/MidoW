@@ -1,0 +1,372 @@
+import assert from 'node:assert/strict';
+import { afterEach, test } from 'node:test';
+import {
+  buildBusinessIntelligence,
+  inspectEyeRxAvailability,
+  searchLensInventoryCells,
+} from './midoAiBi.ts';
+import {
+  buildConfirmationSummary,
+  executeMidoReadTool,
+  isConfirmationRequiredAction,
+  resolveRegisteredRoute,
+} from './midoAiTools.ts';
+import {
+  createEmptyAssistantThreadState,
+  createThreadInWorkspace,
+  deleteThreadInWorkspace,
+  loadMidoAiPreferences,
+  saveMidoAiPreferences,
+  type AssistantWorkspaceState,
+} from './assistantStorage.ts';
+import type {
+  CustomerRecord,
+  LensInventorySnapshot,
+  RepairRecord,
+} from '../types/optics';
+import type { InvMovement, InvVariant } from '../inventory/types';
+
+import { deriveTrackingCode } from './trackingSync.ts';
+
+function createMemoryStorage() {
+  const store = new Map<string, string>();
+  return {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      store.set(key, value);
+    },
+    removeItem: (key: string) => {
+      store.delete(key);
+    },
+    clear: () => {
+      store.clear();
+    },
+  };
+}
+
+const originalWindow = (globalThis as { window?: unknown }).window;
+
+afterEach(() => {
+  if (originalWindow === undefined) {
+    delete (globalThis as { window?: unknown }).window;
+  } else {
+    (globalThis as { window?: unknown }).window = originalWindow;
+  }
+});
+
+const SAMPLE_CUSTOMERS: CustomerRecord[] = [
+  {
+    id: 'cust_1',
+    name: 'أحمد حسن',
+    phone: '01011112222',
+    frame: 'Ray-Ban Clubmaster',
+    lens: 'Blue Cut B.N.',
+    framePrice: 1200,
+    lensPrice: 600,
+    total: 1800,
+    paid: 1000,
+    photo: '',
+    r: ['-1.25', '-0.50', '90'],
+    l: ['-1.50', '-0.25', '85'],
+    date: '2026-12-16',
+    status: 2,
+    hist: [1000, null],
+    delivered: false,
+    pickupDate: '2026-12-19',
+    tok: 'alpha1111_tok',
+  },
+  {
+    id: 'cust_2',
+    name: 'سارة محمود',
+    phone: '01033334444',
+    frame: 'Ray-Ban Clubmaster',
+    lens: 'PH.G Photo',
+    framePrice: 1100,
+    lensPrice: 500,
+    total: 1600,
+    paid: 1600,
+    photo: '',
+    r: ['+1.50', '', ''],
+    l: ['+1.75', '', ''],
+    date: '2026-11-10',
+    status: 4,
+    hist: [1000, 2000],
+    delivered: true,
+    pickupDate: '2026-11-14',
+    tok: 'beta2222_tok',
+  },
+];
+
+const SAMPLE_REPAIRS: RepairRecord[] = [
+  {
+    id: 'rep_1',
+    name: 'كريم علي',
+    phone: '01055556666',
+    glassesType: 'تيتانيوم',
+    weldingType: 'لحام ليزر',
+    representativeName: 'ميدو',
+    cost: 250,
+    paid: 150,
+    notes: '',
+    date: '2026-12-15',
+    status: 1,
+    hist: [1000, 2000, null, null, null],
+    delivered: false,
+    pickupDate: '2026-12-17',
+    tok: 'rtok_rep_101',
+  },
+];
+
+const SAMPLE_VARIANTS: InvVariant[] = [
+  {
+    id: 'var_rb_1',
+    ownerId: 'admin_1',
+    modelId: 'mod_rb',
+    modelName: 'Clubmaster',
+    brand: 'Ray-Ban',
+    sku: 'RB-3016',
+    barcode: '10003016',
+    categoryId: 'cat_sunglasses',
+    colorName: 'أسود ذهبي',
+    size: '51-21-145',
+    price: 1850,
+    qty: 1,
+    lowStockThreshold: 2,
+    status: 'active',
+  },
+  {
+    id: 'var_slow_1',
+    ownerId: 'admin_1',
+    modelId: 'mod_slow',
+    modelName: 'Classic Acetate 900',
+    brand: 'Mido',
+    sku: 'MD-900',
+    barcode: '10000900',
+    categoryId: 'cat_optical',
+    colorName: 'هافان',
+    size: '52-18-140',
+    price: 600,
+    qty: 9,
+    lowStockThreshold: 2,
+    status: 'active',
+  },
+];
+
+const SAMPLE_MOVEMENTS: InvMovement[] = [
+  {
+    id: 'mov_1',
+    ownerId: 'admin_1',
+    variantId: 'var_rb_1',
+    modelId: 'mod_rb',
+    modelName: 'Clubmaster',
+    sku: 'RB-3016',
+    barcode: '10003016',
+    colorName: 'أسود ذهبي',
+    type: 'sale_out',
+    delta: -1,
+    qtyBefore: 2,
+    qtyAfter: 1,
+    reason: 'فاتورة أحمد حسن',
+    source: 'mido_app',
+    refType: 'sale',
+    refId: 'cust_1',
+    createdAtMs: Date.parse('2026-12-15T10:00:00Z'),
+  },
+];
+
+const SAMPLE_LENS_INVENTORY: LensInventorySnapshot = {
+  sheetOrder: ['bn_minus', 'phg_plus', 'mix_std'],
+  sheets: {
+    bn_minus: {
+      id: 'bn_minus',
+      name: 'B.N. Blue Cut Negative (-)',
+      rows: ['1.25', '1.50'],
+      cols: ['0.25', '0.50'],
+      q: {
+        '1.25|0.50': 5,
+        '1.50|0.25': 1,
+      },
+    },
+    phg_plus: {
+      id: 'phg_plus',
+      name: 'PH.G Photo Positive (+)',
+      rows: ['1.50'],
+      cols: ['plano'],
+      q: {
+        '1.50|plano': 4,
+      },
+    },
+    mix_std: {
+      id: 'mix_std',
+      name: 'Mix Astigmatism (+/-)',
+      rows: ['1.00'],
+      cols: ['0.75'],
+      q: {
+        '1.00|0.75': 2,
+      },
+    },
+  },
+  lowThresholds: {
+    bn_minus: 2,
+    phg_plus: 2,
+    mix_std: 2,
+  },
+  updatedAt: 5000,
+  source: 'json',
+};
+
+test('midoAiBi: يحسب مؤشرات المبيعات اليومية والشهرية والأكثر مبيعاً والنواقص', () => {
+  const bi = buildBusinessIntelligence({
+    customers: SAMPLE_CUSTOMERS,
+    repairs: SAMPLE_REPAIRS,
+    variants: SAMPLE_VARIANTS,
+    movements: SAMPLE_MOVEMENTS,
+    lensInventory: SAMPLE_LENS_INVENTORY,
+    now: new Date('2026-12-16T12:00:00Z'),
+  });
+
+  assert.equal(bi.todayOrdersCount, 1);
+  assert.equal(bi.todayRevenue, 1800);
+  assert.equal(bi.thisMonthOrders, 1);
+  assert.equal(bi.thisMonthRevenue, 1800);
+  assert.equal(bi.prevMonthOrders, 1);
+  assert.equal(bi.prevMonthRevenue, 1600);
+  assert.equal(bi.monthGrowthPct, 13);
+  assert.equal(bi.totalSales, 3400);
+  assert.equal(bi.totalCollected, 2600);
+  assert.equal(bi.totalRemaining, 800);
+  assert.equal(bi.topSellingFrames[0]?.name, 'Ray-Ban Clubmaster');
+  assert.equal(bi.topSellingFrames[0]?.count, 2);
+  assert.equal(bi.lowStockFrames.length, 1);
+  assert.equal(bi.lowStockFrames[0].id, 'var_rb_1');
+  assert.equal(bi.slowMovingFrames.length, 1);
+  assert.equal(bi.slowMovingFrames[0].id, 'var_slow_1');
+  assert.ok(bi.lowStockLenses.some((l) => l.sheetId === 'bn_minus' && l.qty === 1));
+  assert.ok(bi.reorderSuggestions.length >= 2);
+});
+
+test('midoAiBi: يبحث في العدسات الموجبة والسالبة وMix وB.N. وPH.G ويفحص العين اليمنى واليسرى', () => {
+  const bnMinusMatches = searchLensInventoryCells(SAMPLE_LENS_INVENTORY, {
+    query: 'B.N. -1.25 0.50',
+  });
+  assert.equal(bnMinusMatches.length, 1);
+  assert.equal(bnMinusMatches[0].polarity, 'minus');
+  assert.ok(bnMinusMatches[0].tags.includes('B.N.'));
+  assert.equal(bnMinusMatches[0].qty, 5);
+
+  const phgPlusMatches = searchLensInventoryCells(SAMPLE_LENS_INVENTORY, {
+    query: 'PH.G positive +1.50',
+  });
+  assert.equal(phgPlusMatches.length, 1);
+  assert.equal(phgPlusMatches[0].polarity, 'plus');
+  assert.ok(phgPlusMatches[0].tags.includes('PH.G'));
+
+  const mixMatches = searchLensInventoryCells(SAMPLE_LENS_INVENTORY, {
+    query: 'mix',
+  });
+  assert.equal(mixMatches.length, 1);
+  assert.equal(mixMatches[0].polarity, 'mix');
+
+  const rxCheck = inspectEyeRxAvailability(
+    SAMPLE_LENS_INVENTORY,
+    ['-1.25', '-0.50', '90'],
+    ['-1.50', '-0.25', '85'],
+    'B.N.',
+  );
+  assert.equal(rxCheck.right.status, 'in-stock');
+  assert.equal(rxCheck.left.status, 'low-stock');
+});
+
+test('midoAiTools: يسجل المسارات المسموحة فقط ويرفض المسارات غير المصرح بها', () => {
+  assert.equal(resolveRegisteredRoute('customers'), 'customers');
+  assert.equal(resolveRegisteredRoute('المخزون'), 'inventory');
+  assert.equal(resolveRegisteredRoute('reports'), 'stats');
+  assert.equal(resolveRegisteredRoute('web-orders'), null);
+  assert.equal(resolveRegisteredRoute('eval(alert)'), null);
+});
+
+test('midoAiTools: ينفذ أدوات القراءة الحقيقية ويفرض ملخص التأكيد للعمليات الكتابية', () => {
+  const lastRes = executeMidoReadTool({
+    operation: 'get_last_customer',
+    customers: SAMPLE_CUSTOMERS,
+    repairs: SAMPLE_REPAIRS,
+    variants: SAMPLE_VARIANTS,
+    movements: SAMPLE_MOVEMENTS,
+    lensInventory: SAMPLE_LENS_INVENTORY,
+  });
+  assert.equal(lastRes.ok, true);
+  assert.equal(lastRes.matchedRecordId, 'cust_1');
+  assert.match(lastRes.summaryText, /أحمد حسن/);
+
+  const invRes = executeMidoReadTool({
+    operation: 'search_inventory',
+    query: 'Ray-Ban',
+    customers: SAMPLE_CUSTOMERS,
+    repairs: SAMPLE_REPAIRS,
+    variants: SAMPLE_VARIANTS,
+  });
+  assert.equal(invRes.ok, true);
+  assert.match(invRes.summaryText, /Clubmaster/);
+
+  const invoiceRes = executeMidoReadTool({
+    operation: 'lookup_invoice',
+    query: deriveTrackingCode(SAMPLE_CUSTOMERS[1]),
+    customers: SAMPLE_CUSTOMERS,
+    repairs: SAMPLE_REPAIRS,
+    variants: SAMPLE_VARIANTS,
+  });
+  assert.equal(invoiceRes.ok, true);
+  assert.equal(invoiceRes.matchedRecordId, 'cust_2');
+
+  const mutationAction = {
+    type: 'update_customer_phone' as const,
+    autoExecute: false,
+    requiresConfirmation: true,
+    label: 'تحديث هاتف أحمد',
+    recordId: 'cust_1',
+    targetPage: '',
+    nextStage: 0,
+    payload: { name: 'أحمد حسن', phone: '01099998888' },
+  };
+  assert.equal(isConfirmationRequiredAction(mutationAction), true);
+  const conf = buildConfirmationSummary(mutationAction, SAMPLE_CUSTOMERS, 'ar');
+  assert.ok(conf.summaryLines.some((l) => l.value === '01099998888'));
+});
+
+test('assistantStorage: يدير تعدد المحادثات وإعدادات المساعد محلياً', () => {
+  const storage = createMemoryStorage();
+  (globalThis as { window?: unknown }).window = { localStorage: storage };
+
+  const initialThread = createEmptyAssistantThreadState('thr_1', 'أول محادثة');
+  const ws1: AssistantWorkspaceState = {
+    activeThreadId: initialThread.id,
+    threads: [initialThread],
+  };
+  const ws2 = createThreadInWorkspace(ws1, 'محادثة المخزون');
+  assert.equal(ws2.threads.length, 2);
+  assert.equal(ws2.threads[0].title, 'محادثة المخزون');
+
+  const wsAfterDelete = deleteThreadInWorkspace(ws2, ws2.activeThreadId);
+  assert.equal(wsAfterDelete.threads.length, 1);
+  assert.equal(wsAfterDelete.activeThreadId, 'thr_1');
+
+  saveMidoAiPreferences(
+    {
+      language: 'en',
+      preferredModel: 'gemini-3.5-flash-lite',
+      voiceName: 'Zephyr',
+      allowWebSearch: false,
+      autoSpeakReplies: true,
+      dailyLimit: 120,
+      minuteLimit: 12,
+    },
+    'uid_prefs',
+  );
+  const loadedPrefs = loadMidoAiPreferences('uid_prefs');
+  assert.equal(loadedPrefs.language, 'en');
+  assert.equal(loadedPrefs.preferredModel, 'gemini-3.5-flash-lite');
+  assert.equal(loadedPrefs.voiceName, 'Zephyr');
+  assert.equal(loadedPrefs.allowWebSearch, false);
+  assert.equal(loadedPrefs.autoSpeakReplies, true);
+  assert.equal(loadedPrefs.dailyLimit, 120);
+});

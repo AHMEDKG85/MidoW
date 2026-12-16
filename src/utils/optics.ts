@@ -1280,7 +1280,7 @@ function doesSheetMatchPreferredLens(
   return false;
 }
 
-function detectSheetPolarity(sheetId: string, sheetName: string): LensSheetPolarity {
+export function detectSheetPolarity(sheetId: string, sheetName: string): LensSheetPolarity {
   const idLower = sheetId.toLowerCase();
   const nameLower = sheetName.toLowerCase();
   if (idLower === 'mix' || /\bmix\b/.test(nameLower)) return 'mix';

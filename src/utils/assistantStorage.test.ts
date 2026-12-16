@@ -6,6 +6,7 @@ import {
   compactAssistantThreadState,
   createEmptyAssistantThreadState,
   getAssistantStorageKey,
+  getAssistantWorkspaceKey,
   loadAssistantThreadState,
   MAX_STORED_ASSISTANT_MESSAGES,
   parsePersistedAssistantState,
@@ -119,7 +120,7 @@ test('assistantStorage: ينقل محادثة local تلقائياً إلى حس
   const loadedForUser = loadAssistantThreadState('admin_uid');
   assert.equal(loadedForUser.messages.length, 1);
   assert.equal(loadedForUser.messages[0].text, 'سؤال قبل تسجيل الدخول');
-  assert.ok(storage.getItem(getAssistantStorageKey('admin_uid')));
+  assert.ok(storage.getItem(getAssistantWorkspaceKey('admin_uid')));
 
   clearAssistantThreadState('admin_uid');
   assert.equal(loadAssistantThreadState('admin_uid').messages.length, 0);
@@ -178,5 +179,12 @@ test('assistantStorage: يبني حمولة المحادثة بإرسال آخر
 
 test('assistantStorage: يتجاهل البيانات التالفة بأمان', () => {
   const parsed = parsePersistedAssistantState('{invalid json');
-  assert.deepEqual(parsed, createEmptyAssistantThreadState());
+  const empty = createEmptyAssistantThreadState();
+  assert.deepEqual(parsed.messages, empty.messages);
+  assert.deepEqual(parsed.draftEdits, empty.draftEdits);
+  assert.deepEqual(parsed.executedActions, empty.executedActions);
+  assert.deepEqual(parsed.executedResults, empty.executedResults);
+  assert.equal(parsed.selectedTargetKey, empty.selectedTargetKey);
+  assert.equal(parsed.olderMemory, empty.olderMemory);
+  assert.equal(parsed.title, empty.title);
 });

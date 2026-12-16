@@ -3,11 +3,13 @@ import type {
   AssistantWebSource,
   AssistantWhatsappDraft,
 } from '../../server/assistantService';
+import type { ProductImageCard } from '../../server/aiProviders';
+import { DEFAULT_MIDO_AI_PREFERENCES, type MidoAiPreferences } from './midoAiTypes';
 
 export interface AssistantActionExecutionResult {
   id?: string;
   label?: string;
-  kind?: 'customer' | 'repair' | 'price';
+  kind?: 'customer' | 'repair' | 'price' | 'inventory' | 'update';
 }
 
 export interface PersistedChatMessage {
@@ -18,10 +20,14 @@ export interface PersistedChatMessage {
   suggestedActions?: AssistantSuggestedAction[];
   sources?: AssistantWebSource[];
   searchQueries?: string[];
+  images?: ProductImageCard[];
   createdAt?: number;
 }
 
 export interface AssistantThreadState {
+  id?: string;
+  title?: string;
+  updatedAtMs?: number;
   messages: PersistedChatMessage[];
   draftEdits: Record<string, string>;
   executedActions: Record<string, boolean>;
@@ -30,8 +36,22 @@ export interface AssistantThreadState {
   olderMemory: string;
 }
 
+export interface AssistantThreadRecord extends AssistantThreadState {
+  id: string;
+  title: string;
+  updatedAtMs: number;
+}
+
+export interface AssistantWorkspaceState {
+  activeThreadId: string;
+  threads: AssistantThreadRecord[];
+}
+
 export const ASSISTANT_STORAGE_PREFIX = 'mido_assistant_chat_v1';
+export const ASSISTANT_WORKSPACE_PREFIX = 'mido_assistant_threads_v2';
+export const ASSISTANT_PREFS_PREFIX = 'mido_assistant_prefs_v1';
 export const MAX_STORED_ASSISTANT_MESSAGES = 60;
+export const MAX_THREADS_PER_USER = 20;
 export const MAX_API_RECENT_MESSAGES = 16;
 export const MAX_OLDER_MEMORY_CHARS = 2400;
 const MAX_STORED_TEXT_CHARS = 4000;
@@ -40,8 +60,18 @@ export function createAssistantMessageId(): string {
   return `msg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-export function createEmptyAssistantThreadState(): AssistantThreadState {
+export function createAssistantThreadId(): string {
+  return `thr_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export function createEmptyAssistantThreadState(
+  id = createAssistantThreadId(),
+  title = 'محادثة جديدة',
+): AssistantThreadRecord {
   return {
+    id,
+    title,
+    updatedAtMs: Date.now(),
     messages: [],
     draftEdits: {},
     executedActions: {},
@@ -54,6 +84,16 @@ export function createEmptyAssistantThreadState(): AssistantThreadState {
 export function getAssistantStorageKey(userId?: string | null): string {
   const clean = typeof userId === 'string' ? userId.trim() : '';
   return `${ASSISTANT_STORAGE_PREFIX}:${clean || 'local'}`;
+}
+
+export function getAssistantWorkspaceKey(userId?: string | null): string {
+  const clean = typeof userId === 'string' ? userId.trim() : '';
+  return `${ASSISTANT_WORKSPACE_PREFIX}:${clean || 'local'}`;
+}
+
+export function getAssistantPrefsKey(userId?: string | null): string {
+  const clean = typeof userId === 'string' ? userId.trim() : '';
+  return `${ASSISTANT_PREFS_PREFIX}:${clean || 'local'}`;
 }
 
 function clipText(value: unknown, maxLen: number): string {
@@ -86,7 +126,7 @@ function sanitizeDrafts(raw: unknown): AssistantWhatsappDraft[] | undefined {
 function sanitizeActions(raw: unknown): AssistantSuggestedAction[] | undefined {
   if (!Array.isArray(raw) || raw.length === 0) return undefined;
   const out: AssistantSuggestedAction[] = [];
-  for (const item of raw.slice(0, 5)) {
+  for (const item of raw.slice(0, 6)) {
     if (!item || typeof item !== 'object') continue;
     const a = item as Record<string, unknown>;
     const type = clipText(a.type, 40) as AssistantSuggestedAction['type'];
@@ -95,6 +135,7 @@ function sanitizeActions(raw: unknown): AssistantSuggestedAction[] | undefined {
     out.push({
       type,
       autoExecute: Boolean(a.autoExecute),
+      ...(a.requiresConfirmation ? { requiresConfirmation: true } : {}),
       label,
       recordId: clipText(a.recordId, 80),
       targetPage: clipText(a.targetPage, 40),
@@ -127,7 +168,17 @@ function sanitizeSources(raw: unknown): AssistantWebSource[] | undefined {
       seen.add(safeUrl);
       const domain = clipText(s.domain, 120) || parsed.hostname.replace(/^www\./i, '');
       const title = clipText(s.title, 160) || domain;
-      out.push({ title, url: safeUrl, domain });
+      const snippet = clipText(s.snippet, 300);
+      const publishedDate = clipText(s.publishedDate, 40);
+      const thumb = clipText(s.thumbnailUrl, 600);
+      out.push({
+        title,
+        url: safeUrl,
+        domain,
+        ...(snippet ? { snippet } : {}),
+        ...(publishedDate ? { publishedDate } : {}),
+        ...(thumb && /^https?:\/\//i.test(thumb) ? { thumbnailUrl: thumb } : {}),
+      });
     } catch {
       // skip invalid urls
     }
@@ -180,7 +231,11 @@ function sanitizeExecutionResults(
     if (!k || !v || typeof v !== 'object' || Array.isArray(v)) continue;
     const item = v as Record<string, unknown>;
     const kind =
-      item.kind === 'customer' || item.kind === 'repair' || item.kind === 'price'
+      item.kind === 'customer' ||
+      item.kind === 'repair' ||
+      item.kind === 'price' ||
+      item.kind === 'inventory' ||
+      item.kind === 'update'
         ? item.kind
         : undefined;
     out[k] = {
@@ -235,10 +290,10 @@ function extractRecordOwnerToken(key: string): string | null {
   return match ? match[1] : null;
 }
 
-export function compactAssistantThreadState(
-  state: AssistantThreadState,
+export function compactAssistantThreadState<T extends AssistantThreadState>(
+  state: T,
   maxMessages = MAX_STORED_ASSISTANT_MESSAGES,
-): AssistantThreadState {
+): T {
   const safeMax = Math.max(1, maxMessages);
   if (state.messages.length <= safeMax) {
     return state;
@@ -252,8 +307,8 @@ export function compactAssistantThreadState(
     keptTokens.add(String(idx + dropCount));
   }
 
-  const filterMap = <T,>(record: Record<string, T>): Record<string, T> => {
-    const next: Record<string, T> = {};
+  const filterMap = <V,>(record: Record<string, V>): Record<string, V> => {
+    const next: Record<string, V> = {};
     for (const [k, v] of Object.entries(record)) {
       const owner = extractRecordOwnerToken(k);
       if (!owner || keptTokens.has(owner)) {
@@ -264,6 +319,7 @@ export function compactAssistantThreadState(
   };
 
   return {
+    ...state,
     messages: kept,
     draftEdits: filterMap(state.draftEdits),
     executedActions: filterMap(state.executedActions),
@@ -273,6 +329,56 @@ export function compactAssistantThreadState(
   };
 }
 
+function parseThreadObject(raw: Record<string, unknown>, fallbackId?: string): AssistantThreadRecord {
+  const rawMessages = Array.isArray(raw.messages) ? raw.messages : [];
+  const messages: PersistedChatMessage[] = [];
+  for (let i = 0; i < rawMessages.length; i++) {
+    const item = rawMessages[i];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const m = item as Record<string, unknown>;
+    const role = m.role === 'user' || m.role === 'assistant' ? m.role : null;
+    const text = clipText(m.text, MAX_STORED_TEXT_CHARS);
+    if (!role || !text) continue;
+    const id = clipText(m.id, 80) || `legacy_${i}`;
+    const drafts = sanitizeDrafts(m.whatsappDrafts);
+    const actions = sanitizeActions(m.suggestedActions);
+    const sources = sanitizeSources(m.sources);
+    const searchQueries = sanitizeSearchQueries(m.searchQueries);
+    messages.push({
+      id,
+      role,
+      text,
+      ...(drafts ? { whatsappDrafts: drafts } : {}),
+      ...(actions ? { suggestedActions: actions } : {}),
+      ...(sources ? { sources } : {}),
+      ...(searchQueries ? { searchQueries } : {}),
+      ...(typeof m.createdAt === 'number' && Number.isFinite(m.createdAt)
+        ? { createdAt: m.createdAt }
+        : {}),
+    });
+  }
+
+  const firstUser = messages.find((m) => m.role === 'user')?.text;
+  const title =
+    clipText(raw.title, 70) ||
+    (firstUser ? firstUser.slice(0, 42) : 'محادثة جديدة');
+
+  return compactAssistantThreadState({
+    id: clipText(raw.id, 80) || fallbackId || createAssistantThreadId(),
+    title,
+    updatedAtMs:
+      typeof raw.updatedAtMs === 'number' && Number.isFinite(raw.updatedAtMs)
+        ? raw.updatedAtMs
+        : Date.now(),
+    messages,
+    draftEdits: sanitizeStringRecord(raw.draftEdits),
+    executedActions: sanitizeBoolRecord(raw.executedActions),
+    executedResults: sanitizeExecutionResults(raw.executedResults),
+    selectedTargetKey: clipText(raw.selectedTargetKey, 120),
+    olderMemory: clipText(raw.olderMemory, MAX_OLDER_MEMORY_CHARS),
+  });
+}
+
 export function parsePersistedAssistantState(rawJson: string | null): AssistantThreadState {
   if (!rawJson) return createEmptyAssistantThreadState();
   try {
@@ -280,90 +386,139 @@ export function parsePersistedAssistantState(rawJson: string | null): AssistantT
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       return createEmptyAssistantThreadState();
     }
-
-    const rawMessages = Array.isArray(parsed.messages) ? parsed.messages : [];
-    const messages: PersistedChatMessage[] = [];
-    for (let i = 0; i < rawMessages.length; i++) {
-      const item = rawMessages[i];
-      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
-      const m = item as Record<string, unknown>;
-      const role = m.role === 'user' || m.role === 'assistant' ? m.role : null;
-      const text = clipText(m.text, MAX_STORED_TEXT_CHARS);
-      if (!role || !text) continue;
-      const id = clipText(m.id, 80) || `legacy_${i}`;
-      const drafts = sanitizeDrafts(m.whatsappDrafts);
-      const actions = sanitizeActions(m.suggestedActions);
-      const sources = sanitizeSources(m.sources);
-      const searchQueries = sanitizeSearchQueries(m.searchQueries);
-      messages.push({
-        id,
-        role,
-        text,
-        ...(drafts ? { whatsappDrafts: drafts } : {}),
-        ...(actions ? { suggestedActions: actions } : {}),
-        ...(sources ? { sources } : {}),
-        ...(searchQueries ? { searchQueries } : {}),
-        ...(typeof m.createdAt === 'number' && Number.isFinite(m.createdAt)
-          ? { createdAt: m.createdAt }
-          : {}),
-      });
-    }
-
-    const base: AssistantThreadState = {
-      messages,
-      draftEdits: sanitizeStringRecord(parsed.draftEdits),
-      executedActions: sanitizeBoolRecord(parsed.executedActions),
-      executedResults: sanitizeExecutionResults(parsed.executedResults),
-      selectedTargetKey: clipText(parsed.selectedTargetKey, 120),
-      olderMemory: clipText(parsed.olderMemory, MAX_OLDER_MEMORY_CHARS),
-    };
-    return compactAssistantThreadState(base);
+    return parseThreadObject(parsed);
   } catch {
     return createEmptyAssistantThreadState();
   }
 }
 
 export function loadAssistantThreadState(userId?: string | null): AssistantThreadState {
-  if (typeof window === 'undefined' || !window.localStorage) {
-    return createEmptyAssistantThreadState();
-  }
-  try {
-    const userKey = getAssistantStorageKey(userId);
-    const rawUser = window.localStorage.getItem(userKey);
-    if (rawUser) {
-      return parsePersistedAssistantState(rawUser);
-    }
-
-    const localKey = getAssistantStorageKey(null);
-    if (userKey !== localKey) {
-      const rawLocal = window.localStorage.getItem(localKey);
-      if (rawLocal) {
-        const migrated = parsePersistedAssistantState(rawLocal);
-        if (migrated.messages.length > 0 || migrated.olderMemory) {
-          saveAssistantThreadState(migrated, userId);
-        }
-        return migrated;
-      }
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return createEmptyAssistantThreadState();
+  const ws = loadAssistantWorkspace(userId);
+  return ws.threads.find((t) => t.id === ws.activeThreadId) || ws.threads[0] || createEmptyAssistantThreadState();
 }
 
 export function saveAssistantThreadState(
   state: AssistantThreadState,
   userId?: string | null,
 ): void {
-  if (typeof window === 'undefined' || !window.localStorage) return;
-  const compacted = compactAssistantThreadState(state);
-  const key = getAssistantStorageKey(userId);
+  const ws = loadAssistantWorkspace(userId);
+  const targetId = state.id || ws.activeThreadId;
+  const firstUser = state.messages.find((m) => m.role === 'user')?.text;
+  const computedTitle =
+    state.title && state.title !== 'محادثة جديدة'
+      ? state.title
+      : firstUser
+        ? firstUser.slice(0, 42)
+        : 'محادثة جديدة';
+  const nextRecord: AssistantThreadRecord = compactAssistantThreadState({
+    ...state,
+    id: targetId,
+    title: computedTitle,
+    updatedAtMs: Date.now(),
+  });
+  const exists = ws.threads.some((t) => t.id === targetId);
+  const nextThreads = exists
+    ? ws.threads.map((t) => (t.id === targetId ? nextRecord : t))
+    : [nextRecord, ...ws.threads];
+  saveAssistantWorkspace({ activeThreadId: targetId, threads: nextThreads }, userId);
+}
+
+export function loadAssistantWorkspace(userId?: string | null): AssistantWorkspaceState {
+  if (typeof window === 'undefined' || !window.localStorage) {
+    const initial = createEmptyAssistantThreadState();
+    return { activeThreadId: initial.id, threads: [initial] };
+  }
   try {
-    window.localStorage.setItem(key, JSON.stringify(compacted));
+    const wsKey = getAssistantWorkspaceKey(userId);
+    const rawWs = window.localStorage.getItem(wsKey);
+    if (rawWs) {
+      const parsed = JSON.parse(rawWs) as Record<string, unknown>;
+      if (parsed && typeof parsed === 'object' && Array.isArray(parsed.threads) && parsed.threads.length > 0) {
+        const threads = parsed.threads
+          .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === 'object'))
+          .slice(0, MAX_THREADS_PER_USER)
+          .map((t, idx) => parseThreadObject(t, `thr_${idx}`));
+        if (threads.length > 0) {
+          const activeId =
+            typeof parsed.activeThreadId === 'string' && threads.some((t) => t.id === parsed.activeThreadId)
+              ? parsed.activeThreadId
+              : threads[0].id;
+          return { activeThreadId: activeId, threads };
+        }
+      }
+    }
+
+    // Migrate local workspace or legacy single-thread state after login
+    const localWsRaw = userId
+      ? window.localStorage.getItem(getAssistantWorkspaceKey(null))
+      : null;
+    if (localWsRaw) {
+      const parsedLocal = JSON.parse(localWsRaw) as Record<string, unknown>;
+      if (parsedLocal && typeof parsedLocal === 'object' && Array.isArray(parsedLocal.threads) && parsedLocal.threads.length > 0) {
+        const threads = parsedLocal.threads
+          .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === 'object'))
+          .slice(0, MAX_THREADS_PER_USER)
+          .map((t, idx) => parseThreadObject(t, `thr_${idx}`));
+        if (threads.length > 0) {
+          const activeId =
+            typeof parsedLocal.activeThreadId === 'string' &&
+            threads.some((t) => t.id === parsedLocal.activeThreadId)
+              ? parsedLocal.activeThreadId
+              : threads[0].id;
+          const migratedWs = { activeThreadId: activeId, threads };
+          saveAssistantWorkspace(migratedWs, userId);
+          return migratedWs;
+        }
+      }
+    }
+
+    // Legacy single-thread migration
+    const legacyRaw =
+      window.localStorage.getItem(getAssistantStorageKey(userId)) ||
+      window.localStorage.getItem(getAssistantStorageKey(null));
+    if (legacyRaw) {
+      const migrated = parsePersistedAssistantState(legacyRaw);
+      const firstUser = migrated.messages.find((m) => m.role === 'user')?.text;
+      const thread: AssistantThreadRecord = {
+        ...migrated,
+        id: createAssistantThreadId(),
+        title: firstUser ? firstUser.slice(0, 42) : 'محادثة سابقة',
+        updatedAtMs: Date.now(),
+      };
+      const ws = { activeThreadId: thread.id, threads: [thread] };
+      saveAssistantWorkspace(ws, userId);
+      return ws;
+    }
   } catch {
-    // Retry once with a smaller message window if localStorage quota is tight
+    // ignore
+  }
+  const fresh = createEmptyAssistantThreadState();
+  return { activeThreadId: fresh.id, threads: [fresh] };
+}
+
+export function saveAssistantWorkspace(
+  workspace: AssistantWorkspaceState,
+  userId?: string | null,
+): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  const trimmedThreads = workspace.threads
+    .slice(0, MAX_THREADS_PER_USER)
+    .map((t) => compactAssistantThreadState(t));
+  const payload: AssistantWorkspaceState = {
+    activeThreadId: trimmedThreads.some((t) => t.id === workspace.activeThreadId)
+      ? workspace.activeThreadId
+      : trimmedThreads[0]?.id || '',
+    threads: trimmedThreads,
+  };
+  const key = getAssistantWorkspaceKey(userId);
+  try {
+    window.localStorage.setItem(key, JSON.stringify(payload));
+  } catch {
     try {
-      const tighter = compactAssistantThreadState(compacted, 20);
+      const tighter: AssistantWorkspaceState = {
+        ...payload,
+        threads: payload.threads.slice(0, 8).map((t) => compactAssistantThreadState(t, 20)),
+      };
       window.localStorage.setItem(key, JSON.stringify(tighter));
     } catch {
       // ignore storage quota errors gracefully
@@ -371,13 +526,86 @@ export function saveAssistantThreadState(
   }
 }
 
+export function createThreadInWorkspace(
+  workspace: AssistantWorkspaceState,
+  title = 'محادثة جديدة',
+): AssistantWorkspaceState {
+  const newThread = createEmptyAssistantThreadState(createAssistantThreadId(), title);
+  return {
+    activeThreadId: newThread.id,
+    threads: [newThread, ...workspace.threads].slice(0, MAX_THREADS_PER_USER),
+  };
+}
+
+export function deleteThreadInWorkspace(
+  workspace: AssistantWorkspaceState,
+  threadId: string,
+): AssistantWorkspaceState {
+  const remaining = workspace.threads.filter((t) => t.id !== threadId);
+  if (remaining.length === 0) {
+    const fresh = createEmptyAssistantThreadState();
+    return { activeThreadId: fresh.id, threads: [fresh] };
+  }
+  const activeThreadId =
+    workspace.activeThreadId === threadId ? remaining[0].id : workspace.activeThreadId;
+  return { activeThreadId, threads: remaining };
+}
+
 export function clearAssistantThreadState(userId?: string | null): void {
   if (typeof window === 'undefined' || !window.localStorage) return;
   try {
     window.localStorage.removeItem(getAssistantStorageKey(userId));
     window.localStorage.removeItem(getAssistantStorageKey(null));
+    window.localStorage.removeItem(getAssistantWorkspaceKey(userId));
+    window.localStorage.removeItem(getAssistantWorkspaceKey(null));
   } catch {
     // ignore storage errors
+  }
+}
+
+export function loadMidoAiPreferences(userId?: string | null): MidoAiPreferences {
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return { ...DEFAULT_MIDO_AI_PREFERENCES };
+  }
+  try {
+    const raw = window.localStorage.getItem(getAssistantPrefsKey(userId));
+    if (!raw) return { ...DEFAULT_MIDO_AI_PREFERENCES };
+    const p = JSON.parse(raw) as Partial<MidoAiPreferences>;
+    return {
+      language: p.language === 'ar' || p.language === 'en' ? p.language : 'auto',
+      preferredModel:
+        p.preferredModel === 'gemini-3.5-flash-lite'
+          ? 'gemini-3.5-flash-lite'
+          : 'gemini-4-hydrogen',
+      voiceName:
+        p.voiceName === 'Zephyr' || p.voiceName === 'Aoede' || p.voiceName === 'Puck'
+          ? p.voiceName
+          : 'Kore',
+      allowWebSearch: p.allowWebSearch !== false,
+      autoSpeakReplies: Boolean(p.autoSpeakReplies),
+      dailyLimit:
+        typeof p.dailyLimit === 'number' && Number.isFinite(p.dailyLimit)
+          ? Math.max(20, Math.min(1000, Math.trunc(p.dailyLimit)))
+          : DEFAULT_MIDO_AI_PREFERENCES.dailyLimit,
+      minuteLimit:
+        typeof p.minuteLimit === 'number' && Number.isFinite(p.minuteLimit)
+          ? Math.max(5, Math.min(60, Math.trunc(p.minuteLimit)))
+          : DEFAULT_MIDO_AI_PREFERENCES.minuteLimit,
+    };
+  } catch {
+    return { ...DEFAULT_MIDO_AI_PREFERENCES };
+  }
+}
+
+export function saveMidoAiPreferences(
+  prefs: MidoAiPreferences,
+  userId?: string | null,
+): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(getAssistantPrefsKey(userId), JSON.stringify(prefs));
+  } catch {
+    // ignore quota errors
   }
 }
 

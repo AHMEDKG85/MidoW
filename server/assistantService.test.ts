@@ -1,9 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  CORE_GEMINI_MODEL,
+  isUnsafePublicUrlHostname,
+  validateExternalHttpUrl,
+} from './aiProviders.ts';
+import {
   buildInteractionInput,
   DEFAULT_GEMINI_MODEL,
   extractGroundingEvidence,
+  MUTATION_ACTION_TYPES,
   parseStructuredAssistantOutput,
   runAssistant,
   shouldPreferSearchModel,
@@ -11,8 +17,9 @@ import {
   transcribeAssistantAudio,
 } from './assistantService.ts';
 
-test('assistant: النموذج الافتراضي هو gemini-3.5-flash-lite', () => {
-  assert.equal(DEFAULT_GEMINI_MODEL, 'gemini-3.5-flash-lite');
+test('assistant: النموذج الافتراضي هو gemini-4-hydrogen', () => {
+  assert.equal(DEFAULT_GEMINI_MODEL, 'gemini-4-hydrogen');
+  assert.equal(CORE_GEMINI_MODEL, 'gemini-4-hydrogen');
 });
 
 test('assistant: يميّز الأوامر السريعة والبحث بالعربي والإنجليزي', () => {
@@ -168,8 +175,12 @@ test('assistant: تحليل المخرجات المنظمة لرسائل وات�
   assert.equal(parsed.whatsappDrafts[0].recordId, 'cust_123');
   assert.equal(parsed.suggestedActions.length, 2);
   assert.equal(parsed.suggestedActions[0].nextStage, 4);
-  assert.equal(parsed.suggestedActions[0].autoExecute, true);
+  // Mandatory confirmation gate: even if the model returned autoExecute: true, mutations must require confirmation
+  assert.equal(parsed.suggestedActions[0].requiresConfirmation, true);
+  assert.equal(parsed.suggestedActions[0].autoExecute, false);
   assert.equal(parsed.suggestedActions[1].type, 'create_customer');
+  assert.equal(parsed.suggestedActions[1].requiresConfirmation, true);
+  assert.equal(parsed.suggestedActions[1].autoExecute, false);
   assert.equal(parsed.suggestedActions[1].payload?.name, 'كريم سامي');
   assert.equal(parsed.suggestedActions[1].payload?.total, 1200);
   assert.deepEqual(parsed.suggestedActions[1].payload?.r, ['-1.50', '-0.50', '90']);
@@ -234,11 +245,15 @@ test('assistant: بدون مفتاح يرجّع 503 برسالة واضحة', as
     b: process.env.GOOGLE_API_KEY,
     c: process.env.API_KEY,
     d: process.env.GOOGLE_GENERATIVE_AI_API_KEY,
+    e: process.env.NVIDIA_API_KEY,
+    f: process.env.NVAPI_KEY,
   };
   delete process.env.GEMINI_API_KEY;
   delete process.env.GOOGLE_API_KEY;
   delete process.env.API_KEY;
   delete process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+  delete process.env.NVIDIA_API_KEY;
+  delete process.env.NVAPI_KEY;
   const r = await runAssistant({ messages: [{ role: 'user', text: 'hi' }] }, 't1');
   assert.equal(r.status, 503);
   assert.match(r.json.error ?? '', /المساعد الذكي/);
@@ -246,6 +261,8 @@ test('assistant: بدون مفتاح يرجّع 503 برسالة واضحة', as
   if (saved.b) process.env.GOOGLE_API_KEY = saved.b;
   if (saved.c) process.env.API_KEY = saved.c;
   if (saved.d) process.env.GOOGLE_GENERATIVE_AI_API_KEY = saved.d;
+  if (saved.e) process.env.NVIDIA_API_KEY = saved.e;
+  if (saved.f) process.env.NVAPI_KEY = saved.f;
 });
 
 test('assistant: رسائل غير صالحة ترجع 400', async () => {
@@ -306,4 +323,70 @@ test('assistant: التحقق من مدخلات تحويل الصوت والنط
   if (saved.c) process.env.API_KEY = saved.c;
   if (saved.d) process.env.GOOGLE_GENERATIVE_AI_API_KEY = saved.d;
 });
+
+test('assistant: يفرض بوابة التأكيد على تعديل الهاتف وإضافة منتج للمخزون', () => {
+  assert.equal(MUTATION_ACTION_TYPES.has('update_customer_phone'), true);
+  assert.equal(MUTATION_ACTION_TYPES.has('create_inventory_product'), true);
+  assert.equal(MUTATION_ACTION_TYPES.has('deliver_customer'), true);
+  assert.equal(MUTATION_ACTION_TYPES.has('search_customers'), false);
+  assert.equal(MUTATION_ACTION_TYPES.has('navigate'), false);
+
+  const raw = JSON.stringify({
+    reply: 'يرجى تأكيد التعديل والمخزون.',
+    whatsappDrafts: [],
+    suggestedActions: [
+      {
+        type: 'update_customer_phone',
+        autoExecute: true,
+        label: 'تعديل هاتف أحمد',
+        recordId: 'cust_5',
+        targetPage: '',
+        nextStage: 0,
+        payload: { name: 'أحمد', phone: '01099887766' },
+      },
+      {
+        type: 'create_inventory_product',
+        autoExecute: true,
+        label: 'إضافة Ray-Ban Aviator للمخزون',
+        recordId: '',
+        targetPage: '',
+        nextStage: 0,
+        payload: {
+          name: 'Aviator',
+          brand: 'Ray-Ban',
+          colorName: 'ذهبي',
+          qty: 6,
+          total: 2400,
+        },
+      },
+    ],
+  });
+
+  const parsed = parseStructuredAssistantOutput(raw);
+  assert.equal(parsed.suggestedActions.length, 2);
+  for (const act of parsed.suggestedActions) {
+    assert.equal(act.requiresConfirmation, true);
+    assert.equal(act.autoExecute, false);
+  }
+  assert.equal(parsed.suggestedActions[0].payload?.phone, '01099887766');
+  assert.equal(parsed.suggestedActions[1].payload?.brand, 'Ray-Ban');
+  assert.equal(parsed.suggestedActions[1].payload?.qty, 6);
+});
+
+test('aiProviders: يحظر روابط الشبكة الداخلية وSSRF ويسمح بالروابط العامة الآمنة', () => {
+  assert.equal(isUnsafePublicUrlHostname('localhost'), true);
+  assert.equal(isUnsafePublicUrlHostname('127.0.0.1'), true);
+  assert.equal(isUnsafePublicUrlHostname('169.254.169.254'), true);
+  assert.equal(isUnsafePublicUrlHostname('10.0.0.5'), true);
+  assert.equal(isUnsafePublicUrlHostname('192.168.1.10'), true);
+  assert.equal(isUnsafePublicUrlHostname('example.com'), false);
+
+  assert.equal(validateExternalHttpUrl('http://localhost:3000/secret'), null);
+  assert.equal(validateExternalHttpUrl('http://169.254.169.254/latest/meta-data'), null);
+  assert.equal(validateExternalHttpUrl('javascript:alert(1)'), null);
+  const safe = validateExternalHttpUrl('https://www.essilor.com/en/products/');
+  assert.ok(safe);
+  assert.equal(safe?.domain, 'essilor.com');
+});
+
 

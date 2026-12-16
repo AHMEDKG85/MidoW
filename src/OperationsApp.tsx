@@ -1713,6 +1713,7 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
 
           {routeState.page === 'settings' && (
             <SettingsPage
+              userId={store.user?.uid ?? null}
               settings={store.settings}
               lensBridge={lensBridge}
               trackingSyncStatus={store.trackingSyncStatus}
@@ -1786,12 +1787,100 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
           repairs={store.repairs}
           priceItems={store.priceItems}
           variants={inventoryStore.activeVariants}
+          movements={inventoryStore.movements}
           lowStockAlerts={inventoryStore.lowStockAlerts}
           orderFeedbacks={store.orderFeedbacks}
+          lensInventory={lensBridge.inventory}
           settings={store.settings}
           onNavigate={navigate}
           onAddCustomer={() => handleOpenAdd()}
           onAddRepair={handleOpenAddRepair}
+          onOpenCustomerProfile={(profileIdOrCustomerId) => {
+            const cust = store.customers.find(
+              (c) =>
+                c.id === profileIdOrCustomerId ||
+                c.customerProfileId === profileIdOrCustomerId,
+            );
+            const targetPid = cust?.customerProfileId || profileIdOrCustomerId;
+            if (targetPid) {
+              setProfileModalState({ open: true, profileId: targetPid, tab: 'info' });
+            }
+          }}
+          onUpdateCustomerPhone={(customerId, phone) => {
+            const target = store.customers.find((c) => c.id === customerId);
+            if (!target) return null;
+            store.saveCustomer({
+              id: target.id,
+              name: target.name,
+              phone,
+              frame: target.frame,
+              lens: target.lens,
+              framePrice: target.framePrice,
+              lensPrice: target.lensPrice,
+              total: target.total,
+              paid: target.paid,
+              photo: target.photo,
+              r: target.r,
+              l: target.l,
+              readingR: target.readingR ?? null,
+              readingL: target.readingL ?? null,
+              glassesItems: target.glassesItems,
+              customerProfileId: target.customerProfileId,
+              familyId: target.familyId,
+              familyRole: target.familyRole,
+              add: target.add,
+              ipd: target.ipd,
+              birthday: target.birthday,
+              usageType: target.usageType,
+              trackingPin: target.trackingPin,
+              pickupDate: target.pickupDate,
+            });
+            if (target.customerProfileId) {
+              store.updateCustomerProfileDetails(target.customerProfileId, { phone });
+            }
+            playOkSound();
+            showToast(`تم تحديث رقم هاتف "${target.name}" بنجاح`);
+            return {
+              id: target.id,
+              label: `هاتف ${target.name}: ${phone}`,
+              kind: 'update',
+            };
+          }}
+          onCreateInventoryProduct={async (payload: AssistantActionPayload) => {
+            const name = (payload.name || payload.frame || '').trim();
+            if (!name) return null;
+            const fallbackCatId =
+              inventoryStore.activeCategories[0]?.id || 'cat_fashion_metal';
+            const sku = (
+              payload.sku || `MIDO-${Date.now().toString(36).toUpperCase().slice(-5)}`
+            ).trim();
+            const res = await inventoryStore.createModelWithVariants({
+              sku,
+              name,
+              brand: (payload.brand || '').trim(),
+              categoryId: payload.categoryId || fallbackCatId,
+              size: (payload.size || '').trim(),
+              notes: (payload.notes || '').trim(),
+              variants: [
+                {
+                  colorName: (payload.colorName || 'أساسي').trim(),
+                  qty: Math.max(0, Math.trunc(Number(payload.qty ?? 1))),
+                  price: Math.max(0, Number(payload.total ?? payload.framePrice ?? 0)),
+                  lowStockThreshold: Math.max(
+                    1,
+                    Math.trunc(Number(payload.lowStockThreshold ?? 2)),
+                  ),
+                },
+              ],
+            });
+            playOkSound();
+            showToast(`تمت إضافة "${res.model.name}" للمخزون بنجاح`);
+            return {
+              id: res.variants[0]?.id || res.model.id,
+              label: `مخزون: ${res.model.name}`,
+              kind: 'inventory',
+            };
+          }}
           onCreateCustomer={(payload: AssistantActionPayload) => {
             const name = (payload.name || '').trim();
             if (!name) return null;
