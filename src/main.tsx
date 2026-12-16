@@ -1,4 +1,5 @@
 import { installDomMutationGuard } from './utils/domPatch';
+import { stripRecoveryQueryParam, triggerChunkRecoveryReload } from './utils/chunkRecovery';
 import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
@@ -10,7 +11,15 @@ import { applyTheme, getSavedThemeId } from './themes';
 // Install before React mounts so DOM mutations from browser translation
 // or extensions cannot make React's removeChild/insertBefore throw.
 installDomMutationGuard();
+stripRecoveryQueryParam();
 applyTheme(getSavedThemeId());
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('vite:preloadError', (event) => {
+    event.preventDefault();
+    void triggerChunkRecoveryReload();
+  });
+}
 
 let isRefreshingForSwUpdate = false;
 const hadActiveController =

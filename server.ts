@@ -1369,7 +1369,11 @@ async function startServer() {
         },
       }),
     );
-    app.get('*', (_req: Request, res: Response) => {
+    app.get('*', (req: Request, res: Response) => {
+      if (req.path.startsWith('/assets/')) {
+        res.status(404).end('Not Found');
+        return;
+      }
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       res.sendFile(path.resolve(distDir, 'index.html'));
     });

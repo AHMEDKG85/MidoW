@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import {
   AlertCircle,
@@ -41,47 +41,48 @@ import { useInventoryStore } from './inventory/hooks/useInventoryStore';
 import { InvSaleLine, InvVariant } from './inventory/types';
 import { applyDocumentLanguage, resolveUiLanguage, t } from './utils/i18n';
 import type { ProductShareCardInput } from './utils/productShareCard';
+import { lazyWithChunkRetry } from './utils/chunkRecovery';
 
-const InventorySection = lazy(() =>
+const InventorySection = lazyWithChunkRetry(() =>
   import('./inventory/InventorySection').then((m) => ({ default: m.InventorySection }))
 );
-const StatsDashboardPage = lazy(() =>
+const StatsDashboardPage = lazyWithChunkRetry(() =>
   import('./components/StatsDashboardPage').then((m) => ({ default: m.StatsDashboardPage }))
 );
-const GlassesCatalogPage = lazy(() =>
+const GlassesCatalogPage = lazyWithChunkRetry(() =>
   import('./components/GlassesCatalogPage').then((m) => ({ default: m.GlassesCatalogPage }))
 );
-const PriceListPage = lazy(() =>
+const PriceListPage = lazyWithChunkRetry(() =>
   import('./components/PriceListPage').then((m) => ({ default: m.PriceListPage }))
 );
-const ArchivePage = lazy(() =>
+const ArchivePage = lazyWithChunkRetry(() =>
   import('./components/ArchivePage').then((m) => ({ default: m.ArchivePage }))
 );
-const ReviewsPage = lazy(() =>
+const ReviewsPage = lazyWithChunkRetry(() =>
   import('./components/ReviewsPage').then((m) => ({ default: m.ReviewsPage }))
 );
-const SyncStatusPage = lazy(() =>
+const SyncStatusPage = lazyWithChunkRetry(() =>
   import('./components/SyncStatusPage').then((m) => ({ default: m.SyncStatusPage }))
 );
-const RepairsPage = lazy(() =>
+const RepairsPage = lazyWithChunkRetry(() =>
   import('./components/RepairsPage').then((m) => ({ default: m.RepairsPage }))
 );
-const RepairOrdersWhatsAppPage = lazy(() =>
+const RepairOrdersWhatsAppPage = lazyWithChunkRetry(() =>
   import('./components/RepairOrdersWhatsAppPage').then((m) => ({
     default: m.RepairOrdersWhatsAppPage,
   }))
 );
-const GlobalQuickSearchModal = lazy(() =>
+const GlobalQuickSearchModal = lazyWithChunkRetry(() =>
   import('./components/GlobalQuickSearchModal').then((m) => ({
     default: m.GlobalQuickSearchModal,
   }))
 );
-const QuickQrDeliverModal = lazy(() =>
+const QuickQrDeliverModal = lazyWithChunkRetry(() =>
   import('./components/QuickQrDeliverModal').then((m) => ({
     default: m.QuickQrDeliverModal,
   }))
 );
-const ProductShareCardModal = lazy(() =>
+const ProductShareCardModal = lazyWithChunkRetry(() =>
   import('./components/ProductShareCardModal').then((m) => ({
     default: m.ProductShareCardModal,
   }))

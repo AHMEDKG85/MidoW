@@ -1,10 +1,11 @@
-import { lazy, Suspense } from 'react';
+import { Suspense } from 'react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { parsePublicTrackingTarget, resolveAppSurface } from './utils/appRoutes';
+import { lazyWithChunkRetry } from './utils/chunkRecovery';
 
-const Operations = lazy(() => import('./OperationsApp').then((m) => ({ default: m.OperationsApp })));
-const TrackView = lazy(() => import('./components/CustomerTrackView').then((m) => ({ default: m.CustomerTrackView })));
-const Inventory = lazy(() => import('./inventory/InventoryApp').then((m) => ({ default: m.InventoryApp })));
+const Operations = lazyWithChunkRetry(() => import('./OperationsApp').then((m) => ({ default: m.OperationsApp })));
+const TrackView = lazyWithChunkRetry(() => import('./components/CustomerTrackView').then((m) => ({ default: m.CustomerTrackView })));
+const Inventory = lazyWithChunkRetry(() => import('./inventory/InventoryApp').then((m) => ({ default: m.InventoryApp })));
 
 function AppSurface() {
   const { pathname, search, hash, hostname } = window.location;
