@@ -55,7 +55,7 @@ service cloud.firestore {
         && (!('referralDiscountApplied' in request.resource.data) || (request.resource.data.referralDiscountApplied is number && request.resource.data.referralDiscountApplied >= 0 && request.resource.data.referralDiscountApplied <= 1000000))
         && request.resource.data.updatedAt == request.time
         && ((resource == null && request.resource.data.createdAt == request.time)
-          || (resource != null && resource.data.ownerId == request.auth.uid && request.resource.data.tok == resource.data.tok && request.resource.data.createdAt == resource.data.createdAt));
+          || (resource != null && resource.data.ownerId == request.auth.uid && (!('tok' in resource.data) || request.resource.data.tok == resource.data.tok) && (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt)));
     }
 
     match /customerProfiles/{profileId} {
@@ -77,7 +77,7 @@ service cloud.firestore {
         && (!('referralCount' in request.resource.data) || (request.resource.data.referralCount is number && request.resource.data.referralCount >= 0 && request.resource.data.referralCount <= 100000))
         && request.resource.data.updatedAt == request.time
         && ((resource == null && request.resource.data.createdAt == request.time)
-          || (resource != null && resource.data.ownerId == request.auth.uid && request.resource.data.createdAt == resource.data.createdAt));
+          || (resource != null && resource.data.ownerId == request.auth.uid && (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt)));
     }
 
     match /families/{familyId} {
@@ -93,7 +93,7 @@ service cloud.firestore {
         && request.resource.data.members is list && request.resource.data.members.size() <= 30
         && request.resource.data.updatedAt == request.time
         && ((resource == null && request.resource.data.createdAt == request.time)
-          || (resource != null && resource.data.ownerId == request.auth.uid && request.resource.data.createdAt == resource.data.createdAt));
+          || (resource != null && resource.data.ownerId == request.auth.uid && (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt)));
     }
 
     function isValidTrackPinHash(val) {
@@ -187,7 +187,7 @@ service cloud.firestore {
         && (!('phoneValidationEnabled' in request.resource.data) || request.resource.data.phoneValidationEnabled is bool)
         && request.resource.data.updatedAt == request.time
         && ((resource == null && request.resource.data.createdAt == request.time)
-          || (resource != null && request.resource.data.createdAt == resource.data.createdAt));
+          || (resource != null && (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt)));
     }
 
     match /orderFeedback/{trackId} {
@@ -230,7 +230,7 @@ service cloud.firestore {
         && (!('photo' in request.resource.data) || (request.resource.data.photo is string && request.resource.data.photo.size() <= 350000))
         && request.resource.data.updatedAt == request.time
         && ((resource == null && request.resource.data.createdAt == request.time)
-          || (resource != null && resource.data.ownerId == request.auth.uid && request.resource.data.createdAt == resource.data.createdAt));
+          || (resource != null && resource.data.ownerId == request.auth.uid && (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt)));
     }
 
     match /repairs/{repairId} {
@@ -249,7 +249,7 @@ service cloud.firestore {
         && request.resource.data.delivered is bool
         && request.resource.data.updatedAt == request.time
         && ((resource == null && request.resource.data.createdAt == request.time)
-          || (resource != null && resource.data.ownerId == request.auth.uid && request.resource.data.tok == resource.data.tok && request.resource.data.createdAt == resource.data.createdAt));
+          || (resource != null && resource.data.ownerId == request.auth.uid && (!('tok' in resource.data) || request.resource.data.tok == resource.data.tok) && (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt)));
     }
 
     match /repairTrack/{trackId} {
@@ -288,7 +288,7 @@ service cloud.firestore {
         && request.resource.data.photo is string && request.resource.data.photo.size() <= 350000
         && request.resource.data.updatedAt == request.time
         && ((resource == null && request.resource.data.createdAt == request.time)
-          || (resource != null && resource.data.ownerId == request.auth.uid && request.resource.data.createdAt == resource.data.createdAt));
+          || (resource != null && resource.data.ownerId == request.auth.uid && (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt)));
     }
 
     match /webOrders/{orderId} {
@@ -305,7 +305,7 @@ service cloud.firestore {
         && request.resource.data.source in ['storefront_firebase', 'webhook', 'api', 'manual']
         && request.resource.data.updatedAt == request.time
         && ((resource == null && request.resource.data.createdAt == request.time)
-          || (resource != null && resource.data.ownerId == request.auth.uid && request.resource.data.createdAt == resource.data.createdAt));
+          || (resource != null && resource.data.ownerId == request.auth.uid && (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt)));
     }
 
     match /inv_branches/{branchId} {

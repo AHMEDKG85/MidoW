@@ -954,6 +954,7 @@ export function useOpticsStore() {
 
   const markSyncSuccess = useCallback(() => {
     quotaPausedRef.current = false;
+    permissionPausedRef.current = false;
     quotaWarnedRef.current = false;
     unavailableWarnedRef.current = false;
     setSyncError(null);
@@ -1178,14 +1179,14 @@ export function useOpticsStore() {
         }
         const rawDate = String(rec.date || '').trim().slice(0, 40);
         const safeDate = rawDate.length >= 10 ? rawDate : new Date().toISOString();
-        const safeName = rec.name.trim().slice(0, 120) || 'عميل';
+        const safeName = (rec.name || '').trim().slice(0, 120) || 'عميل';
         const safePhone = (rec.phone || '').trim().slice(0, 30);
         const safeFrame = (rec.frame || '').trim().slice(0, 120);
         const safeLens = (rec.lens || '').trim().slice(0, 120);
         const safePickupDate = sanitizePickupDate(rec.pickupDate);
         const safeDelivered = Boolean(rec.delivered);
         const safeTrackingPin = sanitizeTrackingPin(rec.trackingPin);
-        const safeShopName = shopName.slice(0, 80) || 'Mido Optics';
+        const safeShopName = (shopName || '').trim().slice(0, 80) || 'Mido Optics';
 
         const safeReferralCode = rec.referralCode
           ? String(rec.referralCode).trim().toUpperCase().slice(0, 32)
@@ -1196,7 +1197,7 @@ export function useOpticsStore() {
         const safeReferredByCustomerId = rec.referredByCustomerId
           ? sanitizeId(rec.referredByCustomerId, 'cp').slice(0, 64)
           : '';
-        const safeReferralDiscount = clampNumber(rec.referralDiscountApplied);
+        const safeReferralDiscount = clampNumber(rec.referralDiscountApplied, 0, 1_000_000);
 
         const updatePayload = {
           name: safeName,
