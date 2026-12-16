@@ -7,6 +7,7 @@ import {
   getDoc,
   getDocs,
   increment,
+  limit,
   onSnapshot,
   onSnapshotsInSync,
   orderBy,
@@ -19,6 +20,10 @@ import {
   type QueryDocumentSnapshot,
   type Unsubscribe,
 } from 'firebase/firestore';
+import {
+  isFirestoreQuotaError,
+  markFirestoreQuotaExceeded,
+} from '../../lib/firebase';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import type {
   AuditSession,
@@ -313,21 +318,22 @@ export async function fetchCloudInventorySnapshot(uid: string): Promise<CloudSna
     const cutoff90d = Date.now() - SALES_LIVE_WINDOW_DAYS * 24 * 60 * 60 * 1000;
     const [sheetsSnap, finishedSnap, salesSnap, barcodesSnap, summariesSnap, auditsSnap] =
       await Promise.all([
-        getDocs(query(collection(db, 'inventories', uid, 'sheets'), where('ownerId', '==', uid))),
-        getDocs(query(collection(db, 'inventories', uid, 'finished'), where('ownerId', '==', uid))),
+        getDocs(query(collection(db, 'inventories', uid, 'sheets'), where('ownerId', '==', uid), limit(MAX_SHEETS))),
+        getDocs(query(collection(db, 'inventories', uid, 'finished'), where('ownerId', '==', uid), limit(500))),
         getDocs(
           query(
             collection(db, 'inventories', uid, 'sales'),
             where('ownerId', '==', uid),
             where('recordedAtMs', '>=', cutoff90d),
             orderBy('recordedAtMs', 'desc'),
+            limit(1000),
           ),
         ),
-        getDocs(query(collection(db, 'inventories', uid, 'barcodes'), where('ownerId', '==', uid))),
+        getDocs(query(collection(db, 'inventories', uid, 'barcodes'), where('ownerId', '==', uid), limit(1000))),
         getDocs(
-          query(collection(db, 'inventories', uid, 'monthlySummaries'), where('ownerId', '==', uid)),
+          query(collection(db, 'inventories', uid, 'monthlySummaries'), where('ownerId', '==', uid), limit(120)),
         ),
-        getDocs(query(collection(db, 'inventories', uid, 'audits'), where('ownerId', '==', uid))),
+        getDocs(query(collection(db, 'inventories', uid, 'audits'), where('ownerId', '==', uid), limit(MAX_AUDIT_SESSIONS))),
       ]);
 
     const base = createInitialInventory();
@@ -502,11 +508,48 @@ export async function subscribeToCloudInventory(
     }
   };
 
-  const unsubInSync = onSnapshotsInSync(db, () => {
+  let cleanedUp = false;
+  let unsubInSync: Unsubscribe = () => {};
+  let unsubRoot: Unsubscribe = () => {};
+  let unsubSheets: Unsubscribe = () => {};
+  let unsubFinished: Unsubscribe = () => {};
+  let unsubSales: Unsubscribe = () => {};
+  let unsubBarcodes: Unsubscribe = () => {};
+  let unsubSummaries: Unsubscribe = () => {};
+  let unsubAudits: Unsubscribe = () => {};
+
+  const cleanupAll = () => {
+    if (cleanedUp) return;
+    cleanedUp = true;
+    unsubInSync();
+    unsubRoot();
+    unsubSheets();
+    unsubFinished();
+    unsubSales();
+    unsubBarcodes();
+    unsubSummaries();
+    unsubAudits();
+  };
+
+  const handleListenerError = (error: unknown, operationType: OperationType, path: string) => {
+    if (isFirestoreQuotaError(error)) {
+      markFirestoreQuotaExceeded();
+      cleanupAll();
+      callbacks.onError(error instanceof Error ? error : new Error(String(error)));
+      return;
+    }
+    try {
+      handleFirestoreError(error, operationType, path);
+    } catch (e) {
+      callbacks.onError(e as Error);
+    }
+  };
+
+  unsubInSync = onSnapshotsInSync(db, () => {
     emitMetadata();
   });
 
-  const unsubRoot = onSnapshot(
+  unsubRoot = onSnapshot(
     rootRef,
     { includeMetadataChanges: true },
     (snap) => {
@@ -550,17 +593,13 @@ export async function subscribeToCloudInventory(
       checkReady();
     },
     (error) => {
-      try {
-        handleFirestoreError(error, OperationType.GET, rootPath);
-      } catch (e) {
-        callbacks.onError(e as Error);
-      }
+      handleListenerError(error, OperationType.GET, rootPath);
     },
   );
 
   const sheetsPath = `inventories/${uid}/sheets`;
-  const unsubSheets = onSnapshot(
-    query(collection(db, 'inventories', uid, 'sheets'), where('ownerId', '==', uid)),
+  unsubSheets = onSnapshot(
+    query(collection(db, 'inventories', uid, 'sheets'), where('ownerId', '==', uid), limit(MAX_SHEETS)),
     { includeMetadataChanges: true },
     (snap) => {
       pendingFlags.sheets = snap.metadata.hasPendingWrites;
@@ -611,17 +650,13 @@ export async function subscribeToCloudInventory(
       checkReady();
     },
     (error) => {
-      try {
-        handleFirestoreError(error, OperationType.LIST, sheetsPath);
-      } catch (e) {
-        callbacks.onError(e as Error);
-      }
+      handleListenerError(error, OperationType.LIST, sheetsPath);
     },
   );
 
   const finishedPath = `inventories/${uid}/finished`;
-  const unsubFinished = onSnapshot(
-    query(collection(db, 'inventories', uid, 'finished'), where('ownerId', '==', uid)),
+  unsubFinished = onSnapshot(
+    query(collection(db, 'inventories', uid, 'finished'), where('ownerId', '==', uid), limit(500)),
     { includeMetadataChanges: true },
     (snap) => {
       pendingFlags.finished = snap.metadata.hasPendingWrites;
@@ -650,22 +685,19 @@ export async function subscribeToCloudInventory(
       checkReady();
     },
     (error) => {
-      try {
-        handleFirestoreError(error, OperationType.LIST, finishedPath);
-      } catch (e) {
-        callbacks.onError(e as Error);
-      }
+      handleListenerError(error, OperationType.LIST, finishedPath);
     },
   );
 
   const salesPath = `inventories/${uid}/sales`;
   const cutoff90d = Date.now() - SALES_LIVE_WINDOW_DAYS * 24 * 60 * 60 * 1000;
-  const unsubSales = onSnapshot(
+  unsubSales = onSnapshot(
     query(
       collection(db, 'inventories', uid, 'sales'),
       where('ownerId', '==', uid),
       where('recordedAtMs', '>=', cutoff90d),
       orderBy('recordedAtMs', 'desc'),
+      limit(1000),
     ),
     { includeMetadataChanges: true },
     (snap) => {
@@ -685,17 +717,13 @@ export async function subscribeToCloudInventory(
       checkReady();
     },
     (error) => {
-      try {
-        handleFirestoreError(error, OperationType.LIST, salesPath);
-      } catch (e) {
-        callbacks.onError(e as Error);
-      }
+      handleListenerError(error, OperationType.LIST, salesPath);
     },
   );
 
   const barcodesPath = `inventories/${uid}/barcodes`;
-  const unsubBarcodes = onSnapshot(
-    query(collection(db, 'inventories', uid, 'barcodes'), where('ownerId', '==', uid)),
+  unsubBarcodes = onSnapshot(
+    query(collection(db, 'inventories', uid, 'barcodes'), where('ownerId', '==', uid), limit(1000)),
     { includeMetadataChanges: true },
     (snap) => {
       pendingFlags.barcodes = snap.metadata.hasPendingWrites;
@@ -726,16 +754,12 @@ export async function subscribeToCloudInventory(
       checkReady();
     },
     (error) => {
-      try {
-        handleFirestoreError(error, OperationType.LIST, barcodesPath);
-      } catch (e) {
-        callbacks.onError(e as Error);
-      }
+      handleListenerError(error, OperationType.LIST, barcodesPath);
     },
   );
 
-  const unsubSummaries = onSnapshot(
-    query(collection(db, 'inventories', uid, 'monthlySummaries'), where('ownerId', '==', uid)),
+  unsubSummaries = onSnapshot(
+    query(collection(db, 'inventories', uid, 'monthlySummaries'), where('ownerId', '==', uid), limit(120)),
     { includeMetadataChanges: true },
     (snap) => {
       pendingFlags.summaries = snap.metadata.hasPendingWrites;
@@ -755,6 +779,10 @@ export async function subscribeToCloudInventory(
       checkReady();
     },
     (error) => {
+      if (isFirestoreQuotaError(error)) {
+        handleListenerError(error, OperationType.LIST, `inventories/${uid}/monthlySummaries`);
+        return;
+      }
       // If rules aren't deployed yet on an older project, fail soft for summaries instead of breaking live sync
       console.warn('Monthly summaries subscription error:', error);
       gotSummaries = true;
@@ -762,8 +790,8 @@ export async function subscribeToCloudInventory(
     },
   );
 
-  const unsubAudits = onSnapshot(
-    query(collection(db, 'inventories', uid, 'audits'), where('ownerId', '==', uid)),
+  unsubAudits = onSnapshot(
+    query(collection(db, 'inventories', uid, 'audits'), where('ownerId', '==', uid), limit(MAX_AUDIT_SESSIONS)),
     { includeMetadataChanges: true },
     (snap) => {
       pendingFlags.audits = snap.metadata.hasPendingWrites;
@@ -783,22 +811,17 @@ export async function subscribeToCloudInventory(
       checkReady();
     },
     (error) => {
+      if (isFirestoreQuotaError(error)) {
+        handleListenerError(error, OperationType.LIST, `inventories/${uid}/audits`);
+        return;
+      }
       console.warn('Audits subscription error:', error);
       gotAudits = true;
       checkReady();
     },
   );
 
-  return () => {
-    unsubInSync();
-    unsubRoot();
-    unsubSheets();
-    unsubFinished();
-    unsubSales();
-    unsubBarcodes();
-    unsubSummaries();
-    unsubAudits();
-  };
+  return cleanupAll;
 }
 
 export async function syncCreateCustomSheet(

@@ -9,6 +9,45 @@ type QrItem = ReturnType<typeof getLensQrCatalogItems>[number];
 
 type StickerTemplate = 'standard' | 'label-50x30' | 'label-38x25';
 
+function applyPowerSign(power: string, sign: '+' | '-'): string {
+  const clean = power.trim();
+  if (!clean) return '';
+  if (clean.toLowerCase() === 'plano') return 'plano';
+  if (clean.startsWith('+') || clean.startsWith('-')) return clean;
+  const num = Number.parseFloat(clean);
+  if (Number.isFinite(num) && num === 0) return clean;
+  return `${sign}${clean}`;
+}
+
+function getSignedLensPowers(item: Pick<QrItem, 'sheetId' | 'sheetName' | 'sph' | 'cyl'>): {
+  sph: string;
+  cyl: string;
+} {
+  const name = item.sheetName.trim();
+  if (item.sheetId === 'minus' || /\(\s*-\s*\)|-\s*b[.-]?n|\bminus\b|سالب/i.test(name)) {
+    return {
+      sph: applyPowerSign(item.sph, '-'),
+      cyl: applyPowerSign(item.cyl, '-'),
+    };
+  }
+  if (item.sheetId === 'plus' || /\(\s*\+\s*\)|\+\s*b[.-]?n|\bplus\b|موجب/i.test(name)) {
+    return {
+      sph: applyPowerSign(item.sph, '+'),
+      cyl: applyPowerSign(item.cyl, '+'),
+    };
+  }
+  if (item.sheetId === 'mix' || /\bmix\b|مختلط/i.test(name)) {
+    return {
+      sph: applyPowerSign(item.sph, '+'),
+      cyl: applyPowerSign(item.cyl, '-'),
+    };
+  }
+  return {
+    sph: item.sph.trim(),
+    cyl: item.cyl.trim(),
+  };
+}
+
 export function QrCatalogView({ data }: QrCatalogViewProps) {
   const [query, setQuery] = useState('');
   const [sheetFilter, setSheetFilter] = useState<SheetId | 'all'>('all');
@@ -28,7 +67,10 @@ export function QrCatalogView({ data }: QrCatalogViewProps) {
     return items.filter((item) => {
       if (sheetFilter !== 'all' && item.sheetId !== sheetFilter) return false;
       if (!needle) return true;
-      return `${item.sheetName} ${item.sph} ${item.cyl}`.toLocaleLowerCase().includes(needle);
+      const signed = getSignedLensPowers(item);
+      return `${item.sheetName} ${item.sph} ${item.cyl} ${signed.sph} ${signed.cyl}`
+        .toLocaleLowerCase()
+        .includes(needle);
     });
   }, [items, query, sheetFilter]);
 
@@ -117,23 +159,26 @@ export function QrCatalogView({ data }: QrCatalogViewProps) {
       </div>
 
       {filtered.length ? <div className={`grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 ${printGridClass}`}>
-        {filtered.map((item) => <article key={item.key} className={`print-avoid-break ${printCardSizeClass} rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3 flex flex-col items-center text-center shadow-sm`}>
+        {filtered.map((item) => {
+          const signed = getSignedLensPowers(item);
+          return <article key={item.key} className={`print-avoid-break ${printCardSizeClass} rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3 flex flex-col items-center text-center shadow-sm`}>
           <div className={`text-sm font-bold text-slate-900 dark:text-white ${isCompactLabel ? 'print:text-[10px] print:leading-tight' : ''}`}>{item.sheetName}</div>
           <div className={`mt-1 text-[11px] font-semibold text-blue-700 dark:text-blue-300 ${isCompactLabel ? 'print:hidden' : ''}`}>{item.sheetId === 'minus' ? 'سالب' : item.sheetId === 'plus' ? 'موجب' : item.sheetId === 'mix' ? 'Mix / مختلط' : 'صفحة إضافية'}</div>
-          <div className={`mt-2 grid w-full grid-cols-2 gap-2 text-xs ${isCompactLabel ? 'print:mt-0.5 print:gap-1 print:text-[9px]' : ''}`} aria-label={`مقاسات العدسة: SPH ${item.sph} و CYL ${item.cyl}`}>
-            <div className="flex min-w-0 items-center justify-center gap-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 print:bg-slate-50 print:border-slate-300 px-2 py-1.5 print:px-1 print:py-0.5">
+          <div dir="ltr" className={`mt-2 grid w-full grid-cols-2 gap-1.5 text-xs ${isCompactLabel ? 'print:mt-0.5 print:gap-1 print:text-[9px]' : ''}`} aria-label={`مقاسات العدسة: SPH ${signed.sph} و CYL ${signed.cyl}`}>
+            <div className="flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 print:bg-slate-50 print:border-slate-300 px-1.5 py-1.5 print:px-1 print:py-0.5">
               <span className="font-bold text-slate-600 dark:text-slate-300 print:text-slate-700">SPH:</span>
-              <b dir="ltr" className="font-mono text-slate-900 dark:text-white print:text-slate-900">{item.sph}</b>
+              <b className="font-mono tabular-nums text-slate-900 dark:text-white print:text-slate-900">{signed.sph}</b>
             </div>
-            <div className="flex min-w-0 items-center justify-center gap-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 print:bg-slate-50 print:border-slate-300 px-2 py-1.5 print:px-1 print:py-0.5">
+            <div className="flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 print:bg-slate-50 print:border-slate-300 px-1.5 py-1.5 print:px-1 print:py-0.5">
               <span className="font-bold text-slate-600 dark:text-slate-300 print:text-slate-700">CYL:</span>
-              <b dir="ltr" className="font-mono text-slate-900 dark:text-white print:text-slate-900">{item.cyl}</b>
+              <b className="font-mono tabular-nums text-slate-900 dark:text-white print:text-slate-900">{signed.cyl}</b>
             </div>
           </div>
           <div ref={setQrRef(item.key)} className={`w-32 h-32 max-w-full my-2 bg-white p-1 rounded ${printTemplate === 'label-50x30' ? 'print:w-16 print:h-16 print:my-0.5 print:p-0' : printTemplate === 'label-38x25' ? 'print:w-12 print:h-12 print:my-0.5 print:p-0' : ''}`} />
           <div className={`text-xs text-slate-600 dark:text-slate-300 ${isCompactLabel ? 'print:hidden' : ''}`}>الكمية المتاحة: <b className="tabular-nums">{item.qty}</b></div>
           <button type="button" onClick={() => downloadQr(item)} className="mt-2 inline-flex items-center gap-1 text-xs text-blue-600 hover:text-blue-700 print:hidden"><Download className="w-3.5 h-3.5" /> تنزيل QR</button>
-        </article>)}
+        </article>;
+        })}
       </div> : <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-10 text-center text-slate-500">لا توجد عدسات بكميات متاحة تطابق البحث الحالي.</div>}
     </section>
   );

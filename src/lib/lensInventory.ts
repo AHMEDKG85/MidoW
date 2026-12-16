@@ -13,6 +13,8 @@ import firebaseConfig from '../../firebase-applet-config.json';
 import {
   auth,
   db,
+  isFirestoreQuotaError,
+  markFirestoreQuotaExceeded,
   signInWithGoogle,
   signOutUser,
 } from './firebase';
@@ -64,7 +66,23 @@ export function subscribeToLensInventoryCloud(
     onSnapshotData(normalized);
   };
 
-  const unsubMeta = onSnapshot(
+  let unsubMeta = () => {};
+  let unsubSheets = () => {};
+  let unsubBarcodes = () => {};
+  const stopAll = () => {
+    unsubMeta();
+    unsubSheets();
+    unsubBarcodes();
+  };
+  const reportError = (err: unknown) => {
+    if (isFirestoreQuotaError(err)) {
+      markFirestoreQuotaExceeded();
+      stopAll();
+    }
+    onError(err instanceof Error ? err : new Error(String(err)));
+  };
+
+  unsubMeta = onSnapshot(
     doc(lensDb, 'inventories', uid),
     (snap) => {
       if (snap.exists()) {
@@ -81,9 +99,7 @@ export function subscribeToLensInventoryCloud(
       }
       emitCombined();
     },
-    (err) => {
-      onError(err instanceof Error ? err : new Error(String(err)));
-    }
+    reportError
   );
 
   const sheetsQuery = query(
@@ -92,7 +108,7 @@ export function subscribeToLensInventoryCloud(
     limit(50)
   );
 
-  const unsubSheets = onSnapshot(
+  unsubSheets = onSnapshot(
     sheetsQuery,
     (snap) => {
       const nextSheets: Record<string, LensSheet> = {};
@@ -121,9 +137,7 @@ export function subscribeToLensInventoryCloud(
       sheetDocs = nextSheets;
       emitCombined();
     },
-    (err) => {
-      onError(err instanceof Error ? err : new Error(String(err)));
-    }
+    reportError
   );
 
   const barcodesQuery = query(
@@ -132,7 +146,7 @@ export function subscribeToLensInventoryCloud(
     limit(500)
   );
 
-  const unsubBarcodes = onSnapshot(
+  unsubBarcodes = onSnapshot(
     barcodesQuery,
     (snap) => {
       const nextBarcodes: Record<
@@ -153,15 +167,15 @@ export function subscribeToLensInventoryCloud(
       emitCombined();
     },
     (err) => {
+      if (isFirestoreQuotaError(err)) {
+        reportError(err);
+        return;
+      }
       console.warn('[lensInventory] barcodes listener warning:', err);
     }
   );
 
-  return () => {
-    unsubMeta();
-    unsubSheets();
-    unsubBarcodes();
-  };
+  return stopAll;
 }
 
 export async function commitLensCellDeltasTx(

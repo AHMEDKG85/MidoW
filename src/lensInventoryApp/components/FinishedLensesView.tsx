@@ -3,15 +3,12 @@ import {
   AlertOctagon,
   AlertTriangle,
   ArrowUpRight,
-  Check,
   CheckCircle2,
-  Copy,
   EyeOff,
   FileSpreadsheet,
   FileText,
   PackageCheck,
   Printer,
-  ShoppingCart,
   SlidersHorizontal,
 } from 'lucide-react';
 import type {
@@ -25,17 +22,61 @@ import type {
 } from '../types/inventory';
 import {
   buildFinishedCsv,
-  buildPurchaseOrderCsv,
-  buildPurchaseOrderRows,
   buildStockCsv,
   computeDetailedInventoryReport,
   DEFAULT_SHEET_THRESHOLD,
   downloadCsvFile,
   formatLensName,
-  formatPurchaseOrderWhatsappText,
   getOrderedSheetIds,
   groupFinishedLensesBySheet,
 } from '../utils/inventoryLogic';
+
+function applyPowerSign(power: string, sign: '+' | '-'): string {
+  const clean = power.trim();
+  if (!clean || clean.toLowerCase() === 'plano') return clean;
+  if (clean.startsWith('+') || clean.startsWith('-')) return clean;
+  return `${sign}${clean}`;
+}
+
+function formatCompactFinishedLensLabel(
+  sheetId: SheetId,
+  sheetName: string,
+  sph: string,
+  cyl: string,
+): string {
+  const trimmedName = sheetName.trim();
+  const isMinusSheet =
+    sheetId === 'minus' ||
+    /^\(\s*-\s*\)\s*b[.-]?n$/i.test(trimmedName) ||
+    /^-\s*b[.-]?n$/i.test(trimmedName);
+  const isPlusSheet =
+    sheetId === 'plus' ||
+    /^\(\s*\+\s*\)\s*b[.-]?n$/i.test(trimmedName) ||
+    /^\+\s*b[.-]?n$/i.test(trimmedName);
+
+  if (isMinusSheet) {
+    return `${applyPowerSign(sph, '-')} / ${applyPowerSign(cyl, '-')}`;
+  }
+  if (isPlusSheet) {
+    return `${applyPowerSign(sph, '+')} / ${applyPowerSign(cyl, '+')}`;
+  }
+  if (sheetId === 'mix') {
+    const signedSph = applyPowerSign(sph, '+');
+    const signedCyl = applyPowerSign(cyl, '-');
+    return sph.trim().toLowerCase() === 'plano'
+      ? `Mix ${signedSph} / ${signedCyl}`
+      : `${signedSph} / ${signedCyl}`;
+  }
+
+  const cleanedCustomName = trimmedName
+    .replace(/\(\s*[-+]\s*\)\s*b[.-]?n/gi, '')
+    .replace(/[-+]?\s*b[.-]?n/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const powerPart = `${sph.trim()} / ${cyl.trim()}`;
+  return cleanedCustomName ? `${cleanedCustomName} ${powerPart}` : powerPart;
+}
 
 interface FinishedLensesViewProps {
   data: InventoryData;
@@ -79,9 +120,6 @@ export function FinishedLensesView({
   const [printedAt, setPrintedAt] = useState<string>(() =>
     new Date().toLocaleString('ar-EG', { dateStyle: 'medium', timeStyle: 'short' }),
   );
-  const [includeFinishedInPo, setIncludeFinishedInPo] = useState(true);
-  const [poOverrides, setPoOverrides] = useState<Record<string, number>>({});
-  const [poCopied, setPoCopied] = useState(false);
 
   useEffect(() => {
     const next: Record<SheetId, string> = {};
@@ -96,26 +134,6 @@ export function FinishedLensesView({
     () => groupFinishedLensesBySheet(finished, sheets, data.sheetOrder),
     [finished, sheets, data.sheetOrder],
   );
-  const poRows = useMemo(() => {
-    const base = buildPurchaseOrderRows(data, lowAlerts, includeFinishedInPo);
-    return base.map((row) => ({
-      ...row,
-      suggestedQty:
-        row.key in poOverrides ? Math.max(0, poOverrides[row.key]) : row.suggestedQty,
-    }));
-  }, [data, lowAlerts, includeFinishedInPo, poOverrides]);
-
-  const handleCopyWhatsappPo = async () => {
-    const text = formatPurchaseOrderWhatsappText(poRows);
-    if (!text) return;
-    try {
-      await navigator.clipboard.writeText(text);
-      setPoCopied(true);
-      window.setTimeout(() => setPoCopied(false), 2500);
-    } catch {
-      // Fallback ignored in restricted clipboard contexts
-    }
-  };
 
   const keyOf = (s: SheetId, r: string, c: string) => `${s}|${r}|${c}`;
 
@@ -355,7 +373,8 @@ export function FinishedLensesView({
               <div className="divide-y divide-slate-200 dark:divide-slate-800 text-sm">
                 {lowAlerts.map((alert) => {
                   const key = keyOf(alert.sheetId, alert.sph, alert.cyl);
-                  const label = formatLensName(
+                  const label = formatCompactFinishedLensLabel(
+                    alert.sheetId,
                     sheets[alert.sheetId]?.name || alert.sheetId,
                     alert.sph,
                     alert.cyl,
@@ -374,7 +393,7 @@ export function FinishedLensesView({
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2 md:block">
-                        <div className="font-mono font-medium text-slate-900 dark:text-slate-100 text-right" dir="ltr">
+                        <div className="font-mono font-medium text-slate-900 dark:text-slate-100 text-right whitespace-nowrap" dir="ltr">
                           {label}
                         </div>
                         <div className="md:hidden shrink-0">
@@ -486,100 +505,6 @@ export function FinishedLensesView({
         )}
       </section>
 
-      {/* Purchase Order Builder */}
-      {poRows.length > 0 && (
-        <section className="space-y-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5" aria-labelledby="po-heading">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
-            <div className="space-y-1">
-              <h2 id="po-heading" className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-                <ShoppingCart className="w-4 h-4 text-blue-600 dark:text-blue-400" aria-hidden="true" />
-                <span>قائمة طلب الشراء المقترحة ({poRows.length})</span>
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                يمكنك تعديل الكميات المطلوبة ثم نسخ القائمة للواتساب أو تصديرها كملف CSV للمورّد.
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={includeFinishedInPo}
-                  onChange={(e) => setIncludeFinishedInPo(e.target.checked)}
-                  className="w-3.5 h-3.5 rounded border-slate-300 text-blue-600"
-                />
-                <span>تضمين الخلصانة</span>
-              </label>
-
-              <button
-                type="button"
-                onClick={() => void handleCopyWhatsappPo()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg transition-colors whitespace-nowrap"
-              >
-                {poCopied ? <Check className="w-3.5 h-3.5" aria-hidden="true" /> : <Copy className="w-3.5 h-3.5" aria-hidden="true" />}
-                <span>{poCopied ? 'تم النسخ للواتساب' : 'نسخ لواتساب'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() =>
-                  downloadCsvFile(
-                    `purchase-order-${new Date().toISOString().slice(0, 10)}.csv`,
-                    buildPurchaseOrderCsv(poRows),
-                  )
-                }
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 rounded-lg transition-colors whitespace-nowrap"
-              >
-                <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                <span>تصدير CSV</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-right border-collapse text-xs sm:text-sm">
-              <thead>
-                <tr className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300">
-                  <th scope="col" className="px-3 py-2">العدسة</th>
-                  <th scope="col" className="px-3 py-2">الحالي / الحد</th>
-                  <th scope="col" className="px-3 py-2">التغطية</th>
-                  <th scope="col" className="px-3 py-2">الكمية المطلوبة</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                {poRows.map((row) => (
-                  <tr key={`po-${row.key}`}>
-                    <td className="px-3 py-2 font-mono text-right" dir="ltr">
-                      {formatLensName(row.sheetName, row.sph, row.cyl)}
-                    </td>
-                    <td className="px-3 py-2 font-mono tabular-nums text-slate-700 dark:text-slate-300">
-                      {row.currentQty} / {row.threshold}
-                    </td>
-                    <td className="px-3 py-2 text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                      {row.coverageDays === null ? '—' : row.coverageDays === 0 ? 'نفذت' : `~${row.coverageDays} ي`}
-                    </td>
-                    <td className="px-3 py-2">
-                      <input
-                        type="number"
-                        min={0}
-                        max={10000}
-                        aria-label={`الكمية المطلوبة لـ ${row.sheetName} ${row.sph} ${row.cyl}`}
-                        value={row.suggestedQty}
-                        onChange={(e) => {
-                          const n = Math.max(0, Math.floor(Number(e.target.value) || 0));
-                          setPoOverrides((prev) => ({ ...prev, [row.key]: n }));
-                        }}
-                        className="w-20 px-2 py-1 text-sm font-mono tabular-nums text-center bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-md focus:outline-none focus:border-blue-500"
-                      />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      )}
-
       {/* Finished (Out of Stock) Lenses List */}
       <section className="space-y-4" aria-labelledby="finished-lenses-heading">
         <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
@@ -633,14 +558,19 @@ export function FinishedLensesView({
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-sm">
                   {finished.map((item) => {
                     const key = keyOf(item.s, item.r, item.c);
-                    const label = formatLensName(sheets[item.s]?.name || item.s, item.r, item.c);
+                    const label = formatCompactFinishedLensLabel(
+                      item.s,
+                      sheets[item.s]?.name || item.s,
+                      item.r,
+                      item.c,
+                    );
                     const dateStr = new Date(item.t).toLocaleDateString('ar-EG');
                     const err = errors[key];
 
                     return (
                       <tr key={key} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                        <td className="px-4 py-3 font-medium text-slate-900 dark:text-slate-100" dir="ltr">
-                          <div className="text-right font-mono">{label}</div>
+                        <td className="px-4 py-3 font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap" dir="ltr">
+                          <div className="text-right font-mono whitespace-nowrap">{label}</div>
                         </td>
                         <td className="px-4 py-3 text-slate-600 dark:text-slate-400 whitespace-nowrap">
                           {dateStr}

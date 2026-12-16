@@ -10,7 +10,13 @@ import {
   setDoc,
   where,
 } from 'firebase/firestore';
-import { db, handleFirestoreWriteError, OperationType } from './firebase';
+import {
+  db,
+  handleFirestoreWriteError,
+  isFirestoreQuotaError,
+  markFirestoreQuotaExceeded,
+  OperationType,
+} from './firebase';
 import { LensInventorySnapshot } from '../types/optics';
 import { normalizeLensInventorySnapshot } from '../utils/optics';
 import {
@@ -50,12 +56,28 @@ export function subscribeToLensOrdersFirestore(
 ): () => void {
   const { onLedgers, onMovements, onSnapshotDoc, onError } = callbacks;
 
+  let unsubLedgers = () => {};
+  let unsubMovements = () => {};
+  let unsubSnapshot = () => {};
+  const stopAll = () => {
+    unsubLedgers();
+    unsubMovements();
+    unsubSnapshot();
+  };
+  const reportError = (err: unknown) => {
+    if (isFirestoreQuotaError(err)) {
+      markFirestoreQuotaExceeded();
+      stopAll();
+    }
+    if (onError) onError(err instanceof Error ? err : new Error(String(err)));
+  };
+
   const ledgersQ = query(
     collection(db, LENS_LEDGERS_COLLECTION),
     where('ownerId', '==', uid),
     limit(400)
   );
-  const unsubLedgers = onSnapshot(
+  unsubLedgers = onSnapshot(
     ledgersQ,
     (snap) => {
       const map: Record<string, LensOrderLedgerEntry> = {};
@@ -77,9 +99,7 @@ export function subscribeToLensOrdersFirestore(
       }
       onLedgers(map);
     },
-    (err) => {
-      if (onError) onError(err instanceof Error ? err : new Error(String(err)));
-    }
+    reportError
   );
 
   const movementsQ = query(
@@ -87,7 +107,7 @@ export function subscribeToLensOrdersFirestore(
     where('ownerId', '==', uid),
     limit(150)
   );
-  const unsubMovements = onSnapshot(
+  unsubMovements = onSnapshot(
     movementsQ,
     (snap) => {
       const list: LensMovementRecord[] = [];
@@ -117,12 +137,9 @@ export function subscribeToLensOrdersFirestore(
       list.sort((a, b) => b.createdAtMs - a.createdAtMs);
       onMovements(list);
     },
-    (err) => {
-      if (onError) onError(err instanceof Error ? err : new Error(String(err)));
-    }
+    reportError
   );
 
-  let unsubSnapshot = () => {};
   if (onSnapshotDoc) {
     unsubSnapshot = onSnapshot(
       doc(db, LENS_SNAPSHOTS_COLLECTION, uid),
@@ -147,17 +164,11 @@ export function subscribeToLensOrdersFirestore(
         );
         onSnapshotDoc(normalized);
       },
-      (err) => {
-        if (onError) onError(err instanceof Error ? err : new Error(String(err)));
-      }
+      reportError
     );
   }
 
-  return () => {
-    unsubLedgers();
-    unsubMovements();
-    unsubSnapshot();
-  };
+  return stopAll;
 }
 
 export async function saveShopLensSnapshotToFirestore(

@@ -192,13 +192,6 @@ export function SheetMatrixView({
   const [renameEditor, setRenameEditor] = useState<{ value: string; error: string } | null>(null);
   const [confirmDeleteSheet, setConfirmDeleteSheet] = useState(false);
   const [cellError, setCellError] = useState<string>('');
-  const [pendingDecrease, setPendingDecrease] = useState<{
-    sph: string;
-    cyl: string;
-    oldQty: number;
-    newVal: string;
-    newQty: number;
-  } | null>(null);
   const [receivePanelOpen, setReceivePanelOpen] = useState(false);
   const [receiveSph, setReceiveSph] = useState(() => sheet.rows[0] || 'plano');
   const [receiveCyl, setReceiveCyl] = useState(() => sheet.cols[0] || 'plano');
@@ -233,7 +226,6 @@ export function SheetMatrixView({
     setRenameEditor(null);
     setConfirmDeleteSheet(false);
     setCellError('');
-    setPendingDecrease(null);
     setReceiveSph(sheet.rows[0] || 'plano');
     setReceiveCyl(sheet.cols[0] || 'plano');
     setReceiveError('');
@@ -285,7 +277,6 @@ export function SheetMatrixView({
   const handleCellCommit = (sph: string, cyl: string, rawVal: string): boolean => {
     setCellError('');
     const normalized = normalizeArabicDigits(rawVal).trim();
-    const oldQty = sheet.q[cellKey(sph, cyl)] || 0;
 
     if (normalized !== '' && !/^\d+$/.test(normalized)) {
       const res = onQuantityChange(sheetId, sph, cyl, rawVal);
@@ -295,35 +286,12 @@ export function SheetMatrixView({
       return false;
     }
 
-    if (normalized !== '' && saleMode) {
-      const nextQty = Number(normalized);
-      if (Number.isSafeInteger(nextQty) && nextQty < oldQty) {
-        setPendingDecrease({ sph, cyl, oldQty, newVal: normalized, newQty: nextQty });
-        return true;
-      }
-    }
-
     const res = onQuantityChange(sheetId, sph, cyl, rawVal);
     if (!res.ok) {
       setCellError(res.error || 'تعذر حفظ الكمية');
       return false;
     }
     return true;
-  };
-
-  const confirmDecreaseKind = (kind: 'sale' | 'correction' | 'damaged') => {
-    if (!pendingDecrease) return;
-    const res = onQuantityChange(
-      sheetId,
-      pendingDecrease.sph,
-      pendingDecrease.cyl,
-      pendingDecrease.newVal,
-      kind,
-    );
-    if (!res.ok && res.error) {
-      setCellError(res.error);
-    }
-    setPendingDecrease(null);
   };
 
   const submitReceiveOrReturn = () => {
@@ -641,54 +609,6 @@ export function SheetMatrixView({
               {receiveError}
             </span>
           )}
-        </div>
-      )}
-
-      {/* Quick Decrease Movement Kind Chooser */}
-      {pendingDecrease && (
-        <div
-          role="dialog"
-          aria-label="تحديد سبب نقص الكمية"
-          className="flex flex-wrap items-center justify-between gap-2.5 p-3 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 rounded-xl"
-        >
-          <span className="text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100">
-            نقص المخزون في{' '}
-            <strong dir="ltr" className="font-mono">
-              SPH {pendingDecrease.sph} / CYL {pendingDecrease.cyl}
-            </strong>{' '}
-            (من <strong className="font-mono">{pendingDecrease.oldQty}</strong> إلى{' '}
-            <strong className="font-mono">{pendingDecrease.newQty}</strong>):
-          </span>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => confirmDecreaseKind('sale')}
-              className="px-3 py-1 text-xs sm:text-sm font-semibold bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-colors"
-            >
-              بيع (افتراضي)
-            </button>
-            <button
-              type="button"
-              onClick={() => confirmDecreaseKind('correction')}
-              className="px-3 py-1 text-xs sm:text-sm font-medium bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors"
-            >
-              تصحيح
-            </button>
-            <button
-              type="button"
-              onClick={() => confirmDecreaseKind('damaged')}
-              className="px-3 py-1 text-xs sm:text-sm font-medium bg-amber-100 dark:bg-amber-950/70 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-800 hover:bg-amber-200/70 rounded-lg transition-colors"
-            >
-              تلف
-            </button>
-            <button
-              type="button"
-              onClick={() => setPendingDecrease(null)}
-              className="px-2.5 py-1 text-xs text-slate-600 dark:text-slate-300 hover:underline"
-            >
-              إلغاء
-            </button>
-          </div>
         </div>
       )}
 

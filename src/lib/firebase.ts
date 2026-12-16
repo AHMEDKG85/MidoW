@@ -29,13 +29,13 @@ try {
     ? initializeFirestore(
         app,
         {
-          experimentalAutoDetectLongPolling: true,
+          experimentalForceLongPolling: true,
           localCache: buildSafeFirestoreLocalCache(),
         },
         configuredDatabaseId
       )
     : initializeFirestore(app, {
-        experimentalAutoDetectLongPolling: true,
+        experimentalForceLongPolling: true,
         localCache: buildSafeFirestoreLocalCache(),
       });
 } catch {
@@ -78,6 +78,16 @@ export function handleFirestoreError(
   operationType: OperationType,
   path: string | null
 ): never {
+  if (isFirestoreQuotaError(error)) {
+    markFirestoreQuotaExceeded();
+    console.warn(
+      'Firestore quota exceeded:',
+      operationType,
+      path,
+      error instanceof Error ? error.message : String(error)
+    );
+    throw error instanceof Error ? error : new Error(String(error));
+  }
   if (isFirestoreUnavailableError(error)) {
     console.warn(
       'Firestore unavailable/offline:',
@@ -111,7 +121,6 @@ export function handleFirestoreError(
 export const FIRESTORE_QUOTA_UPGRADE_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/firestore/databases/${firebaseConfig.firestoreDatabaseId}/data?openUpgradeDialog=true`;
 
 const QUOTA_COOLDOWN_STORAGE_KEY = 'mido_firestore_quota_hit_v1';
-const QUOTA_COOLDOWN_MS = 15 * 60 * 1000;
 
 function getCurrentPacificDayKey(nowMs = Date.now()): string {
   try {
@@ -152,7 +161,7 @@ export function isFirestoreQuotaCooldownActive(nowMs = Date.now()): boolean {
     const parsed = JSON.parse(raw) as { atMs?: unknown; pacificDay?: unknown };
     const atMs = typeof parsed.atMs === 'number' ? parsed.atMs : 0;
     const day = typeof parsed.pacificDay === 'string' ? parsed.pacificDay : '';
-    if (!atMs || day !== getCurrentPacificDayKey(nowMs) || nowMs - atMs >= QUOTA_COOLDOWN_MS) {
+    if (!atMs || day !== getCurrentPacificDayKey(nowMs)) {
       window.localStorage.removeItem(QUOTA_COOLDOWN_STORAGE_KEY);
       return false;
     }
@@ -253,6 +262,14 @@ export interface ConnectionTestResult {
 }
 
 export async function testConnection(): Promise<ConnectionTestResult> {
+  if (isFirestoreQuotaCooldownActive()) {
+    return {
+      status: 'error',
+      checkedAt: Date.now(),
+      latencyMs: 0,
+      message: 'تم تجاوز الحصة اليومية المجانية لقراءات Firestore مؤقتاً؛ البيانات محفوظة محلياً.',
+    };
+  }
   const startedAt = Date.now();
   try {
     let timerId: ReturnType<typeof setTimeout> | undefined;

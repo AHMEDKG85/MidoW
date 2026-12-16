@@ -5,6 +5,11 @@ import {
 } from 'firebase/auth';
 import { AlertTriangle, Cloud, RotateCcw, WifiOff, X } from 'lucide-react';
 import { isAuthorizedAdminUser } from '../utils/adminAuth';
+import {
+  isFirestoreQuotaCooldownActive,
+  isFirestoreQuotaError,
+  markFirestoreQuotaExceeded,
+} from '../lib/firebase';
 import { auth } from './firebase';
 import { AddSheetModal } from './components/AddSheetModal';
 import { AuditSessionView } from './components/AuditSessionView';
@@ -279,6 +284,12 @@ export function LensInventoryPage({
     }
 
     const startSubscription = async () => {
+      if (isFirestoreQuotaCooldownActive()) {
+        setSyncStatus('local');
+        setSyncError('تم تجاوز الحصة اليومية المجانية لقراءات Firestore مؤقتاً؛ يعمل مخزن العدسات محلياً.');
+        return;
+      }
+
       setSyncError('');
       setSyncStatus(
         isOnlineRef.current ? 'connecting' : hasPendingWritesRef.current ? 'pending' : 'offline',
@@ -307,6 +318,12 @@ export function LensInventoryPage({
           }
         } catch (err) {
           if (cancelled) return;
+          if (isFirestoreQuotaError(err)) {
+            markFirestoreQuotaExceeded();
+            setSyncStatus('local');
+            setSyncError('تم تجاوز الحصة اليومية المجانية لقراءات Firestore مؤقتاً؛ يعمل مخزن العدسات محلياً.');
+            return;
+          }
           if (!navigator.onLine || isOfflineOrNetworkError(err)) {
             reportNetworkOffline();
           } else {
@@ -347,6 +364,16 @@ export function LensInventoryPage({
           },
           onError: (err) => {
             if (cancelled) return;
+            if (isFirestoreQuotaError(err)) {
+              markFirestoreQuotaExceeded();
+              if (unsubFirestore) {
+                unsubFirestore();
+                unsubFirestore = null;
+              }
+              setSyncStatus('local');
+              setSyncError('تم تجاوز الحصة اليومية المجانية لقراءات Firestore مؤقتاً؛ يعمل مخزن العدسات محلياً.');
+              return;
+            }
             if (!navigator.onLine || isOfflineOrNetworkError(err)) {
               reportNetworkOffline();
               setSyncStatus(hasPendingWritesRef.current ? 'pending' : 'offline');
@@ -364,7 +391,11 @@ export function LensInventoryPage({
         }
       } catch (err) {
         if (!cancelled) {
-          if (!navigator.onLine || isOfflineOrNetworkError(err)) {
+          if (isFirestoreQuotaError(err)) {
+            markFirestoreQuotaExceeded();
+            setSyncStatus('local');
+            setSyncError('تم تجاوز الحصة اليومية المجانية لقراءات Firestore مؤقتاً؛ يعمل مخزن العدسات محلياً.');
+          } else if (!navigator.onLine || isOfflineOrNetworkError(err)) {
             reportNetworkOffline();
             setSyncStatus(hasPendingWritesRef.current ? 'pending' : 'offline');
             setSyncError('');

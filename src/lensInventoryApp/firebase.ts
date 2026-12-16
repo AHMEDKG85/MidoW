@@ -4,6 +4,9 @@ import {
   auth as mainAuth,
   db as mainDb,
   handleFirestoreError as mainHandleFirestoreError,
+  isFirestoreQuotaCooldownActive,
+  isFirestoreQuotaError,
+  markFirestoreQuotaExceeded,
   OperationType as MainOperationType,
 } from '../lib/firebase';
 
@@ -28,6 +31,9 @@ export async function testConnection(): Promise<boolean> {
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     return false;
   }
+  if (isFirestoreQuotaCooldownActive()) {
+    return false;
+  }
   try {
     await Promise.race([
       getDocFromServer(doc(db, 'test', 'connection')),
@@ -37,6 +43,10 @@ export async function testConnection(): Promise<boolean> {
     ]);
     return true;
   } catch (error) {
+    if (isFirestoreQuotaError(error)) {
+      markFirestoreQuotaExceeded();
+      return false;
+    }
     if (
       error instanceof Error &&
       (error.message.includes('the client is offline') ||
