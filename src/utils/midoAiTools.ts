@@ -25,6 +25,7 @@ export const MIDO_ROUTE_REGISTRY: MidoRouteEntry[] = [
   { id: 'customers', labelAr: 'العملاء والفواتير', labelEn: 'Customers & Invoices', aliases: ['customers', 'home', 'العملاء', 'الرئيسية', 'الفواتير', 'الزباين'] },
   { id: 'orders', labelAr: 'متابعة وواتساب الطلبات', labelEn: 'Orders & WhatsApp', aliases: ['orders', 'الطلبات', 'واتساب', 'متابعة'] },
   { id: 'inventory', labelAr: 'المخزون', labelEn: 'Inventory', aliases: ['inventory', 'stock', 'المخزون', 'المخزن'] },
+  { id: 'lens-inventory', labelAr: 'مخزن العدسات', labelEn: 'Lens Inventory', aliases: ['lens-inventory', 'lenses', 'مخزن العدسات', 'العدسات', 'عدسات'] },
   { id: 'glasses-catalog', labelAr: 'كتالوج النظارات', labelEn: 'Glasses Catalog', aliases: ['glasses-catalog', 'catalog', 'الكتالوج'] },
   { id: 'reviews', labelAr: 'التقييمات وطلبات الضبط', labelEn: 'Reviews', aliases: ['reviews', 'التقييمات'] },
   { id: 'repairs', labelAr: 'التصليحات واللحام', labelEn: 'Repairs', aliases: ['repairs', 'التصليحات', 'اللحام'] },

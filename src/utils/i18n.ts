@@ -38,6 +38,11 @@ export const NAV_TRANSLATIONS: Record<UiLanguage, Record<NavPage, NavTranslation
     customers: { label: 'العملاء', shortLabel: 'العملاء', subtitle: 'سجل العملاء والطلبات' },
     orders: { label: 'متابعة وواتساب', shortLabel: 'الطلبات', subtitle: 'متابعة مراحل الطلبات' },
     inventory: { label: 'المخزون', shortLabel: 'المخزون', subtitle: 'مخزون المحل وتنبيهات النواقص' },
+    'lens-inventory': {
+      label: 'مخزن العدسات',
+      shortLabel: 'العدسات',
+      subtitle: 'مخزن العدسات البصرية (SPH / CYL) والباركود والجرد',
+    },
     'glasses-catalog': {
       label: 'كتالوج النظارات (GitHub)',
       shortLabel: 'الكتالوج',
@@ -98,6 +103,11 @@ export const NAV_TRANSLATIONS: Record<UiLanguage, Record<NavPage, NavTranslation
     customers: { label: 'Customers', shortLabel: 'Customers', subtitle: 'Customer orders & Rx history' },
     orders: { label: 'Orders & WhatsApp', shortLabel: 'Orders', subtitle: 'Track stages & WhatsApp queue' },
     inventory: { label: 'Inventory', shortLabel: 'Stock', subtitle: 'Frames stock & low-stock alerts' },
+    'lens-inventory': {
+      label: 'Lens Inventory',
+      shortLabel: 'Lenses',
+      subtitle: 'Optical lenses matrix (SPH / CYL), barcode & audits',
+    },
     'glasses-catalog': {
       label: 'Glasses Catalog',
       shortLabel: 'Catalog',

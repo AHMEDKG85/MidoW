@@ -6,6 +6,7 @@ import {
   Archive,
   BarChart3,
   ChevronDown,
+  Disc3,
   Glasses,
   Menu,
   MessageCircle,
@@ -51,6 +52,14 @@ const ALL_NAV_ITEMS: NavItemDef[] = [
   { id: 'customers', label: 'العملاء', shortLabel: 'العملاء', subtitle: 'سجل العملاء والطلبات', icon: Users },
   { id: 'orders', label: 'متابعة وواتساب', shortLabel: 'الطلبات', subtitle: 'متابعة مراحل الطلبات', icon: Send },
   { id: 'inventory', label: 'المخزون', shortLabel: 'المخزون', subtitle: 'مخزون المحل وتنبيهات النواقص', icon: Package },
+  {
+    id: 'lens-inventory',
+    label: 'مخزن العدسات',
+    shortLabel: 'العدسات',
+    subtitle: 'مخزن العدسات البصرية (SPH / CYL) والباركود والجرد',
+    icon: Disc3,
+    highlight: true,
+  },
   {
     id: 'glasses-catalog',
     label: 'كتالوج النظارات (GitHub)',
@@ -503,7 +512,7 @@ export const Header: React.FC<HeaderProps> = ({
           className={`lg-menu-backdrop ${menuClosing ? 'is-closing' : ''}`}
         />
       )}
-      <header className={`lg-header sticky ${menuRendered ? 'z-50' : 'z-30'}`}>
+      <header className={`lg-header print:hidden sticky ${menuRendered ? 'z-50' : 'z-30'}`}>
         <div
           className={`max-w-7xl mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center ${
             pageAction ? 'justify-between' : 'justify-center md:justify-between'

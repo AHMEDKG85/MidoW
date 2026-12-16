@@ -130,9 +130,9 @@
     --thermal-sheet-width: 54mm;
   }
 
-  html,
-  body,
-  #root {
+  html:has(body.printing-invoice),
+  body.printing-invoice,
+  body.printing-invoice #root {
     width: var(--thermal-roll-width, 80mm) !important;
     min-height: 0 !important;
     height: auto !important;
@@ -143,6 +143,46 @@
     overflow: visible !important;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
+  }
+
+  html:not(:has(body.printing-invoice)),
+  body:not(.printing-invoice),
+  body:not(.printing-invoice) #root {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    color-scheme: light !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .print-avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .print-table thead {
+    display: table-header-group;
+  }
+
+  .print-table tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .qr-print-label-50x30 {
+    width: 50mm;
+    min-height: 30mm;
+    padding: 1.5mm !important;
+    border-radius: 2px !important;
+    box-shadow: none !important;
+  }
+
+  .qr-print-label-38x25 {
+    width: 38mm;
+    min-height: 25mm;
+    padding: 1mm !important;
+    border-radius: 2px !important;
+    box-shadow: none !important;
   }
 
   body.printing-invoice .app-shell-print-hide {
@@ -207,6 +247,16 @@
     color: #000000 !important;
     border-color: #000000 !important;
   }
+}
+
+.lens-inventory-root input[type="number"]::-webkit-inner-spin-button,
+.lens-inventory-root input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.lens-inventory-root input[type="number"] {
+  -moz-appearance: textfield;
 }
 
 :root {

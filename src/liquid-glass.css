@@ -24,15 +24,15 @@
   .min-h-screen[class*="bg-"] { background-color: transparent !important; }
 
   /* glass cards */
-  :is(.bg-white:not(.invoice-print-sheet),[class*="dark:bg-[#15232f]"]):is(.rounded-xl,.rounded-2xl,.rounded-3xl),
-  :root.dark [class*="dark:bg-[#15232f]"] {
+  :is(.bg-white:not(.invoice-print-sheet),[class*="dark:bg-[#15232f]"]):is(.rounded-xl,.rounded-2xl,.rounded-3xl):not(.lens-inventory-root, .lens-inventory-root *),
+  :root.dark [class*="dark:bg-[#15232f]"]:not(.lens-inventory-root, .lens-inventory-root *) {
     background-color: var(--lg-surface); border-color: var(--lg-line); box-shadow: var(--lg-shadow); }
   .invoice-print-sheet {
     background-color: #ffffff !important; color: #0f172a !important;
     border-color: #cbd5e1 !important;
     box-shadow: 0 14px 36px -14px rgba(15,23,42,.38) !important; }
   .invoice-print-sheet thead th { background-color: #f1f5f9 !important; color: #0f172a !important; }
-  :is(.rounded-2xl,.rounded-3xl).border { border-radius: 1.6rem; }
+  :is(.rounded-2xl,.rounded-3xl).border:not(.lens-inventory-root, .lens-inventory-root *) { border-radius: 1.6rem; }
   [class*="bg-[#f3f9fd]"]:not(.min-h-screen), :root.dark [class*="dark:bg-[#0d1722]"]:not(.min-h-screen),
   :root.dark :is([class*="dark:bg-[#101c28]"],[class*="dark:bg-[#192b3b]"],[class*="dark:bg-[#1b3042]"],[class*="dark:bg-[#1a2936]"],[class*="dark:bg-[#1f2c39]"]) {
     background-color: var(--lg-inset); }
@@ -76,8 +76,8 @@
     box-shadow: inset 0 1px 1px rgba(255,255,255,.42), inset 0 -1px 1px rgba(255,255,255,.12), 0 6px 16px -8px rgba(0,0,0,.5); }
 
   /* dialogs, sheets, menus, toasts */
-  .fixed.inset-0[class*="bg-"] { -webkit-backdrop-filter: blur(10px) saturate(130%); backdrop-filter: blur(10px) saturate(130%); animation: lg-fade .2s ease-out both; }
-  .fixed.inset-0 > :is(.rounded-xl,.rounded-2xl,.rounded-3xl,[class*="rounded-t-"]), [role="dialog"]:not(.inset-0), [role="menu"]:not(.lg-menu), [role="listbox"] {
+  .fixed.inset-0[class*="bg-"]:not(.lens-inventory-root *) { -webkit-backdrop-filter: blur(10px) saturate(130%); backdrop-filter: blur(10px) saturate(130%); animation: lg-fade .2s ease-out both; }
+  :is(.fixed.inset-0 > :is(.rounded-xl,.rounded-2xl,.rounded-3xl,[class*="rounded-t-"]), [role="dialog"]:not(.inset-0), [role="menu"]:not(.lg-menu), [role="listbox"]):not(.lens-inventory-root *) {
     background-color: var(--lg-raised) !important; border: 1px solid var(--lg-line); box-shadow: var(--lg-shadow), 0 30px 70px -20px rgba(0,0,0,.45);
     animation: lg-rise .38s var(--lg-spring) backwards; }
   .fixed.inset-0 > .lg-genie-dialog { animation: none !important; will-change: transform, clip-path, opacity; }
@@ -160,12 +160,12 @@
   }
 
   /* fields */
-  :is(input:not([type=checkbox],[type=radio],[type=range],[type=color],[type=file]), select, textarea) {
+  :is(input:not([type=checkbox],[type=radio],[type=range],[type=color],[type=file]), select, textarea):not(.lens-inventory-root *) {
     background-color: var(--lg-inset); border-color: var(--lg-edge); border-radius: .9rem;
     transition: border-color .22s ease, box-shadow .3s var(--lg-spring), background-color .22s ease, transform .28s var(--lg-spring); }
-  :is(input,select,textarea):focus-visible { border-color: var(--lg-gold); box-shadow: 0 0 0 3px color-mix(in srgb, var(--lg-gold) 25%, transparent); outline: 2px solid transparent; }
+  :is(input,select,textarea):not(.lens-inventory-root *):focus-visible { border-color: var(--lg-gold); box-shadow: 0 0 0 3px color-mix(in srgb, var(--lg-gold) 25%, transparent); outline: 2px solid transparent; }
   option { background: var(--lg-bg); color: var(--lg-ink); }
-  :is(button,a):focus-visible { outline: 2px solid var(--lg-gold); outline-offset: 2px; }
+  :is(button,a):not(.lens-inventory-root *):focus-visible { outline: 2px solid var(--lg-gold); outline-offset: 2px; }
 
   /* animated field navigation & card spotlight inside modal forms */
   .lg-form-anim label { transition: color .2s ease, transform .28s var(--lg-spring); }
@@ -196,10 +196,10 @@
   @media (hover:hover) { button:not(:disabled):hover { filter: brightness(1.06); } button .lucide { transition: transform .3s var(--lg-spring); } button:hover .lucide:not(.animate-spin) { transform: scale(1.1); } }
 
   /* tables, icons, page entry */
-  thead th { background-color: var(--lg-inset); }
+  thead th:not(.lens-inventory-root *) { background-color: var(--lg-inset); }
   .invoice-print-sheet thead th { background-color: #f1f5f9 !important; color: #0f172a !important; }
-  tbody tr { transition: background-color .15s; }
-  tbody tr:hover { background-color: var(--lg-inset); }
+  tbody tr:not(.lens-inventory-root *) { transition: background-color .15s; }
+  tbody tr:not(.lens-inventory-root *):hover { background-color: var(--lg-inset); }
   .lucide { stroke-width: 1.8; }
   main { animation: lg-fade .35s ease-out; } /* opacity only: transforms would trap fixed modals */
   [dir="rtl"] :is(h1,h2,h3,p,label,button,th) { letter-spacing: 0; }
@@ -517,27 +517,28 @@
 @media screen {
   /* Tailwind v4 يقرأ الزوايا من هذه المتغيرات */
   :root { --radius-md: .7rem; --radius-lg: .9rem; --radius-xl: 1.15rem; --radius-2xl: 1.6rem; --radius-3xl: 2rem; }
+  .lens-inventory-root { --radius-md: 0.375rem; --radius-lg: 0.5rem; --radius-xl: 0.75rem; --radius-2xl: 1rem; --radius-3xl: 1.5rem; }
 
-  /* أزرار الإجراءات كبسولات، مع استثناء البلاطات وصفوف القوائم */
-  button:is(.rounded-md,.rounded-lg,.rounded-xl,.rounded-2xl):not(.flex-col,.text-right,.text-start,.text-left,.lg-nav-press,.lg-top-item,[role="menuitem"]) { border-radius: 999px; }
+  /* أزرار الإجراءات كبسولات، مع استثناء البلاطات وصفوف القوائم ومخزن العدسات */
+  button:is(.rounded-md,.rounded-lg,.rounded-xl,.rounded-2xl):not(.flex-col,.text-right,.text-start,.text-left,.lg-nav-press,.lg-top-item,[role="menuitem"],.lens-inventory-root *) { border-radius: 999px; }
 
   /* لمعة وحافة زجاجية فوق لون الزر الأصلي */
-  button:is(.border,[class*="bg-"]):not(.lg-nav-press,.lg-top-item,[class*="gradient"],[class*="bg-transparent"],[role="switch"]) {
+  button:is(.border,[class*="bg-"]):not(.lg-nav-press,.lg-top-item,[class*="gradient"],[class*="bg-transparent"],[role="switch"],.lens-inventory-root *) {
     background-image: linear-gradient(180deg, rgba(255,255,255,.2), rgba(255,255,255,0) 55%);
     box-shadow: inset 0 1px 0 rgba(255,255,255,.28), inset 0 -1px 0 rgba(255,255,255,.07), 0 6px 16px -10px rgba(0,0,0,.4); }
 
   /* الأزرار الثانوية شفافة */
-  :root:not(.dark) button.bg-white:not([role="switch"]) { background-color: rgba(255,255,255,.62); border-color: var(--lg-edge); }
-  :root.dark button:is([class*="dark:bg-[#15232f]"],[class*="dark:bg-[#1b3042]"],[class*="dark:bg-[#192b3b]"],[class*="dark:bg-[#101c28]"],[class*="dark:bg-[#1f2c39]"],[class*="dark:bg-[#0d1722]"]) {
+  :root:not(.dark) button.bg-white:not([role="switch"],.lens-inventory-root *) { background-color: rgba(255,255,255,.62); border-color: var(--lg-edge); }
+  :root.dark button:is([class*="dark:bg-[#15232f]"],[class*="dark:bg-[#1b3042]"],[class*="dark:bg-[#192b3b]"],[class*="dark:bg-[#101c28]"],[class*="dark:bg-[#1f2c39]"],[class*="dark:bg-[#0d1722]"]):not(.lens-inventory-root *) {
     background-color: rgba(190,212,255,.09); border-color: var(--lg-edge); }
 
-  button:has(> .lucide-x:only-child) { border-radius: 999px; }
-  button:disabled { opacity: .48; box-shadow: none; }
-  @media (pointer: coarse) { button:is(.rounded-lg,.rounded-xl) { min-height: 36px; } }
+  button:has(> .lucide-x:only-child):not(.lens-inventory-root *) { border-radius: 999px; }
+  button:disabled:not(.lens-inventory-root *) { opacity: .48; box-shadow: none; }
+  @media (pointer: coarse) { button:is(.rounded-lg,.rounded-xl):not(.lens-inventory-root *) { min-height: 36px; } }
 
   /* النوافذ وحاويات الجداول */
-  .fixed.inset-0 > :is(.rounded-xl,.rounded-2xl,.rounded-3xl) { border-radius: var(--radius-3xl); }
-  .overflow-x-auto.border { border-radius: var(--radius-2xl); }
+  .fixed.inset-0 > :is(.rounded-xl,.rounded-2xl,.rounded-3xl):not(.lens-inventory-root *) { border-radius: var(--radius-3xl); }
+  .overflow-x-auto.border:not(.lens-inventory-root *) { border-radius: var(--radius-2xl); }
 }
 
 /* بحث وأزرار صفحة العملاء: زجاج iOS 26 وصف واحد */

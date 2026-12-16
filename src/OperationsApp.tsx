@@ -46,6 +46,9 @@ import { lazyWithChunkRetry } from './utils/chunkRecovery';
 const InventorySection = lazyWithChunkRetry(() =>
   import('./inventory/InventorySection').then((m) => ({ default: m.InventorySection }))
 );
+const LensInventoryPage = lazyWithChunkRetry(() =>
+  import('./lensInventoryApp/App').then((m) => ({ default: m.LensInventoryPage }))
+);
 const StatsDashboardPage = lazyWithChunkRetry(() =>
   import('./components/StatsDashboardPage').then((m) => ({ default: m.StatsDashboardPage }))
 );
@@ -98,6 +101,7 @@ import {
 } from './types/optics';
 import { resolveInvoiceProfileId } from './utils/family';
 import { isAuthorizedAdminUser, parseOperationsRoute } from './utils/adminAuth';
+import { isEditorPreviewHost } from './utils/appRoutes';
 import { validateInvoiceStockForCompletion } from './utils/invoiceCompletion';
 import {
   AuthErrorSummary,
@@ -1082,7 +1086,11 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
         <div ref={setOrdersTopSlot} className="empty:hidden w-full max-w-7xl mx-auto px-4 sm:px-6 pt-3" />
 
         <main
-          className={`flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 pb-5 sm:pb-6 ${
+          className={`flex-1 w-full ${
+            routeState.page === 'lens-inventory'
+              ? 'max-w-[1440px] px-2 sm:px-4'
+              : 'max-w-7xl px-4 sm:px-6'
+          } mx-auto pb-5 sm:pb-6 ${
             routeState.page === 'orders' ? 'pt-2 sm:pt-3' : 'pt-5 sm:pt-6'
           }`}
         >
@@ -1501,6 +1509,18 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
                 onConfirmHistoricalDeduction={handleConfirmHistoricalDeduction}
                 onToast={showToast}
               />
+            </Suspense>
+          )}
+
+          {routeState.page === 'lens-inventory' && (
+            <Suspense
+              fallback={
+                <div className="p-8 text-center text-sm font-bold text-slate-500">
+                  {t(uiLanguage, 'loadingPage')}
+                </div>
+              }
+            >
+              <LensInventoryPage theme={theme} onToggleTheme={onToggleTheme} />
             </Suspense>
           )}
 
@@ -2342,7 +2362,14 @@ export function OperationsApp() {
     );
   }
 
-  if (isAuthorizedAdmin) {
+  const isDevLocalAutostart =
+    import.meta.env.DEV &&
+    !authUser &&
+    typeof window !== 'undefined' &&
+    isEditorPreviewHost(window.location.hostname) &&
+    new URLSearchParams(window.location.search).get('autostart') === '1';
+
+  if (isAuthorizedAdmin || isDevLocalAutostart) {
     return <MidoOpticsApp theme={theme} onToggleTheme={toggleTheme} />;
   }
 
