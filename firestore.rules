@@ -637,6 +637,290 @@ service cloud.firestore {
           || (resource != null && resource.data.ownerId == request.auth.uid && request.resource.data.createdAt == resource.data.createdAt));
     }
 
+    function isValidLensInventoryRoot(data, userId) {
+      return data.keys().hasAll(['ownerId', 'saleMode', 'lowThresholds', 'sheetOrder', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'saleMode', 'lowThresholds', 'sheetOrder', 'createdAt', 'updatedAt'])
+        && data.ownerId == userId
+        && data.saleMode is bool
+        && data.lowThresholds is map
+        && data.sheetOrder is list
+        && data.sheetOrder.size() <= 30
+        && data.updatedAt == request.time;
+    }
+
+    function isValidLensSheet(data, userId, sheetId) {
+      return data.keys().hasAll(['ownerId', 'sheetId', 'name', 'rows', 'cols', 'quantities', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'sheetId', 'name', 'rows', 'cols', 'quantities', 'createdAt', 'updatedAt'])
+        && data.ownerId == userId
+        && data.sheetId == sheetId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && data.rows is list && data.rows.size() >= 1 && data.rows.size() <= 100
+        && data.cols is list && data.cols.size() >= 1 && data.cols.size() <= 100
+        && data.quantities is map
+        && data.updatedAt == request.time;
+    }
+
+    function isValidLensFinished(data, userId) {
+      return data.keys().hasAll(['ownerId', 'sheetId', 'sph', 'cyl', 'recordedAtMs', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'sheetId', 'sph', 'cyl', 'recordedAtMs', 'createdAt'])
+        && data.ownerId == userId
+        && data.sheetId is string && isValidId(data.sheetId) && data.sheetId.size() <= 64
+        && data.sph is string && data.sph.size() >= 1 && data.sph.size() <= 20
+        && data.cyl is string && data.cyl.size() >= 1 && data.cyl.size() <= 20
+        && data.recordedAtMs is number
+        && data.createdAt == request.time;
+    }
+
+    function isValidLensSale(data, userId) {
+      return data.keys().hasAll(['ownerId', 'sheetId', 'sph', 'cyl', 'qty', 'kind', 'recordedAtMs', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'sheetId', 'sph', 'cyl', 'qty', 'kind', 'recordedAtMs', 'createdAt'])
+        && data.ownerId == userId
+        && data.sheetId is string && isValidId(data.sheetId) && data.sheetId.size() <= 64
+        && data.sph is string && data.sph.size() >= 1 && data.sph.size() <= 20
+        && data.cyl is string && data.cyl.size() >= 1 && data.cyl.size() <= 20
+        && data.qty is int && data.qty >= 1 && data.qty <= 100000
+        && data.kind in ['sale', 'correction', 'damaged', 'return', 'receive']
+        && data.recordedAtMs is number
+        && data.createdAt == request.time;
+    }
+
+    function isValidLensBarcode(data, userId) {
+      return data.keys().hasAll(['ownerId', 'code', 'sheetId', 'sph', 'cyl', 'recordedAtMs', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'code', 'sheetId', 'sph', 'cyl', 'recordedAtMs', 'createdAt', 'updatedAt'])
+        && data.ownerId == userId
+        && data.code is string && data.code.size() >= 1 && data.code.size() <= 128
+        && data.sheetId is string && isValidId(data.sheetId) && data.sheetId.size() <= 64
+        && data.sph is string && data.sph.size() >= 1 && data.sph.size() <= 20
+        && data.cyl is string && data.cyl.size() >= 1 && data.cyl.size() <= 20
+        && data.recordedAtMs is number
+        && data.updatedAt == request.time;
+    }
+
+    function isValidLensSummary(data, userId, summaryId) {
+      return data.keys().hasAll(['ownerId', 'yearMonth', 'totalSoldUnits', 'returnUnits', 'distinctSoldCount', 'bySheet', 'updatedAtMs', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'yearMonth', 'totalSoldUnits', 'returnUnits', 'distinctSoldCount', 'bySheet', 'updatedAtMs', 'updatedAt'])
+        && data.ownerId == userId
+        && data.yearMonth == summaryId
+        && data.yearMonth.matches('^\\d{4}-\\d{2}$')
+        && data.totalSoldUnits is int && data.totalSoldUnits >= 0
+        && data.returnUnits is int && data.returnUnits >= 0
+        && data.distinctSoldCount is int && data.distinctSoldCount >= 0
+        && data.bySheet is map
+        && data.updatedAtMs is number
+        && data.updatedAt == request.time;
+    }
+
+    function isValidLensAudit(data, userId, auditId) {
+      return data.keys().hasAll(['ownerId', 'auditId', 'sheetId', 'sheetName', 'status', 'counts', 'variancesCount', 'appliedToStock', 'startedAtMs', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'auditId', 'sheetId', 'sheetName', 'status', 'counts', 'variancesCount', 'appliedToStock', 'startedAtMs', 'completedAtMs', 'createdAt', 'updatedAt'])
+        && data.ownerId == userId
+        && data.auditId == auditId
+        && data.sheetId is string && isValidId(data.sheetId) && data.sheetId.size() <= 64
+        && data.sheetName is string && data.sheetName.size() >= 1 && data.sheetName.size() <= 40
+        && data.status in ['in_progress', 'completed']
+        && data.counts is map
+        && data.variancesCount is int && data.variancesCount >= 0 && data.variancesCount <= 2500
+        && data.appliedToStock is bool
+        && data.startedAtMs is number
+        && (!('completedAtMs' in data) || data.completedAtMs is number)
+        && data.updatedAt == request.time;
+    }
+
+    match /inventories/{userId} {
+      allow get: if isShopAdmin() && isValidId(userId) && userId == request.auth.uid;
+      allow list, delete: if false;
+      allow create: if isShopAdmin()
+        && isValidId(userId) && userId == request.auth.uid
+        && isValidLensInventoryRoot(request.resource.data, userId)
+        && request.resource.data.createdAt == request.time;
+      allow update: if isShopAdmin()
+        && isValidId(userId) && userId == request.auth.uid
+        && resource.data.ownerId == request.auth.uid
+        && isValidLensInventoryRoot(request.resource.data, userId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['saleMode', 'lowThresholds', 'sheetOrder', 'updatedAt'])
+        && request.resource.data.ownerId == resource.data.ownerId
+        && request.resource.data.createdAt == resource.data.createdAt;
+
+      match /sheets/{sheetId} {
+        allow get: if isShopAdmin()
+          && isValidId(userId) && userId == request.auth.uid
+          && isValidId(sheetId) && sheetId.size() <= 64
+          && (resource == null || resource.data.ownerId == request.auth.uid);
+        allow list: if isShopAdmin()
+          && isValidId(userId) && userId == request.auth.uid
+          && resource.data.ownerId == request.auth.uid;
+        allow create: if isShopAdmin()
+          && isValidId(userId) && userId == request.auth.uid
+          && isValidId(sheetId) && sheetId.size() <= 64
+          && isValidLensSheet(request.resource.data, userId, sheetId)
+          && request.resource.data.createdAt == request.time
+          && existsAfter(/databases/$(database)/documents/inventories/$(userId))
+          && getAfter(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == request.auth.uid;
+        allow update: if isShopAdmin()
+          && isValidId(userId) && userId == request.auth.uid
+          && isValidId(sheetId) && sheetId.size() <= 64
+          && resource.data.ownerId == request.auth.uid
+          && isValidLensSheet(request.resource.data, userId, sheetId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'rows', 'cols', 'quantities', 'updatedAt'])
+          && request.resource.data.ownerId == resource.data.ownerId
+          && request.resource.data.sheetId == resource.data.sheetId
+          && request.resource.data.createdAt == resource.data.createdAt
+          && exists(/databases/$(database)/documents/inventories/$(userId))
+          && get(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == request.auth.uid;
+        allow delete: if isShopAdmin()
+          && isValidId(userId) && userId == request.auth.uid
+          && isValidId(sheetId) && sheetId.size() <= 64
+          && (resource == null || resource.data.ownerId == request.auth.uid)
+          && exists(/databases/$(database)/documents/inventories/$(userId))
+          && get(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == request.auth.uid;
+      }
+
+      match /finished/{finishedId} {
+        allow get: if isShopAdmin()
+          && isValidId(userId) && userId == request.auth.uid
+          && isValidId(finishedId)
+          && (resource == null || resource.data.ownerId == request.auth.uid);
+        allow list: if isShopAdmin()
+          && isValidId(userId) && userId == request.auth.uid
+          && resource.data.ownerId == request.auth.uid;
+        allow create: if isShopAdmin()
+          && isValidId(userId) && userId == request.auth.uid
+          && isValidId(finishedId)
+          && isValidLensFinished(request.resource.data, userId)
+          && existsAfter(/databases/$(database)/documents/inventories/$(userId))
+          && getAfter(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == request.auth.uid;
+        allow update: if false;
+        allow delete: if isShopAdmin()
+          && isValidId(userId) && userId == request.auth.uid
+          && isValidId(finishedId)
+          && (resource == null || resource.data.ownerId == request.auth.uid)
+          && exists(/databases/$(database)/documents/inventories/$(userId))
+          && get(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == request.auth.uid;
+      }
+
+      match /sales/{saleId} {
+        allow get: if isShopAdmin()
+          && isValidId(userId) && userId == request.auth.uid
+          && isValidId(saleId)
+          && (resource == null || resource.data.ownerId == request.auth.uid);
+        allow list: if isShopAdmin()
+          && isValidId(userId) && userId == request.auth.uid
+          && resource.data.ownerId == request.auth.uid;
+        allow create: if isShopAdmin()
+          && isValidId(userId) && userId == request.auth.uid
+          && isValidId(saleId)
+          && isValidLensSale(request.resource.data, userId)
+          && existsAfter(/databases/$(database)/documents/inventories/$(userId))
+          && getAfter(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == request.auth.uid;
+        allow update: if false;
+        allow delete: if isShopAdmin()
+          && isValidId(userId) && userId == request.auth.uid
+          && isValidId(saleId)
+          && (resource == null || resource.data.ownerId == request.auth.uid)
+          && exists(/databases/$(database)/documents/inventories/$(userId))
+          && get(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == request.auth.uid;
+      }
+
+      match /barcodes/{barcodeId} {
+        allow get: if isShopAdmin()
+          && isValidId(userId) && userId == request.auth.uid
+          && isValidId(barcodeId)
+          && (resource == null || resource.data.ownerId == request.auth.uid);
+        allow list: if isShopAdmin()
+          && isValidId(userId) && userId == request.auth.uid
+          && resource.data.ownerId == request.auth.uid;
+        allow create: if isShopAdmin()
+          && isValidId(userId) && userId == request.auth.uid
+          && isValidId(barcodeId)
+          && isValidLensBarcode(request.resource.data, userId)
+          && request.resource.data.createdAt == request.time
+          && existsAfter(/databases/$(database)/documents/inventories/$(userId))
+          && getAfter(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == request.auth.uid;
+        allow update: if isShopAdmin()
+          && isValidId(userId) && userId == request.auth.uid
+          && isValidId(barcodeId)
+          && resource.data.ownerId == request.auth.uid
+          && isValidLensBarcode(request.resource.data, userId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['sheetId', 'sph', 'cyl', 'recordedAtMs', 'updatedAt'])
+          && request.resource.data.ownerId == resource.data.ownerId
+          && request.resource.data.code == resource.data.code
+          && request.resource.data.createdAt == resource.data.createdAt
+          && exists(/databases/$(database)/documents/inventories/$(userId))
+          && get(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == request.auth.uid;
+        allow delete: if isShopAdmin()
+          && isValidId(userId) && userId == request.auth.uid
+          && isValidId(barcodeId)
+          && (resource == null || resource.data.ownerId == request.auth.uid)
+          && exists(/databases/$(database)/documents/inventories/$(userId))
+          && get(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == request.auth.uid;
+      }
+
+      match /monthlySummaries/{summaryId} {
+        allow get: if isShopAdmin()
+          && isValidId(userId) && userId == request.auth.uid
+          && summaryId.matches('^\\d{4}-\\d{2}$')
+          && (resource == null || resource.data.ownerId == request.auth.uid);
+        allow list: if isShopAdmin()
+          && isValidId(userId) && userId == request.auth.uid
+          && resource.data.ownerId == request.auth.uid;
+        allow create: if isShopAdmin()
+          && isValidId(userId) && userId == request.auth.uid
+          && summaryId.matches('^\\d{4}-\\d{2}$')
+          && isValidLensSummary(request.resource.data, userId, summaryId)
+          && existsAfter(/databases/$(database)/documents/inventories/$(userId))
+          && getAfter(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == request.auth.uid;
+        allow update: if isShopAdmin()
+          && isValidId(userId) && userId == request.auth.uid
+          && summaryId.matches('^\\d{4}-\\d{2}$')
+          && resource.data.ownerId == request.auth.uid
+          && isValidLensSummary(request.resource.data, userId, summaryId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['totalSoldUnits', 'returnUnits', 'distinctSoldCount', 'bySheet', 'updatedAtMs', 'updatedAt'])
+          && request.resource.data.ownerId == resource.data.ownerId
+          && request.resource.data.yearMonth == resource.data.yearMonth
+          && exists(/databases/$(database)/documents/inventories/$(userId))
+          && get(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == request.auth.uid;
+        allow delete: if false;
+      }
+
+      match /audits/{auditId} {
+        allow get: if isShopAdmin()
+          && isValidId(userId) && userId == request.auth.uid
+          && isValidId(auditId)
+          && (resource == null || resource.data.ownerId == request.auth.uid);
+        allow list: if isShopAdmin()
+          && isValidId(userId) && userId == request.auth.uid
+          && resource.data.ownerId == request.auth.uid;
+        allow create: if isShopAdmin()
+          && isValidId(userId) && userId == request.auth.uid
+          && isValidId(auditId)
+          && isValidLensAudit(request.resource.data, userId, auditId)
+          && request.resource.data.createdAt == request.time
+          && existsAfter(/databases/$(database)/documents/inventories/$(userId))
+          && getAfter(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == request.auth.uid;
+        allow update: if isShopAdmin()
+          && isValidId(userId) && userId == request.auth.uid
+          && isValidId(auditId)
+          && resource.data.ownerId == request.auth.uid
+          && resource.data.status == 'in_progress'
+          && isValidLensAudit(request.resource.data, userId, auditId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'counts', 'variancesCount', 'appliedToStock', 'completedAtMs', 'updatedAt'])
+          && request.resource.data.ownerId == resource.data.ownerId
+          && request.resource.data.auditId == resource.data.auditId
+          && request.resource.data.sheetId == resource.data.sheetId
+          && request.resource.data.sheetName == resource.data.sheetName
+          && request.resource.data.startedAtMs == resource.data.startedAtMs
+          && request.resource.data.createdAt == resource.data.createdAt
+          && exists(/databases/$(database)/documents/inventories/$(userId))
+          && get(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == request.auth.uid;
+        allow delete: if isShopAdmin()
+          && isValidId(userId) && userId == request.auth.uid
+          && isValidId(auditId)
+          && (resource == null || resource.data.ownerId == request.auth.uid)
+          && exists(/databases/$(database)/documents/inventories/$(userId))
+          && get(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == request.auth.uid;
+      }
+    }
+
     match /admins/{userId} {
       allow get: if request.auth != null && request.auth.token.email_verified == true && userId == request.auth.uid;
       allow list, write: if false;

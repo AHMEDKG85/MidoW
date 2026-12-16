@@ -14,6 +14,7 @@ import {
   signOutLensInventory,
   subscribeToLensInventoryCloud,
 } from '../lib/lensInventory';
+import { isAuthorizedAdminUser } from '../utils/adminAuth';
 import {
   clearShopLensSnapshotFromFirestore,
   commitLensLedgerAndMovementsTx,
@@ -107,7 +108,7 @@ function writeLensOrdersState(state: LensOrdersState): void {
 }
 
 export function useLensInventory(shopUser: User | null = null) {
-  const [lensUser, setLensUser] = useState<User | null>(null);
+  const [lensUser, setLensUser] = useState<User | null>(() => shopUser || lensAuth.currentUser);
   const [inventory, setInventory] = useState<LensInventorySnapshot | null>(() =>
     readCachedInventory()
   );
@@ -149,9 +150,9 @@ export function useLensInventory(shopUser: User | null = null) {
   }, []);
 
   const lensUserUid = lensUser?.uid || null;
-  const lensUserVerified = Boolean(lensUser?.emailVerified);
+  const lensUserAuthorized = isAuthorizedAdminUser(lensUser);
   useEffect(() => {
-    if (!lensUserUid || !lensUserVerified) return;
+    if (!lensUserUid || !lensUserAuthorized) return;
     if (isFirestoreQuotaCooldownActive()) {
       setSyncError('تم تجاوز الحصة اليومية المجانية لقراءات Firestore مؤقتاً؛ يتم استخدام مخزن العدسات المحلي.');
       return;
@@ -177,13 +178,13 @@ export function useLensInventory(shopUser: User | null = null) {
     );
 
     return unsub;
-  }, [lensUserUid, lensUserVerified]);
+  }, [lensUserUid, lensUserAuthorized]);
 
   // Subscribe to persistent shop Firestore lens ledgers, movements, and JSON-mode snapshot
   const shopUserUid = shopUser?.uid || null;
-  const shopUserVerified = Boolean(shopUser?.emailVerified);
+  const shopUserAuthorized = isAuthorizedAdminUser(shopUser);
   useEffect(() => {
-    if (!shopUserUid || !shopUserVerified) return;
+    if (!shopUserUid || !shopUserAuthorized) return;
     if (isFirestoreQuotaCooldownActive()) {
       setSyncError('تم تجاوز الحصة اليومية المجانية لقراءات Firestore مؤقتاً؛ يتم حفظ حركات العدسات محلياً.');
       return;
@@ -219,10 +220,9 @@ export function useLensInventory(shopUser: User | null = null) {
         writeLensOrdersState(next);
       },
       onSnapshotDoc: (cloudSnapshot) => {
-        const activeLensUser = lensUserRef.current;
-        if (activeLensUser && activeLensUser.emailVerified) return;
+        const cur = inventoryRef.current;
+        if (cur && cur.source === 'cloud' && cur.sheetOrder.length > 0) return;
         if (cloudSnapshot && cloudSnapshot.source === 'json') {
-          const cur = inventoryRef.current;
           if (!cur || cloudSnapshot.updatedAt >= cur.updatedAt) {
             inventoryRef.current = cloudSnapshot;
             setInventory(cloudSnapshot);
@@ -240,7 +240,7 @@ export function useLensInventory(shopUser: User | null = null) {
       },
     });
     return unsub;
-  }, [shopUserUid, shopUserVerified]);
+  }, [shopUserUid, shopUserAuthorized]);
 
   const connectCloud = useCallback(async (): Promise<boolean> => {
     setConnecting(true);

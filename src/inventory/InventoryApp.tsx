@@ -50,20 +50,6 @@ function InventoryWorkspace({ theme, onToggleTheme }: InventoryWorkspaceProps) {
     return () => window.clearTimeout(timer);
   }, [toastMsg]);
 
-  const handleSignIn = async () => {
-    try {
-      await signInWithGoogle();
-      showToast(lang === 'en' ? 'Signed in and syncing...' : 'تم تسجيل الدخول وجاري المزامنة...');
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Sign-in failed');
-    }
-  };
-
-  const handleSignOut = async () => {
-    await signOutUser();
-    showToast(lang === 'en' ? 'Signed out' : 'تم تسجيل الخروج');
-  };
-
   return (
     <div
       dir={lang === 'ar' ? 'rtl' : 'ltr'}
@@ -110,26 +96,6 @@ function InventoryWorkspace({ theme, onToggleTheme }: InventoryWorkspaceProps) {
                 <Moon className="w-4 h-4 text-slate-700" />
               )}
             </button>
-
-            {store.user ? (
-              <button
-                type="button"
-                onClick={() => void handleSignOut()}
-                className="min-h-[38px] px-2.5 sm:px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">{lang === 'en' ? 'Sign out' : 'خروج'}</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => void handleSignIn()}
-                className="min-h-[38px] px-2.5 sm:px-3.5 rounded-xl bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <LogIn className="w-3.5 h-3.5" />
-                <span>{lang === 'en' ? 'Google Sign-In' : 'دخول Google'}</span>
-              </button>
-            )}
           </div>
         </div>
       </header>

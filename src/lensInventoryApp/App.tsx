@@ -1,15 +1,11 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import {
-  browserPopupRedirectResolver,
-  getRedirectResult,
   onAuthStateChanged,
-  signInWithPopup,
-  signInWithRedirect,
-  signOut,
   type User,
 } from 'firebase/auth';
 import { AlertTriangle, Cloud, RotateCcw, WifiOff, X } from 'lucide-react';
-import { auth, googleProvider } from './firebase';
+import { isAuthorizedAdminUser } from '../utils/adminAuth';
+import { auth } from './firebase';
 import { AddSheetModal } from './components/AddSheetModal';
 import { AuditSessionView } from './components/AuditSessionView';
 import { CloudSyncView } from './components/CloudSyncView';
@@ -68,14 +64,12 @@ import {
   type AddSheetOptions,
   applyQuantityChange,
   applyStockDelta,
-  buildRedirectBlockedAuthError,
   computeLowStockAlerts,
   computeMonthlySummariesFromSales,
   createAuditSession,
   createInitialInventory,
   deleteCustomSheet,
   finalizeAndApplyAudit,
-  formatFirebaseAuthError,
   getOrderedSheetIds,
   hasMeaningfulLocalInventory,
   isCoreSheetId,
@@ -86,13 +80,11 @@ import {
   mergeLocalAndCloudInventory,
   normalizeArabicDigits,
   parseLegacyOrCurrentBackup,
-  PENDING_REDIRECT_AUTH_KEY,
   removeAxisValue,
   renameSheet,
   SALES_LIVE_WINDOW_DAYS,
   serializeBackup,
   setAuditCellCount,
-  shouldFlagRedirectSessionLost,
   THEME_STORAGE_KEY,
 } from './utils/inventoryLogic';
 
@@ -153,38 +145,29 @@ interface LensInventoryPageProps {
 
 export function LensInventoryPage({
   theme: externalTheme,
-  onToggleTheme: externalToggleTheme,
 }: LensInventoryPageProps = {}) {
   const [store, dispatch] = useReducer(inventoryReducer, undefined, () =>
     createInventoryStoreState(loadInitialData()),
   );
   const data = store.data;
   const [activeTab, setActiveTab] = useState<TabId>('minus');
-  const [internalTheme, setInternalTheme] = useState<'light' | 'dark'>(loadInitialTheme);
-  const theme = externalTheme ?? internalTheme;
-  const handleToggleTheme = useCallback(() => {
-    if (externalToggleTheme) {
-      externalToggleTheme();
-    } else {
-      setInternalTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
-    }
-  }, [externalToggleTheme]);
+  const [internalTheme] = useState<'light' | 'dark'>(loadInitialTheme);
   const [highlight, setHighlight] = useState<CellHighlight | null>(null);
 
   const isOnline = useOnlineStatus();
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<User | null>(() =>
+    isAuthorizedAdminUser(auth.currentUser) ? auth.currentUser : null,
+  );
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(() =>
     typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'local',
   );
   const [syncError, setSyncError] = useState('');
-  const [authErrorDetails, setAuthErrorDetails] = useState<AuthErrorDetails | null>(null);
   const [cloudConflict, setCloudConflict] = useState<CloudConflictPrompt | null>(null);
   const [conflictBusy, setConflictBusy] = useState(false);
   const [storageWarning, setStorageWarning] = useState('');
   const [addSheetOpen, setAddSheetOpen] = useState(false);
   const [subscribeNonce, setSubscribeNonce] = useState(0);
 
-  const authInFlightRef = useRef(false);
   const hasPendingWritesRef = useRef(false);
   const isOnlineRef = useRef(isOnline);
   isOnlineRef.current = isOnline;
@@ -265,65 +248,18 @@ export function LensInventoryPage({
     }
   }, [isOnline, user]);
 
-  // Firebase Auth listener & redirect completion
+  // Unified Firebase Auth listener (follows primary app login automatically)
   useEffect(() => {
-    let cancelled = false;
-
     const unsubAuth = onAuthStateChanged(auth, (nextUser) => {
-      if (cancelled) return;
-      setUser(nextUser);
+      const authorized = isAuthorizedAdminUser(nextUser) ? nextUser : null;
+      setUser(authorized);
       setSyncError('');
-      if (nextUser) {
-        setAuthErrorDetails(null);
+      if (!authorized) {
+        setCloudConflict(null);
       }
     });
 
-    // Complete redirect sign-in flow when online and returning from Google OAuth redirect
-    if (typeof navigator === 'undefined' || navigator.onLine) {
-      void getRedirectResult(auth, browserPopupRedirectResolver)
-        .then((cred) => {
-          if (cancelled) return;
-          let pendingRaw: string | null = null;
-          try {
-            pendingRaw = sessionStorage.getItem(PENDING_REDIRECT_AUTH_KEY);
-            sessionStorage.removeItem(PENDING_REDIRECT_AUTH_KEY);
-          } catch {
-            // Ignore storage read errors
-          }
-
-          if (cred?.user) {
-            setUser(cred.user);
-            setAuthErrorDetails(null);
-            setActiveTab('cloud');
-            return;
-          }
-
-          if (shouldFlagRedirectSessionLost(pendingRaw, Boolean(auth.currentUser))) {
-            const hostname = typeof window !== 'undefined' ? window.location.hostname : '';
-            setAuthErrorDetails(buildRedirectBlockedAuthError(hostname));
-            setActiveTab('cloud');
-          }
-        })
-        .catch((err) => {
-          if (cancelled) return;
-          let pendingRaw: string | null = null;
-          try {
-            pendingRaw = sessionStorage.getItem(PENDING_REDIRECT_AUTH_KEY);
-            sessionStorage.removeItem(PENDING_REDIRECT_AUTH_KEY);
-          } catch {
-            // Ignore storage errors
-          }
-          if (!navigator.onLine || isOfflineOrNetworkError(err) || !pendingRaw) {
-            return;
-          }
-          const hostname = typeof window !== 'undefined' ? window.location.hostname : '';
-          setAuthErrorDetails(formatFirebaseAuthError(err, hostname));
-          setActiveTab('cloud');
-        });
-    }
-
     return () => {
-      cancelled = true;
       unsubAuth();
     };
   }, []);
@@ -769,51 +705,6 @@ export function LensInventoryPage({
     dispatch({ type: 'DELETE_AUDIT', auditId });
   }, []);
 
-  const handleGoogleSignIn = useCallback(async () => {
-    if (authInFlightRef.current) return;
-    authInFlightRef.current = true;
-    setAuthErrorDetails(null);
-    try {
-      try {
-        sessionStorage.removeItem(PENDING_REDIRECT_AUTH_KEY);
-      } catch {
-        // Ignore storage errors
-      }
-      const cred = await signInWithPopup(auth, googleProvider, browserPopupRedirectResolver);
-      if (cred?.user) {
-        setUser(cred.user);
-      }
-    } finally {
-      authInFlightRef.current = false;
-    }
-  }, []);
-
-  const handleGoogleRedirectSignIn = useCallback(async () => {
-    if (authInFlightRef.current) return;
-    authInFlightRef.current = true;
-    setAuthErrorDetails(null);
-    try {
-      try {
-        sessionStorage.setItem(PENDING_REDIRECT_AUTH_KEY, String(Date.now()));
-      } catch {
-        // Ignore storage errors
-      }
-      await signInWithRedirect(auth, googleProvider, browserPopupRedirectResolver);
-    } finally {
-      authInFlightRef.current = false;
-    }
-  }, []);
-
-  const handleSignOut = useCallback(async () => {
-    setAuthErrorDetails(null);
-    setCloudConflict(null);
-    try {
-      localStorage.removeItem(LAST_CLOUD_UID_KEY);
-    } catch {
-      // Ignore storage errors
-    }
-    await signOut(auth);
-  }, []);
 
   const handleResolveConflict = useCallback(
     async (choice: 'cloud' | 'local' | 'merge') => {
@@ -968,11 +859,6 @@ export function LensInventoryPage({
         finishedCount={data.finished.length}
         lowAlertCount={lowStockAlerts.length}
         activeAuditCount={activeAuditCount}
-        theme={theme}
-        onToggleTheme={handleToggleTheme}
-        user={user}
-        syncStatus={syncStatus}
-        isOnline={isOnline}
       />
 
       <section
@@ -1042,13 +928,8 @@ export function LensInventoryPage({
         {activeTab === 'cloud' && (
           <CloudSyncView
             user={user}
-            syncStatus={syncStatus}
             syncError={syncError}
             isOnline={isOnline}
-            initialAuthError={authErrorDetails}
-            onGoogleSignIn={handleGoogleSignIn}
-            onGoogleRedirectSignIn={handleGoogleRedirectSignIn}
-            onSignOut={handleSignOut}
             onPushNow={handlePushNow}
             onExportBackup={handleExportBackup}
             onImportBackup={handleImportBackup}

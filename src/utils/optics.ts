@@ -1356,10 +1356,30 @@ export function normalizeLensInventorySnapshot(
     lowThresholds[id] = Math.max(1, Math.min(1000, val));
   }
 
+  const rawBarcodes =
+    obj.barcodes && typeof obj.barcodes === 'object'
+      ? (obj.barcodes as Record<string, unknown>)
+      : null;
+  const barcodes: Record<string, { code: string; sheetId: string; sph: string; cyl: string }> = {};
+  if (rawBarcodes) {
+    for (const [rawKey, val] of Object.entries(rawBarcodes)) {
+      if (!val || typeof val !== 'object') continue;
+      const b = val as Record<string, unknown>;
+      const code = String(b.code ?? rawKey ?? '').trim().slice(0, 128);
+      const sheetId = String(b.sheetId ?? b.s ?? '').trim();
+      const sph = String(b.sph ?? b.r ?? '').trim().slice(0, 20);
+      const cyl = String(b.cyl ?? b.c ?? '').trim().slice(0, 20);
+      if (code && sheetId && sheetId in sheets && sph && cyl) {
+        barcodes[code] = { code, sheetId, sph, cyl };
+      }
+    }
+  }
+
   return {
     sheets,
     sheetOrder,
     lowThresholds,
+    ...(Object.keys(barcodes).length > 0 ? { barcodes } : {}),
     updatedAt: typeof obj._t === 'number' ? obj._t : Date.now(),
     source,
   };

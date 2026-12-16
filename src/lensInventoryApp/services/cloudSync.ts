@@ -40,6 +40,7 @@ import {
   finishedDocId,
   getOrderedSheetIds,
   isCoreSheetId,
+  isOfflineOrNetworkError,
   isValidSheetIdFormat,
   makeSafeId,
   MAX_AUDIT_SESSIONS,
@@ -449,13 +450,17 @@ export async function subscribeToCloudInventory(
   const rootPath = `inventories/${uid}`;
   const rootRef = doc(db, 'inventories', uid);
 
+  let didBootstrap = false;
   try {
     const existingRoot = await getDoc(rootRef);
     if (!existingRoot.exists()) {
+      didBootstrap = true;
       await bootstrapInventoryToCloud(uid, localDataSnapshot);
     }
   } catch (error) {
-    throwCloudError(error, OperationType.GET, rootPath);
+    if (!isOfflineOrNetworkError(error)) {
+      throwCloudError(error, OperationType.GET, rootPath);
+    }
   }
 
   let gotRoot = false;
@@ -508,7 +513,15 @@ export async function subscribeToCloudInventory(
       pendingFlags.root = snap.metadata.hasPendingWrites;
       cacheFlags.root = snap.metadata.fromCache;
       emitMetadata();
-      if (!snap.exists()) return;
+      if (!snap.exists()) {
+        if (!snap.metadata.fromCache && !didBootstrap) {
+          didBootstrap = true;
+          void bootstrapInventoryToCloud(uid, localDataSnapshot).catch((err) => {
+            callbacks.onError(err instanceof Error ? err : new Error(String(err)));
+          });
+        }
+        return;
+      }
       const d = snap.data();
       gotRoot = true;
       callbacks.onData((prev) => {

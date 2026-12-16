@@ -5,11 +5,13 @@ import {
   inspectEyeRxAvailability,
   searchLensInventoryCells,
 } from './midoAiBi.ts';
+import { buildAssistantContext } from './assistantContext.ts';
 import {
   buildConfirmationSummary,
   executeMidoReadTool,
   isConfirmationRequiredAction,
   resolveRegisteredRoute,
+  tryInstantLocalAssistantCommand,
 } from './midoAiTools.ts';
 import {
   createEmptyAssistantThreadState,
@@ -369,4 +371,59 @@ test('assistantStorage: يدير تعدد المحادثات وإعدادات ا
   assert.equal(loadedPrefs.allowWebSearch, false);
   assert.equal(loadedPrefs.autoSpeakReplies, true);
   assert.equal(loadedPrefs.dailyLimit, 120);
+});
+
+test('midoAiTools: ينفّذ أوامر التنقل والقراءة المباشرة محلياً ويتجاهل الأوامر المركبة', () => {
+  const navInv = tryInstantLocalAssistantCommand('افتح صفحة المخزون', {
+    customers: SAMPLE_CUSTOMERS,
+    repairs: SAMPLE_REPAIRS,
+    variants: SAMPLE_VARIANTS,
+  });
+  assert.ok(navInv);
+  assert.equal(navInv.directNavigatePage, 'inventory');
+
+  const navOrders = tryInstantLocalAssistantCommand('افتح صفحة متابعة وواتساب الزباين', {
+    customers: SAMPLE_CUSTOMERS,
+    repairs: SAMPLE_REPAIRS,
+    variants: SAMPLE_VARIANTS,
+  });
+  assert.ok(navOrders);
+  assert.equal(navOrders.directNavigatePage, 'orders');
+
+  const todayInvoices = tryInstantLocalAssistantCommand('فواتير النهاردة', {
+    customers: SAMPLE_CUSTOMERS,
+    repairs: SAMPLE_REPAIRS,
+    variants: SAMPLE_VARIANTS,
+  });
+  assert.ok(todayInvoices);
+  assert.equal(todayInvoices.action.type, 'get_today_invoices');
+  assert.match(todayInvoices.reply, /أحمد حسن/);
+
+  const compound = tryInstantLocalAssistantCommand('Open inventory and check Ray-Ban stock', {
+    customers: SAMPLE_CUSTOMERS,
+    repairs: SAMPLE_REPAIRS,
+    variants: SAMPLE_VARIANTS,
+  });
+  assert.equal(compound, null);
+});
+
+test('assistantContext: يقلّص السياق غير المرتبط ويركّز على العميل المطلوب', () => {
+  const focused = buildAssistantContext('Mido Optics', SAMPLE_CUSTOMERS, SAMPLE_REPAIRS, {
+    variants: SAMPLE_VARIANTS,
+    movements: SAMPLE_MOVEMENTS,
+    lensInventory: SAMPLE_LENS_INVENTORY,
+    query: 'أحمد حسن',
+    compact: true,
+  });
+  assert.match(focused, /أحمد حسن/);
+  assert.equal(focused.includes('كريم علي'), false);
+  assert.equal(focused.includes('مخزون العدسات'), false);
+
+  const broad = buildAssistantContext('Mido Optics', SAMPLE_CUSTOMERS, SAMPLE_REPAIRS, {
+    variants: SAMPLE_VARIANTS,
+    movements: SAMPLE_MOVEMENTS,
+    lensInventory: SAMPLE_LENS_INVENTORY,
+  });
+  assert.match(broad, /كريم علي/);
+  assert.match(broad, /مخزون العدسات/);
 });

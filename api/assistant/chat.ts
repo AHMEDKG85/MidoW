@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { runAssistant } from '../../server/assistantService.js';
+import { runAssistant, runAssistantStream } from '../../server/assistantService.js';
 import { verifyStoreFirebaseIdToken } from '../../server/trackingService.js';
 
 type VercelLikeRequest = IncomingMessage & { body?: unknown };
@@ -59,6 +59,25 @@ export default async function handler(req: VercelLikeRequest, res: ServerRespons
       send(res, 400, { ok: false, error: 'طلب غير صالح.' });
       return;
     }
+    const wantsStream =
+      String(req.headers.accept || '').includes('text/event-stream') ||
+      Boolean(body && typeof body === 'object' && (body as Record<string, unknown>).stream === true);
+
+    if (wantsStream) {
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      await runAssistantStream(body, (check as { uid?: string }).uid || 'admin', (event) => {
+        if (!res.writableEnded) {
+          res.write(`data: ${JSON.stringify(event)}\n\n`);
+        }
+      });
+      if (!res.writableEnded) res.end();
+      return;
+    }
+
     const result = await runAssistant(body, (check as { uid?: string }).uid || 'admin');
     send(res, result.status, result.json);
   } catch (err) {

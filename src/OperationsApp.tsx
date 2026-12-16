@@ -52,9 +52,6 @@ const LensInventoryPage = lazyWithChunkRetry(() =>
 const StatsDashboardPage = lazyWithChunkRetry(() =>
   import('./components/StatsDashboardPage').then((m) => ({ default: m.StatsDashboardPage }))
 );
-const GlassesCatalogPage = lazyWithChunkRetry(() =>
-  import('./components/GlassesCatalogPage').then((m) => ({ default: m.GlassesCatalogPage }))
-);
 const PriceListPage = lazyWithChunkRetry(() =>
   import('./components/PriceListPage').then((m) => ({ default: m.PriceListPage }))
 );
@@ -213,8 +210,7 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
 
   const lensBridge = useLensInventory(store.user);
   const inventoryStore = useInventoryStore('mido_app', {
-    loadHeavyHistory:
-      routeState.page === 'inventory' || routeState.page === 'glasses-catalog',
+    loadHeavyHistory: routeState.page === 'inventory',
   });
 
   const saleLinksByCustomerId = new Map(
@@ -1521,36 +1517,6 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
               }
             >
               <LensInventoryPage theme={theme} onToggleTheme={onToggleTheme} />
-            </Suspense>
-          )}
-
-          {routeState.page === 'glasses-catalog' && (
-            <Suspense
-              fallback={
-                <div className="p-8 text-center text-sm font-bold text-slate-500">
-                  {t(uiLanguage, 'loadingPage')}
-                </div>
-              }
-            >
-              <GlassesCatalogPage
-                store={inventoryStore}
-                shopName={store.settings.shopName}
-                lang={uiLanguage}
-                onShareProductCard={setShareCardInput}
-                onOpenInventory={() => navigate('inventory')}
-                onCreateOrderForVariant={(variant) => {
-                  setCustomerModalTrigger(
-                    typeof document !== 'undefined'
-                      ? (document.activeElement as HTMLElement | null)
-                      : null
-                  );
-                  setEditingCustomer(null);
-                  setPreselectedProfile(null);
-                  setPreselectedVariantForNewCustomer(variant);
-                  setFormOpen(true);
-                }}
-                onToast={showToast}
-              />
             </Suspense>
           )}
 

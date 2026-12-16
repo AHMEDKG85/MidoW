@@ -579,6 +579,15 @@ button, [role="button"], .lg-actions > label { -webkit-user-select: none; user-s
     scrollbar-width: none;
   }
   .lg-inv-nav::-webkit-scrollbar { display: none; }
+  .lg-inv-nav::before {
+    content: "";
+    position: absolute;
+    inset: 1px 14px auto;
+    height: 40%;
+    border-radius: 999px;
+    pointer-events: none;
+    background: linear-gradient(180deg, rgba(255,255,255,.26), rgba(255,255,255,0));
+  }
   :root.dark .lg-inv-nav {
     background: linear-gradient(180deg, rgba(255,255,255,.10), rgba(10,18,34,.18) 54%, rgba(255,255,255,.06));
     border-color: rgba(255,255,255,.28);
@@ -590,6 +599,13 @@ button, [role="button"], .lg-actions > label { -webkit-user-select: none; user-s
       0 16px 40px -10px rgba(0,0,0,.62);
     -webkit-backdrop-filter: blur(7px) saturate(200%) brightness(1.14);
     backdrop-filter: blur(7px) saturate(200%) brightness(1.14);
+  }
+  :root.dark .lg-inv-nav::before {
+    background: linear-gradient(180deg, rgba(255,255,255,.12), rgba(255,255,255,0));
+  }
+  .lg-lens-top-nav {
+    height: 64px;
+    padding: 6px;
   }
 
   .lg-inv-nav > button.lg-inv-btn {
@@ -610,6 +626,9 @@ button, [role="button"], .lg-actions > label { -webkit-user-select: none; user-s
   .lg-inv-nav > button.lg-inv-btn[aria-current="page"] {
     touch-action: none;
   }
+  .lg-inv-nav > button.lg-inv-btn[data-drag-target="true"] {
+    transform: scale(1.08);
+  }
   :root.dark .lg-inv-nav > button.lg-inv-btn {
     text-shadow: 0 1px 6px rgba(0,0,0,.78);
   }
@@ -622,6 +641,12 @@ button, [role="button"], .lg-actions > label { -webkit-user-select: none; user-s
   .lg-inv-nav > button.lg-inv-btn[aria-current="page"] .lucide {
     transform: scale(1.14);
     fill: color-mix(in srgb, currentColor 28%, transparent);
+  }
+  .lg-lens-top-nav > button.lg-inv-btn[aria-current="page"] .lucide {
+    transform: scale(1.28);
+  }
+  .lg-lens-top-nav > button.lg-inv-btn[data-drag-target="true"] .lucide {
+    transform: scale(1.36);
   }
 
   .lg-inv-thumb {

@@ -76,6 +76,7 @@ import {
   isConfirmationRequiredAction,
   MIDO_ROUTE_REGISTRY,
   resolveRegisteredRoute,
+  tryInstantLocalAssistantCommand,
 } from '../utils/midoAiTools';
 import type {
   LiveConnectionState,
@@ -326,6 +327,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
 
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [streamingReply, setStreamingReply] = useState('');
   const [error, setError] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [attachedImage, setAttachedImage] = useState<{
@@ -1256,6 +1258,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
           lowStockAlerts: d.lowStockAlerts,
           orderFeedbacks: d.orderFeedbacks,
           lensInventory: d.lensInventory,
+          compact: true,
         });
 
         const memorySummary = d.activeThread.messages
@@ -1598,7 +1601,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
     const apiPayload = buildAssistantChatPayload(
       nextMessages,
       olderMemory,
-      MAX_API_RECENT_MESSAGES,
+      Math.min(8, MAX_API_RECENT_MESSAGES),
     );
     const pendingImg = attachedImage;
     setAttachedImage(null);
@@ -1613,13 +1616,74 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
     }));
     setInput('');
     setError('');
+    setStreamingReply('');
     lastFailedQueryRef.current = null;
+
+    // Zero-latency client fast path for pure navigation or unambiguous local lookups
+    if (!pendingImg && text) {
+      const instant = tryInstantLocalAssistantCommand(text, {
+        customers,
+        repairs,
+        variants,
+        movements,
+        lensInventory,
+      });
+      if (instant) {
+        const assistantMsgId = createAssistantMessageId();
+        const actionKey = `act:${assistantMsgId}:0`;
+        const assistantMessage: PersistedChatMessage = {
+          id: assistantMsgId,
+          role: 'assistant',
+          text: instant.reply,
+          whatsappDrafts: [],
+          suggestedActions: [instant.action],
+          createdAt: Date.now(),
+        };
+        updateActiveThread((prev) => ({
+          ...prev,
+          messages: [...prev.messages, assistantMessage],
+          executedActions: { ...prev.executedActions, [actionKey]: true },
+          ...(instant.readResult
+            ? {
+                executedResults: {
+                  ...prev.executedResults,
+                  [actionKey]: {
+                    id: instant.readResult.matchedRecordId,
+                    label: instant.readResult.summaryText,
+                    kind: 'update',
+                  },
+                },
+              }
+            : {}),
+        }));
+        if (instant.directNavigatePage) {
+          requestClose();
+          onNavigate(instant.directNavigatePage);
+          onToast(`تم فتح صفحة: ${PAGE_LABELS[instant.directNavigatePage] || instant.directNavigatePage}`);
+        } else if (instant.openModal === 'add_customer') {
+          requestClose();
+          onAddCustomer();
+        } else if (instant.openModal === 'add_repair') {
+          requestClose();
+          onAddRepair();
+        }
+        if ((opts.fromVoice || prefs.autoSpeakReplies) && liveState === 'idle') {
+          void speakAssistantReply(`msg:${assistantMsgId}`, instant.reply);
+        }
+        sendingLockRef.current = false;
+        return;
+      }
+    }
+
     setLoading(true);
 
     const controller = new AbortController();
     abortRef.current = controller;
     try {
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream, application/json',
+      };
       const idToken = await auth.currentUser?.getIdToken().catch(() => undefined);
       if (idToken) headers.Authorization = `Bearer ${idToken}`;
 
@@ -1630,6 +1694,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
         lowStockAlerts,
         orderFeedbacks,
         lensInventory,
+        query: text,
       });
 
       const res = await fetch('/api/assistant/chat', {
@@ -1645,10 +1710,12 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
           language: prefs.language,
           dailyLimit: prefs.dailyLimit,
           minuteLimit: prefs.minuteLimit,
+          stream: true,
           ...(pendingImg ? { attachments: [pendingImg.attachment] } : {}),
         }),
       });
-      const data = (await res.json().catch(() => null)) as {
+
+      type ChatResponsePayload = {
         ok?: boolean;
         reply?: string;
         whatsappDrafts?: AssistantWhatsappDraft[];
@@ -1657,17 +1724,73 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
         searchQueries?: string[];
         images?: ProductImageCard[];
         error?: string;
-      } | null;
+      };
 
-      if (!res.ok || !data?.ok || !data.reply) {
+      let effectiveStatus = res.status;
+      let data: ChatResponsePayload | null = null;
+      const contentType = (res.headers.get('content-type') || '').toLowerCase();
+
+      if (contentType.includes('text/event-stream') && res.body) {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder('utf-8', { fatal: false });
+        let sseBuffer = '';
+
+        const processLine = (block: string) => {
+          const dataLine = block
+            .split('\n')
+            .filter((l) => l.startsWith('data:'))
+            .map((l) => l.slice(5).trim())
+            .join('');
+          if (!dataLine) return;
+          try {
+            const evt = JSON.parse(dataLine) as {
+              type?: string;
+              text?: string;
+              status?: number;
+              payload?: ChatResponsePayload;
+            };
+            if (evt.type === 'delta' && evt.text) {
+              setStreamingReply((prev) => prev + evt.text);
+            } else if (evt.type === 'done') {
+              if (typeof evt.status === 'number') effectiveStatus = evt.status;
+              if (evt.payload) data = evt.payload;
+            }
+          } catch {
+            // ignore malformed SSE chunk
+          }
+        };
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (value) {
+            sseBuffer += decoder.decode(value, { stream: !done });
+            let sepIdx = sseBuffer.indexOf('\n\n');
+            while (sepIdx !== -1) {
+              const block = sseBuffer.slice(0, sepIdx);
+              sseBuffer = sseBuffer.slice(sepIdx + 2);
+              processLine(block);
+              sepIdx = sseBuffer.indexOf('\n\n');
+            }
+          }
+          if (done) {
+            sseBuffer += decoder.decode();
+            if (sseBuffer.trim()) processLine(sseBuffer);
+            break;
+          }
+        }
+      } else {
+        data = (await res.json().catch(() => null)) as ChatResponsePayload | null;
+      }
+
+      if (!res.ok || effectiveStatus >= 400 || !data?.ok || !data.reply) {
         const fallbackErr =
-          res.status === 504
+          effectiveStatus === 504
             ? 'استغرق الخادم وقتاً أطول من المعتاد، اضغط إعادة المحاولة.'
-            : res.status === 401 || res.status === 403
+            : effectiveStatus === 401 || effectiveStatus === 403
               ? 'يرجى إعادة تسجيل الدخول ثم المحاولة مرة أخرى.'
-              : res.status === 503
+              : effectiveStatus === 503
                 ? 'خدمة المساعد غير مفعّلة على الخادم حالياً.'
-                : `تعذر الوصول للمساعد حالياً${res.status ? ` (${res.status})` : ''}، جرّب تاني.`;
+                : `تعذر الوصول للمساعد حالياً${effectiveStatus ? ` (${effectiveStatus})` : ''}، جرّب تاني.`;
         throw new Error(data?.error || fallbackErr);
       }
 
@@ -1693,6 +1816,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
         setGalleryImages(data.images);
       }
 
+      setStreamingReply('');
       updateActiveThread((prev) => ({
         ...prev,
         messages: [...prev.messages, assistantMessage],
@@ -1720,6 +1844,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
       setError(err instanceof Error ? err.message : 'حصل خطأ غير متوقع.');
     } finally {
       sendingLockRef.current = false;
+      setStreamingReply('');
       setLoading(false);
     }
   };
@@ -2732,22 +2857,32 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
                   })}
 
                   {loading && (
-                    <div className="flex justify-end">
-                      <div
-                        className="lg-tile rounded-2xl border border-slate-200 dark:border-slate-700 px-3.5 py-2.5 flex items-center gap-2 text-xs font-semibold text-[#8f6c1e] dark:text-[#e8cf8b]"
-                        aria-label="جاري التنفيذ"
-                      >
-                        <span className="flex gap-1">
-                          {[0, 1, 2].map((d) => (
-                            <span
-                              key={d}
-                              className="w-1.5 h-1.5 rounded-full bg-[#c9a24b] animate-bounce"
-                              style={{ animationDelay: `${d * 120}ms` }}
-                            />
-                          ))}
-                        </span>
-                        <span>جاري التحليل والتنفيذ...</span>
-                      </div>
+                    <div className="flex flex-col items-end gap-2">
+                      {streamingReply ? (
+                        <div
+                          className="max-w-[92%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed whitespace-pre-wrap break-words lg-tile border border-[#c9a24b]/45 bg-[#f3f9fd] dark:bg-[#1b3042]/90 text-slate-900 dark:text-slate-100"
+                          dir="auto"
+                        >
+                          {streamingReply}
+                          <span className="inline-block w-1.5 h-3.5 ms-1 align-middle bg-[#c9a24b] animate-pulse rounded-xs" />
+                        </div>
+                      ) : (
+                        <div
+                          className="lg-tile rounded-2xl border border-slate-200 dark:border-slate-700 px-3.5 py-2.5 flex items-center gap-2 text-xs font-semibold text-[#8f6c1e] dark:text-[#e8cf8b]"
+                          aria-label="جاري التنفيذ"
+                        >
+                          <span className="flex gap-1">
+                            {[0, 1, 2].map((d) => (
+                              <span
+                                key={d}
+                                className="w-1.5 h-1.5 rounded-full bg-[#c9a24b] animate-bounce"
+                                style={{ animationDelay: `${d * 120}ms` }}
+                              />
+                            ))}
+                          </span>
+                          <span>جاري التحليل والتنفيذ...</span>
+                        </div>
+                      )}
                     </div>
                   )}
 

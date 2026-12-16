@@ -18,6 +18,7 @@ import {
 } from './server/trackingService';
 import {
   runAssistant,
+  runAssistantStream,
   runFashionIntelligence,
   synthesizeAssistantSpeech,
   transcribeAssistantAudio,
@@ -990,6 +991,40 @@ async function startServer() {
     (req as Request & { adminRateKey?: string }).adminRateKey || String(req.ip || 'admin');
 
   app.post('/api/assistant/chat', requireOperationsAdmin, async (req: Request, res: Response) => {
+    const wantsStream =
+      String(req.headers.accept || '').includes('text/event-stream') ||
+      Boolean(req.body && typeof req.body === 'object' && (req.body as Record<string, unknown>).stream === true);
+
+    if (wantsStream) {
+      res.status(200);
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
+      res.flushHeaders?.();
+      try {
+        await runAssistantStream(req.body, getAdminRateKey(req), (event) => {
+          if (!res.writableEnded) {
+            res.write(`data: ${JSON.stringify(event)}\n\n`);
+          }
+        });
+      } catch (err) {
+        console.error('[/api/assistant/chat:stream] unexpected error:', err instanceof Error ? err.message : err);
+        if (!res.writableEnded) {
+          res.write(
+            `data: ${JSON.stringify({
+              type: 'done',
+              status: 500,
+              payload: { ok: false, error: 'حدث خطأ غير متوقع في خادم المساعد، جرّب تاني.' },
+            })}\n\n`,
+          );
+        }
+      } finally {
+        if (!res.writableEnded) res.end();
+      }
+      return;
+    }
+
     try {
       const result = await runAssistant(req.body, getAdminRateKey(req));
       res.status(result.status).setHeader('Cache-Control', 'no-store').json(result.json);

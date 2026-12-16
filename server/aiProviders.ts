@@ -369,11 +369,15 @@ export function validateExternalHttpUrl(rawUrl: unknown): { url: string; domain:
   }
 }
 
+const tavilyCache = new Map<string, { expiresAt: number; value: WebSearchResponse }>();
+const pexelsCache = new Map<string, { expiresAt: number; value: ImageSearchResponse }>();
+
 export async function searchWebWithTavily(params: {
   query: string;
   maxResults?: number;
   searchDepth?: 'basic' | 'advanced';
   includeAnswer?: boolean;
+  includeImages?: boolean;
   timeoutMs?: number;
 }): Promise<WebSearchResponse> {
   const cleanQuery = String(params.query || '').trim().slice(0, 320);
@@ -400,9 +404,15 @@ export async function searchWebWithTavily(params: {
     };
   }
 
+  const cacheKey = `${cleanQuery.toLowerCase()}|${params.searchDepth || 'basic'}|${params.maxResults ?? 6}|${params.includeImages !== false}`;
+  const cached = tavilyCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.value;
+  }
+
   const timeoutMs =
     typeof params.timeoutMs === 'number' && Number.isFinite(params.timeoutMs)
-      ? Math.max(1500, Math.min(15_000, Math.trunc(params.timeoutMs)))
+      ? Math.max(900, Math.min(15_000, Math.trunc(params.timeoutMs)))
       : 11_000;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -419,7 +429,7 @@ export async function searchWebWithTavily(params: {
         search_depth: params.searchDepth || 'basic',
         max_results: Math.max(1, Math.min(8, params.maxResults ?? 6)),
         include_answer: params.includeAnswer !== false,
-        include_images: true,
+        include_images: params.includeImages !== false,
         include_raw_content: false,
       }),
       signal: controller.signal,
@@ -488,7 +498,7 @@ export async function searchWebWithTavily(params: {
       });
     }
 
-    return {
+    const result: WebSearchResponse = {
       ok: true,
       configured: true,
       provider: 'tavily',
@@ -498,6 +508,9 @@ export async function searchWebWithTavily(params: {
         : {}),
       results: cards,
     };
+    if (tavilyCache.size > 40) tavilyCache.clear();
+    tavilyCache.set(cacheKey, { expiresAt: Date.now() + 120_000, value: result });
+    return result;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     recordAiEvent('error', 'search', `Tavily request error: ${msg}`);
@@ -672,6 +685,7 @@ export async function extractWebPageSafely(rawUrl: unknown): Promise<ExtractedPa
 export async function searchEyewearImagesWithPexels(params: {
   query: string;
   perPage?: number;
+  timeoutMs?: number;
 }): Promise<ImageSearchResponse> {
   const cleanQuery = String(params.query || '').trim().slice(0, 140);
   if (!cleanQuery) {
@@ -696,12 +710,22 @@ export async function searchEyewearImagesWithPexels(params: {
     };
   }
 
+  const cacheKey = `${cleanQuery.toLowerCase()}|${params.perPage ?? 8}`;
+  const cached = pexelsCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.value;
+  }
+
   const normalizedQuery = /glasses|eyewear|sunglasses|frames|opti|نظار/i.test(cleanQuery)
     ? cleanQuery
     : `${cleanQuery} eyewear sunglasses`;
 
+  const timeoutMs =
+    typeof params.timeoutMs === 'number' && Number.isFinite(params.timeoutMs)
+      ? Math.max(1000, Math.min(12_000, Math.trunc(params.timeoutMs)))
+      : 10_000;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 10_000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const url = `https://api.pexels.com/v1/search?query=${encodeURIComponent(normalizedQuery)}&per_page=${Math.max(
       1,
@@ -763,12 +787,15 @@ export async function searchEyewearImagesWithPexels(params: {
       });
     }
 
-    return {
+    const result: ImageSearchResponse = {
       ok: true,
       configured: true,
       query: cleanQuery,
       images,
     };
+    if (pexelsCache.size > 40) pexelsCache.clear();
+    pexelsCache.set(cacheKey, { expiresAt: Date.now() + 300_000, value: result });
+    return result;
   } catch (err) {
     recordAiEvent('error', 'images', `Pexels request error: ${String(err)}`);
     return {

@@ -1493,6 +1493,118 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "sheets", "sheetOrder", "lowThresholds", "updatedAtMs", "source", "createdAt", "updatedAt"]
+    },
+    "LensInventoryRoot": {
+      "title": "LensInventoryRoot",
+      "description": "Root document for a shop owner's cloud lens matrix inventory settings and sheet ordering.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "saleMode": { "type": "boolean" },
+        "lowThresholds": { "type": "object" },
+        "sheetOrder": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "saleMode", "lowThresholds", "sheetOrder", "createdAt", "updatedAt"]
+    },
+    "LensInventorySheet": {
+      "title": "LensInventorySheet",
+      "description": "Optical lens matrix sheet storing SPH rows, CYL columns, and cell quantities.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "sheetId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "rows": { "type": "array" },
+        "cols": { "type": "array" },
+        "quantities": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "sheetId", "name", "rows", "cols", "quantities", "createdAt", "updatedAt"]
+    },
+    "LensInventoryFinished": {
+      "title": "LensInventoryFinished",
+      "description": "Out-of-stock lens power alert record within a lens inventory.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "sheetId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "sph": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "cyl": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "recordedAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "sheetId", "sph", "cyl", "recordedAtMs", "createdAt"]
+    },
+    "LensInventorySale": {
+      "title": "LensInventorySale",
+      "description": "Lens stock movement / sale record in the lens inventory subcollection.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "sheetId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "sph": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "cyl": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "qty": { "type": "integer" },
+        "kind": { "type": "string", "enum": ["sale", "correction", "damaged", "return", "receive"] },
+        "recordedAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "sheetId", "sph", "cyl", "qty", "kind", "recordedAtMs", "createdAt"]
+    },
+    "LensInventoryBarcode": {
+      "title": "LensInventoryBarcode",
+      "description": "Barcode-to-lens-cell mapping in the lens inventory subcollection.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "code": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sheetId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "sph": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "cyl": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "recordedAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "code", "sheetId", "sph", "cyl", "recordedAtMs", "createdAt", "updatedAt"]
+    },
+    "LensInventorySummary": {
+      "title": "LensInventorySummary",
+      "description": "Aggregated monthly lens sales summary per YYYY-MM.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "yearMonth": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^\\d{4}-\\d{2}$" },
+        "totalSoldUnits": { "type": "integer" },
+        "returnUnits": { "type": "integer" },
+        "distinctSoldCount": { "type": "integer" },
+        "bySheet": { "type": "object" },
+        "updatedAtMs": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "yearMonth", "totalSoldUnits", "returnUnits", "distinctSoldCount", "bySheet", "updatedAtMs", "updatedAt"]
+    },
+    "LensInventoryAudit": {
+      "title": "LensInventoryAudit",
+      "description": "Physical lens stock counting audit session.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "auditId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "sheetId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "sheetName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "status": { "type": "string", "enum": ["in_progress", "completed"] },
+        "counts": { "type": "object" },
+        "variancesCount": { "type": "integer" },
+        "appliedToStock": { "type": "boolean" },
+        "startedAtMs": { "type": "number" },
+        "completedAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "auditId", "sheetId", "sheetName", "status", "counts", "variancesCount", "appliedToStock", "startedAtMs", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -1641,6 +1753,34 @@
     "/inv_lensSnapshots/{userId}": {
       "schema": { "$ref": "#/entities/InvLensSnapshot" },
       "description": "Persisted lens matrix snapshot per shop owner."
+    },
+    "/inventories/{userId}": {
+      "schema": { "$ref": "#/entities/LensInventoryRoot" },
+      "description": "Unified lens inventory metadata and sheet ordering per shop owner."
+    },
+    "/inventories/{userId}/sheets/{sheetId}": {
+      "schema": { "$ref": "#/entities/LensInventorySheet" },
+      "description": "Lens power matrix sheets under a shop owner's inventory."
+    },
+    "/inventories/{userId}/finished/{finishedId}": {
+      "schema": { "$ref": "#/entities/LensInventoryFinished" },
+      "description": "Finished / zero-stock lens records under a shop owner's inventory."
+    },
+    "/inventories/{userId}/sales/{saleId}": {
+      "schema": { "$ref": "#/entities/LensInventorySale" },
+      "description": "Lens movement and sale logs under a shop owner's inventory."
+    },
+    "/inventories/{userId}/barcodes/{barcodeId}": {
+      "schema": { "$ref": "#/entities/LensInventoryBarcode" },
+      "description": "Linked barcode mappings under a shop owner's inventory."
+    },
+    "/inventories/{userId}/monthlySummaries/{summaryId}": {
+      "schema": { "$ref": "#/entities/LensInventorySummary" },
+      "description": "Monthly aggregated lens sales summaries under a shop owner's inventory."
+    },
+    "/inventories/{userId}/audits/{auditId}": {
+      "schema": { "$ref": "#/entities/LensInventoryAudit" },
+      "description": "Physical lens stock counting audit sessions under a shop owner's inventory."
     }
   }
 }

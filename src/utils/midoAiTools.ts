@@ -26,7 +26,6 @@ export const MIDO_ROUTE_REGISTRY: MidoRouteEntry[] = [
   { id: 'orders', labelAr: 'متابعة وواتساب الطلبات', labelEn: 'Orders & WhatsApp', aliases: ['orders', 'الطلبات', 'واتساب', 'متابعة'] },
   { id: 'inventory', labelAr: 'المخزون', labelEn: 'Inventory', aliases: ['inventory', 'stock', 'المخزون', 'المخزن'] },
   { id: 'lens-inventory', labelAr: 'مخزن العدسات', labelEn: 'Lens Inventory', aliases: ['lens-inventory', 'lenses', 'مخزن العدسات', 'العدسات', 'عدسات'] },
-  { id: 'glasses-catalog', labelAr: 'كتالوج النظارات', labelEn: 'Glasses Catalog', aliases: ['glasses-catalog', 'catalog', 'الكتالوج'] },
   { id: 'reviews', labelAr: 'التقييمات وطلبات الضبط', labelEn: 'Reviews', aliases: ['reviews', 'التقييمات'] },
   { id: 'repairs', labelAr: 'التصليحات واللحام', labelEn: 'Repairs', aliases: ['repairs', 'التصليحات', 'اللحام'] },
   { id: 'repair-orders', labelAr: 'واتساب التصليحات', labelEn: 'Repair WhatsApp', aliases: ['repair-orders', 'واتساب التصليحات'] },
@@ -451,4 +450,194 @@ export function executeMidoReadTool(input: MidoReadToolInput): {
   }
 
   return { ok: false, summaryText: `الأداة "${op}" غير معروفة.` };
+}
+
+export interface InstantLocalCommandMatch {
+  reply: string;
+  action: AssistantSuggestedAction;
+  directNavigatePage?: NavPage;
+  openModal?: 'add_customer' | 'add_repair';
+  readResult?: {
+    matchedRecordId?: string;
+    summaryText: string;
+  };
+}
+
+export function tryInstantLocalAssistantCommand(
+  rawText: string,
+  data: {
+    customers: CustomerRecord[];
+    repairs: RepairRecord[];
+    variants: InvVariant[];
+    movements?: InvMovement[];
+    lensInventory?: LensInventorySnapshot | null;
+  },
+): InstantLocalCommandMatch | null {
+  const clean = rawText.trim();
+  if (!clean || clean.length > 90) return null;
+
+  // Skip compound commands ("Open inventory and check Ray-Ban stock") or analysis questions
+  if (
+    /\b(?:and|then|also|check|analyze|analyse|suggest|compare|why|how)\b/i.test(clean) ||
+    /(?:\sو(?:افحص|شوف|ابحث|حلل|احسب|قولي|اعرض)|تحليل|حلل|حليلي|اقترح|ليه|ازاي|مقارنة)/.test(clean)
+  ) {
+    return null;
+  }
+
+  const normalized = clean.replace(/[؟?!.,،]+$/g, '').trim();
+  const lower = normalized.toLowerCase();
+
+  if (
+    /^(?:افتح|اعرض)\s+(?:إضافة|اضافة|تسجيل)\s+(?:عميل|زبون|فاتورة)(?:\s+جديد)?$/.test(normalized) ||
+    /^(?:open|new)\s+add\s+customer$/i.test(lower)
+  ) {
+    return {
+      reply: 'تم فتح نافذة إضافة عميل جديد.',
+      openModal: 'add_customer',
+      action: {
+        type: 'open_add_customer',
+        autoExecute: true,
+        label: 'إضافة عميل جديد',
+        recordId: '',
+        targetPage: '',
+        nextStage: 0,
+      },
+    };
+  }
+
+  if (
+    /^(?:افتح|اعرض)\s+(?:إضافة|اضافة|تسجيل)\s+(?:تصليح|صيانة)(?:\s+جديد)?$/.test(normalized) ||
+    /^(?:open|new)\s+add\s+repair$/i.test(lower)
+  ) {
+    return {
+      reply: 'تم فتح نافذة إضافة تصليح جديد.',
+      openModal: 'add_repair',
+      action: {
+        type: 'open_add_repair',
+        autoExecute: true,
+        label: 'إضافة تصليح جديد',
+        recordId: '',
+        targetPage: '',
+        nextStage: 0,
+      },
+    };
+  }
+
+  // Pure navigation commands
+  const navAr = /^(?:افتح|روح|وديني|اعرض)\s+(?:صفحة\s+|قسم\s+)?(.+)$/.exec(normalized);
+  const navEn = /^(?:open|go\s+to|navigate\s+to|show)\s+(?:the\s+)?(.+?)(?:\s+page)?$/i.exec(normalized);
+  const navTargetRaw = (navAr?.[1] || navEn?.[1] || '').trim();
+  if (navTargetRaw) {
+    const extraAliases: Record<string, NavPage> = {
+      'متابعة وواتساب الزباين': 'orders',
+      'متابعة الطلبات': 'orders',
+      'واتساب الزباين': 'orders',
+      'العملاء والفواتير': 'customers',
+      'التقييمات وطلبات الضبط': 'reviews',
+      'التصليحات واللحام': 'repairs',
+      'قائمة الأسعار': 'prices',
+      'قائمة الاسعار': 'prices',
+      'الإحصائيات والتقارير': 'stats',
+      'الاحصائيات والتقارير': 'stats',
+      'حالة المزامنة': 'sync-status',
+      'المخزن': 'inventory',
+    };
+    const matchedPage =
+      resolveRegisteredRoute(navTargetRaw) ||
+      extraAliases[navTargetRaw] ||
+      extraAliases[navTargetRaw.toLowerCase()] ||
+      null;
+    if (matchedPage) {
+      const entry = MIDO_ROUTE_REGISTRY.find((r) => r.id === matchedPage);
+      const label = entry?.labelAr || matchedPage;
+      return {
+        reply: `تم فتح صفحة ${label}.`,
+        directNavigatePage: matchedPage,
+        action: {
+          type: 'navigate',
+          autoExecute: true,
+          label: `فتح ${label}`,
+          recordId: '',
+          targetPage: matchedPage,
+          nextStage: 0,
+        },
+      };
+    }
+  }
+
+  // Direct unambiguous read-only commands
+  const readOps: Array<{ test: boolean; op: AssistantSuggestedAction['type']; label: string }> = [
+    {
+      test:
+        /^(?:من|مين|ايه|ما\s+هو|اعرض|وريني)?\s*(?:آخر|اخر)\s+عميل(?:\s+مضاف)?$/.test(normalized) ||
+        /^(?:last|latest)\s+customer$/i.test(lower),
+      op: 'get_last_customer',
+      label: 'آخر عميل مضاف',
+    },
+    {
+      test:
+        /^(?:فواتير|طلبات|مبيعات)\s+(?:النهاردة|اليوم)$/.test(normalized) ||
+        /^(?:today(?:'s)?\s+(?:invoices|orders|sales))$/.test(lower),
+      op: 'get_today_invoices',
+      label: 'فواتير اليوم',
+    },
+    {
+      test:
+        /^(?:النواقص|نواقص\s+المخزون|الأصناف\s+الناقصة|الاصناف\s+الناقصة)$/.test(normalized) ||
+        /^(?:low\s+stock(?:\s+items)?)$/.test(lower),
+      op: 'get_low_stock_items',
+      label: 'نواقص المخزون',
+    },
+    {
+      test:
+        /^(?:أكثر|اكثر)\s+(?:الموديلات|الشمبرات|الأصناف)\s+مبيعاً|^(?:الأكثر|الاكثر)\s+مبيعاً$/.test(normalized) ||
+        /^(?:top\s+selling(?:\s+products|\s+frames)?)$/.test(lower),
+      op: 'get_top_selling_products',
+      label: 'الأكثر مبيعاً',
+    },
+    {
+      test:
+        /^(?:العملاء\s+اللي\s+مستلموش|طلبات\s+غير\s+مسلمة|الطلبات\s+غير\s+المسلمة)$/.test(normalized) ||
+        /^(?:undelivered\s+(?:customers|orders))$/.test(lower),
+      op: 'list_undelivered_customers',
+      label: 'طلبات لم تُسلّم بعد',
+    },
+    {
+      test:
+        /^(?:ملخص\s+)?(?:مبيعات|أرباح)\s+الشهر(?:\s+ده|\s+الحالي)?$/.test(normalized) ||
+        /^(?:monthly\s+sales(?:\s+summary)?)$/.test(lower),
+      op: 'get_monthly_sales_summary',
+      label: 'ملخص مبيعات الشهر',
+    },
+  ];
+
+  for (const candidate of readOps) {
+    if (candidate.test) {
+      const res = executeMidoReadTool({
+        operation: candidate.op,
+        customers: data.customers,
+        repairs: data.repairs,
+        variants: data.variants,
+        movements: data.movements,
+        lensInventory: data.lensInventory,
+      });
+      return {
+        reply: res.summaryText,
+        readResult: {
+          matchedRecordId: res.matchedRecordId,
+          summaryText: res.summaryText,
+        },
+        action: {
+          type: candidate.op,
+          autoExecute: true,
+          label: candidate.label,
+          recordId: res.matchedRecordId || '',
+          targetPage: '',
+          nextStage: 0,
+        },
+      };
+    }
+  }
+
+  return null;
 }

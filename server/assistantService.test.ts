@@ -9,12 +9,16 @@ import {
   buildInteractionInput,
   DEFAULT_GEMINI_MODEL,
   extractGroundingEvidence,
+  IncrementalReplyStreamExtractor,
   MUTATION_ACTION_TYPES,
   parseStructuredAssistantOutput,
   runAssistant,
+  runAssistantStream,
   shouldPreferSearchModel,
+  shouldUseFastLiteModel,
   synthesizeAssistantSpeech,
   transcribeAssistantAudio,
+  type AssistantStreamEvent,
 } from './assistantService.ts';
 
 test('assistant: النموذج الافتراضي هو gemini-4-hydrogen', () => {
@@ -541,4 +545,93 @@ test('assistant: ينظف الـ surrogate المنفصل ويمرر statusCode 
   );
   assert.equal(forbiddenRes.status, 403);
   assert.equal(authCalls, 1);
+});
+
+test('assistant: يوجّه استفسارات المحل الداخلية للنموذج السريع دون تشغيل بحث الويب', () => {
+  assert.equal(shouldPreferSearchModel('العميل أحمد عليه كام؟'), false);
+  assert.equal(shouldPreferSearchModel('فواتير النهاردة كام؟'), false);
+  assert.equal(shouldPreferSearchModel('ابحث عن العميل أحمد'), false);
+  assert.equal(shouldPreferSearchModel('اعرض العدسات المتوفرة سالب -1.25'), false);
+
+  assert.equal(
+    shouldUseFastLiteModel('العميل أحمد عليه كام؟', { shouldSearch: false, attachmentsCount: 0 }),
+    true,
+  );
+  assert.equal(
+    shouldUseFastLiteModel('حليلي سوق مصر', { shouldSearch: true, attachmentsCount: 0 }),
+    false,
+  );
+  assert.equal(
+    shouldUseFastLiteModel('تحليل استراتيجي لمبيعات الربع القادم', {
+      shouldSearch: false,
+      attachmentsCount: 0,
+    }),
+    false,
+  );
+  assert.equal(
+    shouldUseFastLiteModel('اقرأ الروشتة', { shouldSearch: false, attachmentsCount: 1 }),
+    false,
+  );
+});
+
+test('assistant: يستخرج حقل reply تدريجياً من تدفق JSON وأحداث البث اللحظي', async () => {
+  const extractor = new IncrementalReplyStreamExtractor();
+  const chunks = [
+    '{"reply":"أهل',
+    'اً \\u0628ك\\nسعر ',
+    'العدسة \\"بلوكت\\" 400 ج.م"',
+    ',"whatsappDrafts":[],"suggestedActions":[]}',
+  ];
+  const emitted = chunks.map((c) => extractor.push(c)).join('');
+  assert.equal(emitted, 'أهلاً بك\nسعر العدسة "بلوكت" 400 ج.م');
+
+  const plainExtractor = new IncrementalReplyStreamExtractor();
+  assert.equal(plainExtractor.push('مرحباً '), 'مرحباً ');
+  assert.equal(plainExtractor.push('بك'), 'بك');
+
+  const capturedCalls: Array<Record<string, unknown>> = [];
+  const fakeStreamClient = {
+    interactions: {
+      create: async (params: Record<string, unknown>) => {
+        capturedCalls.push(params);
+        async function* gen() {
+          yield { event_type: 'step.delta', delta: { type: 'text', text: '{"reply":"أهلاً ' } };
+          yield { event_type: 'step.delta', delta: { type: 'text', text: 'يا فندم"' } };
+          yield {
+            event_type: 'step.delta',
+            delta: { type: 'text', text: ',"whatsappDrafts":[],"suggestedActions":[]}' },
+          };
+          yield {
+            event_type: 'interaction.completed',
+            interaction: { status: 'completed' },
+          };
+        }
+        return gen() as unknown as Promise<{ status?: string; output_text?: string | null }>;
+      },
+    },
+  };
+
+  const events: AssistantStreamEvent[] = [];
+  const res = await runAssistantStream(
+    {
+      messages: [{ role: 'user', text: 'أحمد حسن عليه كام؟' }],
+      allowWebSearch: false,
+    },
+    'stream-fast-user',
+    (ev) => events.push(ev),
+    { aiClient: fakeStreamClient },
+  );
+
+  assert.equal(res.status, 200);
+  assert.equal(capturedCalls[0]?.model, 'gemini-3.5-flash-lite');
+  assert.equal(capturedCalls[0]?.stream, true);
+  assert.deepEqual(capturedCalls[0]?.generation_config, { thinking_level: 'minimal' });
+  const deltaText = events
+    .filter((e): e is Extract<AssistantStreamEvent, { type: 'delta' }> => e.type === 'delta')
+    .map((e) => e.text)
+    .join('');
+  assert.equal(deltaText, 'أهلاً يا فندم');
+  const doneEvt = events.find((e) => e.type === 'done');
+  assert.ok(doneEvt && doneEvt.type === 'done');
+  assert.equal(doneEvt.payload.reply, 'أهلاً يا فندم');
 });

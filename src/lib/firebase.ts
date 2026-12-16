@@ -29,13 +29,13 @@ try {
     ? initializeFirestore(
         app,
         {
-          experimentalForceLongPolling: true,
+          experimentalAutoDetectLongPolling: true,
           localCache: buildSafeFirestoreLocalCache(),
         },
         configuredDatabaseId
       )
     : initializeFirestore(app, {
-        experimentalForceLongPolling: true,
+        experimentalAutoDetectLongPolling: true,
         localCache: buildSafeFirestoreLocalCache(),
       });
 } catch {
@@ -78,6 +78,15 @@ export function handleFirestoreError(
   operationType: OperationType,
   path: string | null
 ): never {
+  if (isFirestoreUnavailableError(error)) {
+    console.warn(
+      'Firestore unavailable/offline:',
+      operationType,
+      path,
+      error instanceof Error ? error.message : String(error)
+    );
+    throw error instanceof Error ? error : new Error(String(error));
+  }
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {

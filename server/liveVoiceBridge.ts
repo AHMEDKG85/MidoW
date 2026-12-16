@@ -79,7 +79,7 @@ function buildLiveTools(allowWebSearch: boolean): Array<{ functionDeclarations: 
     {
       name: 'mido_navigate',
       description:
-        'Navigate inside Mido Optics app pages without full reload. Pages: customers, orders, inventory, glasses-catalog, reviews, repairs, repair-orders, archive, prices, stats, settings, sync-status.',
+        'Navigate inside Mido Optics app pages without full reload. Pages: customers, orders, inventory, reviews, repairs, repair-orders, archive, prices, stats, settings, sync-status.',
       behavior: Behavior.NON_BLOCKING,
       parameters: {
         type: Type.OBJECT,
@@ -301,7 +301,7 @@ export function attachLiveVoiceWebSocket(httpServer: http.Server): WebSocketServ
             },
           },
           thinkingConfig: {
-            thinkingLevel: ThinkingLevel.LOW,
+            thinkingLevel: ThinkingLevel.MINIMAL,
           },
           inputAudioTranscription: {},
           outputAudioTranscription: {},

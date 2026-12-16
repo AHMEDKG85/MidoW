@@ -31,6 +31,10 @@ interface BarcodeScannerModalProps {
   lang: InvLanguage;
   onDetected: (barcode: string) => void;
   onClose: () => void;
+  preserveCase?: boolean;
+  headerTitle?: string;
+  banner?: React.ReactNode;
+  manualPlaceholder?: string;
 }
 
 interface NativeBarcodeResult {
@@ -82,11 +86,16 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   lang,
   onDetected,
   onClose,
+  preserveCase = false,
+  headerTitle,
+  banner,
+  manualPlaceholder,
 }) => {
   const regionId = useId().replace(/:/g, '_');
   const scannerRef = useRef<Html5Qrcode | null>(null);
   const onDetectedRef = useRef(onDetected);
   const langRef = useRef(lang);
+  const preserveCaseRef = useRef(preserveCase);
 
   const [manualCode, setManualCode] = useState('');
   const [cameraError, setCameraError] = useState<string | null>(null);
@@ -121,7 +130,14 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   useEffect(() => {
     onDetectedRef.current = onDetected;
     langRef.current = lang;
-  }, [onDetected, lang]);
+    preserveCaseRef.current = preserveCase;
+  }, [onDetected, lang, preserveCase]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      lastEmitRef.current = { code: '', at: 0 };
+    }
+  }, [isOpen]);
 
   useEffect(() => {
     macroModeRef.current = macroMode;
@@ -133,7 +149,8 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   }, [digitalZoom, macroMode]);
 
   const emitDecodedCode = (rawText: string) => {
-    const clean = rawText.trim().toUpperCase();
+    const trimmed = rawText.trim();
+    const clean = preserveCaseRef.current ? trimmed : trimmed.toUpperCase();
     if (!clean) return;
     const now = Date.now();
     const prev = lastEmitRef.current;
@@ -596,7 +613,8 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
 
   const handleManualSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const clean = manualCode.trim().toUpperCase();
+    const trimmed = manualCode.trim();
+    const clean = preserveCase ? trimmed : trimmed.toUpperCase();
     if (!clean) return;
     onDetected(clean);
     setManualCode('');
@@ -608,7 +626,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={lang === 'en' ? 'Macro QR & Barcode Scanner' : 'ماسح QR بالماكرو والباركود'}
+      aria-label={headerTitle || (lang === 'en' ? 'Macro QR & Barcode Scanner' : 'ماسح QR بالماكرو والباركود')}
       className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/75 backdrop-blur-sm p-3 sm:p-4"
       onClick={onClose}
     >
@@ -617,23 +635,24 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white px-5 py-3.5 flex items-center justify-between sticky top-0 z-10">
-          <div className="flex items-center gap-2 font-bold text-sm">
-            <Camera className="w-5 h-5" />
-            <span>
-              {lang === 'en' ? 'Macro QR & Barcode Scanner' : 'مسح QR بالماكرو والباركود'}
+          <div className="flex items-center gap-2 font-bold text-sm min-w-0">
+            <Camera className="w-5 h-5 shrink-0" />
+            <span className="truncate">
+              {headerTitle || (lang === 'en' ? 'Macro QR & Barcode Scanner' : 'مسح QR بالماكرو والباركود')}
             </span>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="w-8 h-8 rounded-lg bg-white/20 hover:bg-white/30 grid place-items-center cursor-pointer"
+            className="w-8 h-8 rounded-lg bg-white/20 hover:bg-white/30 grid place-items-center cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         <div className="p-4 space-y-3">
+          {banner}
           {/* Quick Macro / Speed / Flash / Refocus Controls */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
@@ -923,7 +942,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
                 dir="ltr"
                 value={manualCode}
                 onChange={(e) => setManualCode(e.target.value)}
-                placeholder="MO00000001"
+                placeholder={manualPlaceholder || 'MO00000001'}
                 className="flex-1 min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-sm font-mono-num focus:outline-none focus:border-[#c9a24b]"
               />
               <button

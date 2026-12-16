@@ -424,7 +424,6 @@ export type NavPage =
   | 'orders'
   | 'inventory'
   | 'lens-inventory'
-  | 'glasses-catalog'
   | 'web-orders'
   | 'reviews'
   | 'repairs'
@@ -553,10 +552,18 @@ export interface LensSheet {
   q: Record<string, number>;
 }
 
+export interface LensBarcodeEntry {
+  code: string;
+  sheetId: string;
+  sph: string;
+  cyl: string;
+}
+
 export interface LensInventorySnapshot {
   sheets: Record<string, LensSheet>;
   sheetOrder: string[];
   lowThresholds: Record<string, number>;
+  barcodes?: Record<string, LensBarcodeEntry>;
   updatedAt: number;
   source: 'cloud' | 'json';
 }

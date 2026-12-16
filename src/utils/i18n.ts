@@ -43,11 +43,6 @@ export const NAV_TRANSLATIONS: Record<UiLanguage, Record<NavPage, NavTranslation
       shortLabel: 'العدسات',
       subtitle: 'مخزن العدسات البصرية (SPH / CYL) والباركود والجرد',
     },
-    'glasses-catalog': {
-      label: 'كتالوج النظارات (GitHub)',
-      shortLabel: 'الكتالوج',
-      subtitle: 'استيراد مخزون النظارات من GitHub وعرض المنتجات',
-    },
     reviews: {
       label: 'تقييمات',
       shortLabel: 'تقييمات',
@@ -107,11 +102,6 @@ export const NAV_TRANSLATIONS: Record<UiLanguage, Record<NavPage, NavTranslation
       label: 'Lens Inventory',
       shortLabel: 'Lenses',
       subtitle: 'Optical lenses matrix (SPH / CYL), barcode & audits',
-    },
-    'glasses-catalog': {
-      label: 'Glasses Catalog',
-      shortLabel: 'Catalog',
-      subtitle: 'Visual glasses showcase & GitHub import',
     },
     reviews: {
       label: 'Reviews',

@@ -1,17 +1,7 @@
-import { getApps, initializeApp } from 'firebase/app';
-import {
-  getAuth,
-  GoogleAuthProvider,
-  signInWithPopup,
-  signOut,
-  User,
-} from 'firebase/auth';
+import { User } from 'firebase/auth';
 import {
   collection,
   doc,
-  Firestore,
-  getFirestore,
-  initializeFirestore,
   limit,
   onSnapshot,
   query,
@@ -19,57 +9,31 @@ import {
   serverTimestamp,
   where,
 } from 'firebase/firestore';
+import firebaseConfig from '../../firebase-applet-config.json';
+import {
+  auth,
+  db,
+  signInWithGoogle,
+  signOutUser,
+} from './firebase';
 import { LensInventorySnapshot, LensSheet } from '../types/optics';
 import { normalizeLensInventorySnapshot } from '../utils/optics';
 import { LensCellDelta, MIDO_LENS_GITHUB_URL } from '../utils/lensOrders';
-import { buildSafeFirestoreLocalCache } from './firestoreCache';
 
 export const LENS_INVENTORY_SITE_URL = 'https://lens-inventory.vercel.app/';
 export { MIDO_LENS_GITHUB_URL };
 
-export const LENS_INVENTORY_FIREBASE_CONFIG = {
-  projectId: 'mesmerizing-incentive-b4cnq',
-  appId: '1:698432660237:web:4b71878521725a879a0644',
-  apiKey: 'AIzaSyCQXvtUjRvmFsCUFAinLdw_b7LXl2DK8Ck',
-  authDomain: 'mesmerizing-incentive-b4cnq.firebaseapp.com',
-  firestoreDatabaseId: 'ai-studio-1dac0968-81ba-4327-aa56-c6971b36cef6',
-  storageBucket: 'mesmerizing-incentive-b4cnq.firebasestorage.app',
-  messagingSenderId: '698432660237',
-};
+export const LENS_INVENTORY_FIREBASE_CONFIG = firebaseConfig;
 
-const LENS_APP_NAME = 'lens-inventory-bridge';
-
-const existingApp = getApps().find((a) => a.name === LENS_APP_NAME);
-const lensApp = existingApp || initializeApp(LENS_INVENTORY_FIREBASE_CONFIG, LENS_APP_NAME);
-
-let lensFirestore: Firestore;
-try {
-  lensFirestore = initializeFirestore(
-    lensApp,
-    {
-      localCache: buildSafeFirestoreLocalCache(),
-    },
-    LENS_INVENTORY_FIREBASE_CONFIG.firestoreDatabaseId
-  );
-} catch {
-  lensFirestore = getFirestore(
-    lensApp,
-    LENS_INVENTORY_FIREBASE_CONFIG.firestoreDatabaseId
-  );
-}
-
-export const lensAuth = getAuth(lensApp);
-export const lensDb = lensFirestore;
+export const lensAuth = auth;
+export const lensDb = db;
 
 export async function signInToLensInventory(): Promise<User> {
-  const provider = new GoogleAuthProvider();
-  provider.setCustomParameters({ prompt: 'select_account' });
-  const result = await signInWithPopup(lensAuth, provider);
-  return result.user;
+  return signInWithGoogle();
 }
 
 export async function signOutLensInventory(): Promise<void> {
-  await signOut(lensAuth);
+  await signOutUser();
 }
 
 export function subscribeToLensInventoryCloud(
@@ -82,15 +46,17 @@ export function subscribeToLensInventoryCloud(
     lowThresholds?: Record<string, number>;
   } = {};
   let sheetDocs: Record<string, LensSheet> = {};
+  let barcodeDocs: Record<string, { code: string; sheetId: string; sph: string; cyl: string }> = {};
   let hasSheets = false;
 
   const emitCombined = () => {
-    if (!hasSheets) return;
+    if (!hasSheets || Object.keys(sheetDocs).length === 0) return;
     const normalized = normalizeLensInventorySnapshot(
       {
         sheets: sheetDocs,
         sheetOrder: metaDoc.sheetOrder,
         lowThresholds: metaDoc.lowThresholds,
+        barcodes: barcodeDocs,
         _t: Date.now(),
       },
       'cloud'
@@ -129,7 +95,6 @@ export function subscribeToLensInventoryCloud(
   const unsubSheets = onSnapshot(
     sheetsQuery,
     (snap) => {
-      hasSheets = true;
       const nextSheets: Record<string, LensSheet> = {};
       for (const docSnap of snap.docs) {
         const d = docSnap.data();
@@ -152,6 +117,7 @@ export function subscribeToLensInventoryCloud(
           q,
         };
       }
+      hasSheets = Object.keys(nextSheets).length > 0;
       sheetDocs = nextSheets;
       emitCombined();
     },
@@ -160,9 +126,41 @@ export function subscribeToLensInventoryCloud(
     }
   );
 
+  const barcodesQuery = query(
+    collection(lensDb, 'inventories', uid, 'barcodes'),
+    where('ownerId', '==', uid),
+    limit(500)
+  );
+
+  const unsubBarcodes = onSnapshot(
+    barcodesQuery,
+    (snap) => {
+      const nextBarcodes: Record<
+        string,
+        { code: string; sheetId: string; sph: string; cyl: string }
+      > = {};
+      for (const docSnap of snap.docs) {
+        const d = docSnap.data();
+        const code = String(d.code || '').trim();
+        const sheetId = String(d.sheetId || '').trim();
+        const sph = String(d.sph || '').trim();
+        const cyl = String(d.cyl || '').trim();
+        if (code && sheetId && sph && cyl) {
+          nextBarcodes[code] = { code, sheetId, sph, cyl };
+        }
+      }
+      barcodeDocs = nextBarcodes;
+      emitCombined();
+    },
+    (err) => {
+      console.warn('[lensInventory] barcodes listener warning:', err);
+    }
+  );
+
   return () => {
     unsubMeta();
     unsubSheets();
+    unsubBarcodes();
   };
 }
 

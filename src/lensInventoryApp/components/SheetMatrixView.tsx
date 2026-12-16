@@ -531,7 +531,7 @@ export function SheetMatrixView({
             }`}
           >
             <PackagePlus className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>استلام بضاعة (+n)</span>
+            <span>استلام العدسات</span>
           </button>
         </div>
 
@@ -559,7 +559,7 @@ export function SheetMatrixView({
               onChange={(e) => setReceiveKind(e.target.value as 'receive' | 'return')}
               className="px-2.5 py-1.5 text-sm bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg"
             >
-              <option value="receive">استلام بضاعة (+n)</option>
+              <option value="receive">استلام العدسات (+n)</option>
               <option value="return">مرتجع عميل (+n)</option>
             </select>
           </div>

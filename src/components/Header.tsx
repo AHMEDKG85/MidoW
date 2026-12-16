@@ -61,14 +61,6 @@ const ALL_NAV_ITEMS: NavItemDef[] = [
     highlight: true,
   },
   {
-    id: 'glasses-catalog',
-    label: 'كتالوج النظارات (GitHub)',
-    shortLabel: 'الكتالوج',
-    subtitle: 'استيراد مخزون النظارات من GitHub وعرض المنتجات',
-    icon: Glasses,
-    highlight: true,
-  },
-  {
     id: 'reviews',
     label: 'تقييمات',
     shortLabel: 'تقييمات',

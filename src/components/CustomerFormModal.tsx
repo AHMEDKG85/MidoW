@@ -13,6 +13,7 @@ import {
   Package,
   Phone,
   Plus,
+  QrCode,
   Sparkles,
   Tag,
   Trash2,
@@ -70,7 +71,23 @@ import {
   suggestLensForPrescription,
   validateAndCheckPhoneDuplicate,
 } from '../utils/shopFeatures';
+import { mergeScannedLensTypeName, resolveScannedLensCode } from '../utils/lensQr';
 import { EyeLensStatusBadge } from './EyeLensStatusBadge';
+
+type LensScannerEye = 'R' | 'L';
+interface LensScannerState {
+  idx: number;
+  nextEye: LensScannerEye;
+  mode: 'sequence' | 'single';
+  rLabel?: string;
+  lLabel?: string;
+}
+
+interface LensScannedMeta {
+  rLabel?: string;
+  lLabel?: string;
+  autoLensName?: boolean;
+}
 
 interface GlassesDraftItem {
   id: string;
@@ -217,6 +234,8 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
     defaultBranchId || DEFAULT_MAIN_BRANCH_ID
   );
   const [scannerTargetIdx, setScannerTargetIdx] = useState<number | null>(null);
+  const [lensScannerState, setLensScannerState] = useState<LensScannerState | null>(null);
+  const [lensScannedMetaByIdx, setLensScannedMetaByIdx] = useState<Record<number, LensScannedMeta>>({});
   const [servicesExtraTotal, setServicesExtraTotal] = useState(0);
   const [referralCodeInput, setReferralCodeInput] = useState('');
   const [completeImmediately, setCompleteImmediately] = useState(false);
@@ -240,6 +259,8 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
     setIsSubmitting(false);
     setPhotoFromPriceList(false);
     setScannerTargetIdx(null);
+    setLensScannerState(null);
+    setLensScannedMetaByIdx({});
     setShowFamilyMembersViewer(false);
     setCompleteImmediately(false);
     setSelectedBranchId(
@@ -604,8 +625,9 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (scannerTargetIdx !== null) {
+        if (scannerTargetIdx !== null || lensScannerState !== null) {
           setScannerTargetIdx(null);
+          setLensScannerState(null);
           return;
         }
         handleRequestClose();
@@ -613,7 +635,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, scannerTargetIdx, handleRequestClose]);
+  }, [isOpen, scannerTargetIdx, lensScannerState, handleRequestClose]);
 
   useEffect(() => {
     return () => {
@@ -924,6 +946,119 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
     }
     playOkSound();
     handleAssignInventoryVariantToCard(targetIdx, matched.id);
+  };
+
+  const openLensQrScanner = (idx: number, eye?: LensScannerEye) => {
+    setScannerTargetIdx(null);
+    const meta = lensScannedMetaByIdx[idx];
+    setLensScannerState({
+      idx,
+      nextEye: eye || 'R',
+      mode: eye ? 'single' : 'sequence',
+      rLabel: meta?.rLabel,
+      lLabel: meta?.lLabel,
+    });
+  };
+
+  const handleClearScannedLensEye = (idx: number, eye: LensScannerEye) => {
+    if (eye === 'R') {
+      updateDraftAt(idx, { rs: '', rc: '', ra: '' });
+      setLensScannedMetaByIdx((prev) => ({
+        ...prev,
+        [idx]: { ...prev[idx], rLabel: undefined },
+      }));
+    } else {
+      updateDraftAt(idx, { ls: '', lc: '', la: '' });
+      setLensScannedMetaByIdx((prev) => ({
+        ...prev,
+        [idx]: { ...prev[idx], lLabel: undefined },
+      }));
+    }
+  };
+
+  const handleLensBarcodeDetected = (code: string) => {
+    const active = lensScannerState;
+    if (!active) return;
+
+    const resolved = resolveScannedLensCode(code, lensInventory);
+    if (!resolved) {
+      onToast(`لم يتم التعرف على كود العدسة: ${code.trim().slice(0, 48)}`);
+      return;
+    }
+
+    playOkSound();
+    const targetDraft = glassesDrafts[active.idx];
+    const currentMeta = lensScannedMetaByIdx[active.idx];
+    const currentLens = targetDraft?.lens || '';
+    const wasAuto = Boolean(currentMeta?.autoLensName) || !currentLens.trim();
+    const nextLensName = mergeScannedLensTypeName(currentLens, resolved.sheetName, wasAuto);
+
+    const eyePatch: Partial<GlassesDraftItem> =
+      active.nextEye === 'R'
+        ? {
+            rs: resolved.sph,
+            rc: resolved.cyl,
+            ...(resolved.axis ? { ra: resolved.axis } : {}),
+          }
+        : {
+            ls: resolved.sph,
+            lc: resolved.cyl,
+            ...(resolved.axis ? { la: resolved.axis } : {}),
+          };
+
+    if (nextLensName !== currentLens) {
+      eyePatch.lens = nextLensName;
+    }
+
+    updateDraftAt(active.idx, eyePatch);
+    setLensScannedMetaByIdx((prev) => ({
+      ...prev,
+      [active.idx]: {
+        ...prev[active.idx],
+        autoLensName: wasAuto,
+        ...(active.nextEye === 'R'
+          ? { rLabel: resolved.displayLabel }
+          : { lLabel: resolved.displayLabel }),
+      },
+    }));
+
+    if (active.mode === 'sequence' && active.nextEye === 'R') {
+      onToast(`تمت إضافة العين اليمين (R): ${resolved.displayLabel} — امسح العين الشمال الآن`);
+      setLensScannerState({
+        ...active,
+        nextEye: 'L',
+        rLabel: resolved.displayLabel,
+      });
+      return;
+    }
+
+    onToast(
+      `تمت إضافة ${active.nextEye === 'R' ? 'العين اليمين (R)' : 'العين الشمال (L)'}: ${resolved.displayLabel}`
+    );
+    setLensScannerState(null);
+  };
+
+  const handleCopyRightLensToLeft = () => {
+    const active = lensScannerState;
+    if (!active) return;
+    const targetDraft = glassesDrafts[active.idx];
+    if (!targetDraft) return;
+    updateDraftAt(active.idx, {
+      ls: targetDraft.rs,
+      lc: targetDraft.rc,
+      la: targetDraft.ra,
+    });
+    const rLabel = lensScannedMetaByIdx[active.idx]?.rLabel || active.rLabel;
+    setLensScannedMetaByIdx((prev) => ({
+      ...prev,
+      [active.idx]: {
+        ...prev[active.idx],
+        lLabel: rLabel,
+      },
+    }));
+    playOkSound();
+    onToast('تم نسخ عدسة العين اليمين (R) إلى العين الشمال (L)');
+    setLensScannerState(null);
   };
 
   const handleAddGlassesItem = () => {
@@ -1793,6 +1928,105 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                     })()}
                   </div>
 
+                  {/* Per-Glasses Lens Inventory QR Linking (1st scan -> R, 2nd scan -> L) */}
+                  {(() => {
+                    const scannedMeta = lensScannedMetaByIdx[idx];
+                    const rSummary =
+                      scannedMeta?.rLabel ||
+                      (item.rs.trim() || item.rc.trim()
+                        ? `${item.rs.trim() || '0.00'}${item.rc.trim() ? ` / ${item.rc.trim()}` : ''}`
+                        : '');
+                    const lSummary =
+                      scannedMeta?.lLabel ||
+                      (item.ls.trim() || item.lc.trim()
+                        ? `${item.ls.trim() || '0.00'}${item.lc.trim() ? ` / ${item.lc.trim()}` : ''}`
+                        : '');
+                    return (
+                      <div
+                        data-testid={`lens-qr-card-${idx}`}
+                        className="lg-field-card rounded-xl border border-[#c9a24b]/50 bg-[#fbf6ea] dark:bg-[#1a2936] p-2.5 space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-bold text-[#8f6c1e] dark:text-[#e8cf8b] inline-flex items-center gap-1">
+                            <QrCode className="w-3.5 h-3.5" />
+                            <span>ربط عدسات من المخزون</span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => openLensQrScanner(idx)}
+                            aria-label={`مسح QR للعدسات للنظارة ${idx + 1}`}
+                            className="min-h-[32px] px-2.5 rounded-xl lg-gold-glass bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white text-[11px] font-bold inline-flex items-center gap-1.5 shadow-sm cursor-pointer active:scale-[0.98] shrink-0"
+                          >
+                            <Camera className="w-3.5 h-3.5" />
+                            <span>مسح QR</span>
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px]">
+                          {(
+                            [
+                              {
+                                eye: 'R' as const,
+                                title: 'العين اليمين (الأولى)',
+                                value: rSummary,
+                              },
+                              {
+                                eye: 'L' as const,
+                                title: 'العين الشمال (الثانية)',
+                                value: lSummary,
+                              },
+                            ] as const
+                          ).map((slot) => (
+                            <div
+                              key={slot.eye}
+                              className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] px-2.5 py-1.5"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => openLensQrScanner(idx, slot.eye)}
+                                title={`مسح QR لـ ${slot.title}`}
+                                className="flex items-center gap-1.5 min-w-0 flex-1 text-start cursor-pointer"
+                              >
+                                <span className="w-4 h-4 rounded-full bg-[#c9a24b] text-white text-[10px] font-bold grid place-items-center shrink-0">
+                                  {slot.eye}
+                                </span>
+                                <span
+                                  dir={slot.value ? 'ltr' : 'rtl'}
+                                  className={`truncate ${
+                                    slot.value
+                                      ? 'font-mono-num font-bold text-[#1b3042] dark:text-[#e8cf8b]'
+                                      : 'text-slate-400 dark:text-slate-500'
+                                  }`}
+                                >
+                                  {slot.value || slot.title}
+                                </span>
+                              </button>
+                              {slot.value ? (
+                                <button
+                                  type="button"
+                                  aria-label={`مسح مقاس ${slot.title}`}
+                                  onClick={() => handleClearScannedLensEye(idx, slot.eye)}
+                                  className="w-5 h-5 rounded text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 grid place-items-center cursor-pointer shrink-0"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  aria-label={`تصوير QR ${slot.title}`}
+                                  onClick={() => openLensQrScanner(idx, slot.eye)}
+                                  className="w-5 h-5 rounded text-[#8f6c1e] dark:text-[#e8cf8b] hover:bg-[#fbf6ea] dark:hover:bg-slate-800 grid place-items-center cursor-pointer shrink-0"
+                                >
+                                  <Camera className="w-3 h-3" />
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })()}
+
                   {/* 3-Option Usage Selector */}
                   <div className="lg-field-card rounded-xl bg-white dark:bg-[#15232f] border border-slate-200 dark:border-slate-700 p-3">
                     <span className="text-xs font-bold text-[#8f6c1e] dark:text-[#e8cf8b] block mb-2">
@@ -2399,10 +2633,72 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
       </div>
     </div>
     <BarcodeScannerModal
-      isOpen={scannerTargetIdx !== null}
+      isOpen={scannerTargetIdx !== null || lensScannerState !== null}
       lang="ar"
-      onDetected={handleInventoryBarcodeDetected}
-      onClose={() => setScannerTargetIdx(null)}
+      preserveCase={lensScannerState !== null}
+      headerTitle={
+        lensScannerState
+          ? lensScannerState.mode === 'sequence'
+            ? lensScannerState.nextEye === 'R'
+              ? 'مسح QR العدسات — العين اليمين R (1/2)'
+              : 'مسح QR العدسات — العين الشمال L (2/2)'
+            : lensScannerState.nextEye === 'R'
+              ? 'مسح QR عدسة العين اليمين (R)'
+              : 'مسح QR عدسة العين الشمال (L)'
+          : undefined
+      }
+      manualPlaceholder={
+        lensScannerState ? 'SPH -1.25 CYL -0.50 / QR / Barcode' : undefined
+      }
+      banner={
+        lensScannerState ? (
+          <div className="rounded-2xl border border-[#c9a24b]/50 bg-[#fbf6ea] dark:bg-[#1a2936] p-3 space-y-2 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-extrabold text-[#8f6c1e] dark:text-[#e8cf8b]">
+                {lensScannerState.nextEye === 'R'
+                  ? 'الخطوة 1: امسح عدسة العين اليمين (R) أولاً'
+                  : 'الخطوة 2: امسح عدسة العين الشمال (L) الآن'}
+              </span>
+              <span className="px-2 py-0.5 rounded-lg bg-[#c9a24b] text-white font-bold text-[11px]">
+                {lensScannerState.nextEye}
+              </span>
+            </div>
+            {lensScannerState.rLabel && (
+              <div className="flex items-center justify-between gap-2 text-[11px] text-emerald-700 dark:text-emerald-300 font-bold">
+                <span>✓ تم مسح اليمين (R):</span>
+                <span dir="ltr" className="font-mono-num truncate">
+                  {lensScannerState.rLabel}
+                </span>
+              </div>
+            )}
+            {lensScannerState.mode === 'sequence' && lensScannerState.nextEye === 'L' && (
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                <button
+                  type="button"
+                  onClick={handleCopyRightLensToLeft}
+                  className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer"
+                >
+                  نسخ نفس العدسة للشمال (L)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLensScannerState(null)}
+                  className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 text-[11px] font-semibold cursor-pointer"
+                >
+                  إغلاق
+                </button>
+              </div>
+            )}
+          </div>
+        ) : undefined
+      }
+      onDetected={
+        lensScannerState !== null ? handleLensBarcodeDetected : handleInventoryBarcodeDetected
+      }
+      onClose={() => {
+        setScannerTargetIdx(null);
+        setLensScannerState(null);
+      }}
     />
   </>
   );

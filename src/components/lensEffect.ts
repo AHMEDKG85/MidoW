@@ -39,7 +39,8 @@ export function attachLens(thumb: HTMLElement): () => void {
     copy.scrollTop = bar.scrollTop;
     thumb.classList.add('has-lens');
 
-    const zoom = 1.24;
+    const parsedZoom = Number(thumb.dataset.lensZoom);
+    const zoom = Number.isFinite(parsedZoom) && parsedZoom >= 1 ? parsedZoom : 1.24;
     const follow = () => {
       if (!view) return;
       const t = thumb.getBoundingClientRect();

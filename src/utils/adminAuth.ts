@@ -17,7 +17,6 @@ const ADMIN_NAV_PAGES = new Set<NavPage>([
   'orders',
   'inventory',
   'lens-inventory',
-  'glasses-catalog',
   'reviews',
   'repairs',
   'repair-orders',
