@@ -100,7 +100,12 @@ export function SearchLensesView({
       setSheetFilter(lookup.sheetId);
       setSphQuery(lookup.sph);
       setCylQuery(lookup.cyl);
-      setScanFeedback(`تم التعرف على الكود: ${lookup.code}`);
+      const sheetLabel = dataRef.current.sheets[lookup.sheetId]?.name || lookup.sheetId;
+      setScanFeedback(
+        lookup.code.startsWith('{')
+          ? `تم قراءة QR بنجاح: ${sheetLabel} — SPH ${lookup.sph} / CYL ${lookup.cyl}`
+          : `تم التعرف على الكود: ${lookup.code}`,
+      );
       stopCameraRef.current();
       setScannerOpenRef.current(false);
     } else if (lookup.kind === 'unlinked') {

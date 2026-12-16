@@ -763,3 +763,47 @@ test('audit sessions track counts, compute variances, apply corrections without 
   assert.equal(restored.audits?.[0].appliedToStock, true);
 });
 
+test('long (>128 chars) QR JSON payloads with sheetName, zero/plano aliases, and custom sheets resolve cleanly', () => {
+  let state = createInitialInventory();
+  const custom = addCustomSheet(
+    state,
+    { name: 'عدسات بلو كات مستوردة مضادة للانعكاس أزرق فائق النقاء', template: 'standard', lowThreshold: 2 },
+    1000,
+  );
+  assert.equal(custom.ok, true);
+  const customId = custom.newSheetId!;
+  state = applyQuantityChange(custom.nextData, customId, '1.25', '0.50', '6', 2000).nextData;
+
+  const fullPayload = buildLensQRPayload(
+    customId,
+    '1.25',
+    '0.50',
+    state.sheets[customId].name,
+  );
+  assert.ok(fullPayload.length > 128);
+
+  const lookup = resolveBarcodeLookup(state, fullPayload);
+  assert.equal(lookup.kind, 'matched');
+  if (lookup.kind === 'matched') {
+    assert.equal(lookup.sheetId, customId);
+    assert.equal(lookup.sph, '1.25');
+    assert.equal(lookup.cyl, '0.50');
+    assert.equal(lookup.qty, 6);
+  }
+
+  // Fallback matching by sheetName when sheetId differs & normalizing 0.00/PL to plano
+  assert.deepEqual(
+    parseStructuredLensBarcode(
+      JSON.stringify({
+        s: 'old_sheet_id',
+        name: 'عدسات بلو كات مستوردة مضادة للانعكاس أزرق فائق النقاء',
+        r: '0.00',
+        c: 'PL',
+      }),
+      state,
+    ),
+    { sheetId: customId, sph: 'plano', cyl: 'plano' },
+  );
+});
+
+

@@ -519,7 +519,7 @@ export function SheetMatrixView({
         <div className="flex flex-wrap items-end gap-2.5 p-3 bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-900/70 rounded-xl">
           <div className="space-y-1">
             <label htmlFor="receive-kind" className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-              نوع الحركة
+              استلام العدسات
             </label>
             <select
               id="receive-kind"
@@ -527,45 +527,47 @@ export function SheetMatrixView({
               onChange={(e) => setReceiveKind(e.target.value as 'receive' | 'return')}
               className="px-2.5 py-1.5 text-sm bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg"
             >
-              <option value="receive">استلام العدسات (+n)</option>
+              <option value="receive">استلام العدسات</option>
               <option value="return">مرتجع عميل (+n)</option>
             </select>
           </div>
-          <div className="space-y-1">
-            <label htmlFor="receive-sph" className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-              SPH
-            </label>
-            <select
-              id="receive-sph"
-              dir="ltr"
-              value={receiveSph}
-              onChange={(e) => setReceiveSph(e.target.value)}
-              className="px-2.5 py-1.5 text-sm font-mono bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg"
-            >
-              {sheet.rows.map((r) => (
-                <option key={r} value={r}>
-                  {r}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="space-y-1">
-            <label htmlFor="receive-cyl" className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-              CYL
-            </label>
-            <select
-              id="receive-cyl"
-              dir="ltr"
-              value={receiveCyl}
-              onChange={(e) => setReceiveCyl(e.target.value)}
-              className="px-2.5 py-1.5 text-sm font-mono bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg"
-            >
-              {sheet.cols.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
+          <div dir="ltr" className="flex items-end gap-2.5">
+            <div className="space-y-1">
+              <label htmlFor="receive-sph" className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                SPH
+              </label>
+              <select
+                id="receive-sph"
+                dir="ltr"
+                value={receiveSph}
+                onChange={(e) => setReceiveSph(e.target.value)}
+                className="px-2.5 py-1.5 text-sm font-mono bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg"
+              >
+                {sheet.rows.map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="receive-cyl" className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                CYL
+              </label>
+              <select
+                id="receive-cyl"
+                dir="ltr"
+                value={receiveCyl}
+                onChange={(e) => setReceiveCyl(e.target.value)}
+                className="px-2.5 py-1.5 text-sm font-mono bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg"
+              >
+                {sheet.cols.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
           <div className="space-y-1">
             <label htmlFor="receive-qty" className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">

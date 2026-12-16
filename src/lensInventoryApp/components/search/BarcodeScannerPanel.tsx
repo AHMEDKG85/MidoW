@@ -70,7 +70,7 @@ export function BarcodeScannerPanel({
         <div className="relative w-full max-w-lg mx-auto aspect-video bg-slate-950 rounded-xl overflow-hidden border border-slate-800">
           <video ref={videoRef} muted playsInline autoPlay className="w-full h-full object-cover" />
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-            <div className="w-3/4 h-1/2 border-2 border-blue-400/80 rounded-lg" />
+            <div className="w-3/4 h-2/3 border-2 border-blue-400/80 rounded-lg" />
           </div>
           {!cameraReady && (
             <div className="absolute inset-0 flex items-center justify-center bg-slate-950/75 text-xs text-slate-200">

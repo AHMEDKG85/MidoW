@@ -14,10 +14,11 @@ import { getOrderedSheetIds, sanitizeLowThresholds } from './sheets';
 
 export function normalizeBarcodeValue(raw: string): string {
   return raw
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
     .trim()
     .replace(/[٠-٩]/g, (d) => String(ARABIC_DIGITS.indexOf(d)))
     .replace(/\s+/g, ' ')
-    .slice(0, 128);
+    .slice(0, 512);
 }
 
 export function barcodeDocId(rawCode: string): string {
@@ -209,6 +210,20 @@ export function buildLensQRPayload(
   });
 }
 
+function resolveAxisPowerToken(raw: string, validAxisValues: string[]): string {
+  const stripped = raw.trim().replace(/^[-+]/, '');
+  const lower = stripped.toLowerCase();
+  const normalized =
+    lower === 'pl' || lower === 'plano' || lower === '0' || lower === '0.0' || lower === '0.00'
+      ? 'plano'
+      : normalizePower(stripped);
+  if (validAxisValues.includes(normalized)) return normalized;
+  if (normalized === 'plano' && validAxisValues.includes('0.00')) return '0.00';
+  const fallbackNum = normalizePower(stripped);
+  if (validAxisValues.includes(fallbackNum)) return fallbackNum;
+  return normalized;
+}
+
 export function parseStructuredLensBarcode(
   rawCode: string,
   data: InventoryData,
@@ -220,16 +235,18 @@ export function parseStructuredLensBarcode(
     try {
       const parsed = JSON.parse(code) as Record<string, unknown>;
       const rawSheetVal = String(parsed.s ?? parsed.sheetId ?? parsed.sheet ?? parsed.type ?? '').trim();
+      const rawSheetName = String(parsed.name ?? parsed.sheetName ?? parsed.lens ?? '').trim();
       const rawSph = String(parsed.r ?? parsed.sph ?? '');
       const rawCyl = String(parsed.c ?? parsed.cyl ?? 'plano');
       const resolvedSheetId =
         findMatchingSheetId(data, rawSheetVal) ||
-        detectSheetFromBarcodeText(rawSheetVal, rawSph, rawCyl, data);
+        findMatchingSheetId(data, rawSheetName) ||
+        detectSheetFromBarcodeText(rawSheetVal || rawSheetName, rawSph, rawCyl, data);
       if (rawSph && resolvedSheetId && data.sheets[resolvedSheetId]) {
-        const sph = normalizePower(rawSph.replace(/^[-+]/, ''));
-        const cyl = normalizePower(rawCyl.replace(/^[-+]/, '')) || 'plano';
         const sheet = data.sheets[resolvedSheetId];
-        if (sheet && sheet.rows.includes(sph) && sheet.cols.includes(cyl)) {
+        const sph = resolveAxisPowerToken(rawSph, sheet.rows);
+        const cyl = resolveAxisPowerToken(rawCyl || 'plano', sheet.cols);
+        if (sheet.rows.includes(sph) && sheet.cols.includes(cyl)) {
           return { sheetId: resolvedSheetId, sph, cyl };
         }
       }
@@ -243,17 +260,21 @@ export function parseStructuredLensBarcode(
       const queryPart = code.includes('?') ? code.slice(code.indexOf('?') + 1) : code;
       const params = new URLSearchParams(queryPart);
       const rawSheetVal = (params.get('s') || params.get('sheetId') || params.get('sheet') || '').trim();
+      const rawSheetName = (params.get('name') || params.get('sheetName') || params.get('lens') || '').trim();
       const rawSph = (params.get('r') || params.get('sph') || '').trim();
       const rawCyl = (params.get('c') || params.get('cyl') || 'plano').trim();
       if (rawSph) {
         const resolvedSheetId =
           findMatchingSheetId(data, rawSheetVal) ||
-          detectSheetFromBarcodeText(rawSheetVal, rawSph, rawCyl, data);
-        const sph = normalizePower(rawSph.replace(/^[-+]/, ''));
-        const cyl = normalizePower(rawCyl.replace(/^[-+]/, '')) || 'plano';
+          findMatchingSheetId(data, rawSheetName) ||
+          detectSheetFromBarcodeText(rawSheetVal || rawSheetName, rawSph, rawCyl, data);
         const sheet = data.sheets[resolvedSheetId];
-        if (sheet && sheet.rows.includes(sph) && sheet.cols.includes(cyl)) {
-          return { sheetId: resolvedSheetId, sph, cyl };
+        if (sheet) {
+          const sph = resolveAxisPowerToken(rawSph, sheet.rows);
+          const cyl = resolveAxisPowerToken(rawCyl || 'plano', sheet.cols);
+          if (sheet.rows.includes(sph) && sheet.cols.includes(cyl)) {
+            return { sheetId: resolvedSheetId, sph, cyl };
+          }
         }
       }
     } catch {
@@ -261,17 +282,19 @@ export function parseStructuredLensBarcode(
     }
   }
 
-  const sphMatch = code.match(/\bsph\s*[:=-]?\s*([+-]?(?:plano|\d+(?:\.\d{1,2})?))/i);
+  const sphMatch = code.match(/\bsph\s*[:=-]?\s*([+-]?(?:plano|pl|\d+(?:\.\d{1,2})?))/i);
   if (sphMatch) {
     const rawSphToken = sphMatch[1];
-    const cylMatch = code.match(/\bcyl\s*[:=-]?\s*([+-]?(?:plano|\d+(?:\.\d{1,2})?))/i);
+    const cylMatch = code.match(/\bcyl\s*[:=-]?\s*([+-]?(?:plano|pl|\d+(?:\.\d{1,2})?))/i);
     const rawCylToken = cylMatch ? cylMatch[1] : 'plano';
     const sheetId = detectSheetFromBarcodeText(code, rawSphToken, rawCylToken, data);
-    const sph = normalizePower(rawSphToken.replace(/^[-+]/, ''));
-    const cyl = normalizePower(rawCylToken.replace(/^[-+]/, '')) || 'plano';
     const sheet = data.sheets[sheetId];
-    if (sheet && sheet.rows.includes(sph) && sheet.cols.includes(cyl)) {
-      return { sheetId, sph, cyl };
+    if (sheet) {
+      const sph = resolveAxisPowerToken(rawSphToken, sheet.rows);
+      const cyl = resolveAxisPowerToken(rawCylToken, sheet.cols);
+      if (sheet.rows.includes(sph) && sheet.cols.includes(cyl)) {
+        return { sheetId, sph, cyl };
+      }
     }
   }
 
