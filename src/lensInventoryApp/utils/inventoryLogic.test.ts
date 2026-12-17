@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   addAxisValue,
   addCustomSheet,
+  applyPowerSign,
   applyQuantityChange,
   applyStockDelta,
   barcodeDocId,
@@ -31,6 +32,7 @@ import {
   formatPurchaseOrderWhatsappText,
   getLensQrCatalogItems,
   getOrderedSheetIds,
+  getSignedLensPowers,
   groupFinishedLensesBySheet,
   hasMeaningfulLocalInventory,
   isOfflineOrNetworkError,
@@ -805,5 +807,43 @@ test('long (>128 chars) QR JSON payloads with sheetName, zero/plano aliases, and
     { sheetId: customId, sph: 'plano', cyl: 'plano' },
   );
 });
+
+test('applyPowerSign and getSignedLensPowers assign accurate signs without touching plano or zero', () => {
+  assert.equal(applyPowerSign('1.50', '-'), '-1.50');
+  assert.equal(applyPowerSign('2.00', '+'), '+2.00');
+  assert.equal(applyPowerSign('plano', '-'), 'plano');
+  assert.equal(applyPowerSign('0.00', '+'), '0.00');
+  assert.equal(applyPowerSign('-0.75', '+'), '-0.75');
+
+  assert.deepEqual(getSignedLensPowers('minus', '(-) B-N', '1.50', '0.75'), {
+    sph: '-1.50',
+    cyl: '-0.75',
+  });
+  assert.deepEqual(getSignedLensPowers('plus', '(+) B-N', '2.00', '0.50'), {
+    sph: '+2.00',
+    cyl: '+0.50',
+  });
+  assert.deepEqual(getSignedLensPowers('mix', 'Mix', '1.00', '0.25'), {
+    sph: '+1.00',
+    cyl: '-0.25',
+  });
+  assert.deepEqual(getSignedLensPowers('minus', '(-) B-N', 'plano', '0.50'), {
+    sph: 'plano',
+    cyl: '-0.50',
+  });
+  assert.deepEqual(getSignedLensPowers('sheet_1', 'عدسات سالب بلو', '1.25', '0.50'), {
+    sph: '-1.25',
+    cyl: '-0.50',
+  });
+  assert.deepEqual(getSignedLensPowers('sheet_2', '(+) Ultra', '2.50', 'plano'), {
+    sph: '+2.50',
+    cyl: 'plano',
+  });
+  assert.deepEqual(getSignedLensPowers('sheet_3', 'Mix مستورد', '0.75', '0.25'), {
+    sph: '+0.75',
+    cyl: '-0.25',
+  });
+});
+
 
 

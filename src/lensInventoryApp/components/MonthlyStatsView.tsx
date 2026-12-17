@@ -9,14 +9,14 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import type { DailySalesPoint, InventoryData } from '../types/inventory';
+import type { DailySalesPoint, InventoryData, SheetId } from '../types/inventory';
 import {
   buildSalesCsv,
   computeLast30DaysSalesTrend,
   computeMonthlyStats,
   downloadCsvFile,
-  formatLensName,
   getOrderedSheetIds,
+  getSignedLensPowers,
   toLocalYearMonth,
 } from '../utils/inventoryLogic';
 
@@ -76,6 +76,56 @@ function formatLastSaleDate(lastSaleAt: number | null): string {
   } catch {
     return new Date(lastSaleAt).toISOString().slice(0, 10);
   }
+}
+
+function LensPowerCell({
+  sheetId,
+  sheetName,
+  sph,
+  cyl,
+}: {
+  sheetId: SheetId;
+  sheetName: string;
+  sph: string;
+  cyl: string;
+}) {
+  const signed = getSignedLensPowers(sheetId, sheetName, sph, cyl);
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <span
+        dir="auto"
+        className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-xs font-mono font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap"
+      >
+        {sheetName}
+      </span>
+      <div
+        dir="ltr"
+        className="inline-flex items-center gap-1.5 font-mono text-xs sm:text-sm tabular-nums whitespace-nowrap [unicode-bidi:isolate]"
+      >
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700">
+          <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">SPH</span>
+          <span
+            dir="ltr"
+            className="font-bold text-slate-900 dark:text-slate-100 [unicode-bidi:isolate]"
+          >
+            {signed.sph}
+          </span>
+        </span>
+        <span className="text-slate-400 dark:text-slate-500" aria-hidden="true">
+          /
+        </span>
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700">
+          <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">CYL</span>
+          <span
+            dir="ltr"
+            className="font-bold text-slate-900 dark:text-slate-100 [unicode-bidi:isolate]"
+          >
+            {signed.cyl}
+          </span>
+        </span>
+      </div>
+    </div>
+  );
 }
 
 export function MonthlyStatsView({ data, onClearSales }: MonthlyStatsViewProps) {
@@ -337,10 +387,13 @@ export function MonthlyStatsView({ data, onClearSales }: MonthlyStatsViewProps) 
                 ) : (
                   stats.fastMoving.map((item) => (
                     <tr key={`${item.sheetId}|${item.sph}|${item.cyl}`}>
-                      <td className="px-4 py-2.5 font-mono text-slate-900 dark:text-slate-100" dir="ltr">
-                        <div className="text-right">
-                          {formatLensName(data.sheets[item.sheetId]?.name || item.sheetId, item.sph, item.cyl)}
-                        </div>
+                      <td className="px-4 py-2.5 text-slate-900 dark:text-slate-100">
+                        <LensPowerCell
+                          sheetId={item.sheetId}
+                          sheetName={data.sheets[item.sheetId]?.name || item.sheetId}
+                          sph={item.sph}
+                          cyl={item.cyl}
+                        />
                       </td>
                       <td className="px-4 py-2.5 font-mono tabular-nums font-semibold text-emerald-700 dark:text-emerald-400">
                         {item.sold}
@@ -393,10 +446,13 @@ export function MonthlyStatsView({ data, onClearSales }: MonthlyStatsViewProps) 
                 ) : (
                   stats.slowMoving.map((item) => (
                     <tr key={`${item.sheetId}|${item.sph}|${item.cyl}`}>
-                      <td className="px-4 py-2.5 font-mono text-slate-900 dark:text-slate-100" dir="ltr">
-                        <div className="text-right">
-                          {formatLensName(data.sheets[item.sheetId]?.name || item.sheetId, item.sph, item.cyl)}
-                        </div>
+                      <td className="px-4 py-2.5 text-slate-900 dark:text-slate-100">
+                        <LensPowerCell
+                          sheetId={item.sheetId}
+                          sheetName={data.sheets[item.sheetId]?.name || item.sheetId}
+                          sph={item.sph}
+                          cyl={item.cyl}
+                        />
                       </td>
                       <td className="px-4 py-2.5 font-mono tabular-nums font-semibold text-slate-700 dark:text-slate-300">
                         {item.qty}

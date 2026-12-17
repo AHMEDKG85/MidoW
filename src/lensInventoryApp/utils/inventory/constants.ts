@@ -48,6 +48,47 @@ export function formatLensName(sheetName: string, sph: string, cyl: string): str
   return `${sheetName} — SPH ${sph} / CYL ${cyl}`;
 }
 
+export function applyPowerSign(power: string, sign: '+' | '-'): string {
+  const clean = power.trim();
+  if (!clean) return '';
+  if (clean.toLowerCase() === 'plano') return 'plano';
+  if (clean.startsWith('+') || clean.startsWith('-')) return clean;
+  const num = Number.parseFloat(clean);
+  if (Number.isFinite(num) && num === 0) return clean;
+  return `${sign}${clean}`;
+}
+
+export function getSignedLensPowers(
+  sheetId: SheetId,
+  sheetName: string,
+  sph: string,
+  cyl: string,
+): { sph: string; cyl: string } {
+  const name = sheetName.trim();
+  if (sheetId === 'minus' || /\(\s*-\s*\)|-\s*b[.-]?n|\bminus\b|سالب/i.test(name)) {
+    return {
+      sph: applyPowerSign(sph, '-'),
+      cyl: applyPowerSign(cyl, '-'),
+    };
+  }
+  if (sheetId === 'plus' || /\(\s*\+\s*\)|\+\s*b[.-]?n|\bplus\b|موجب/i.test(name)) {
+    return {
+      sph: applyPowerSign(sph, '+'),
+      cyl: applyPowerSign(cyl, '+'),
+    };
+  }
+  if (sheetId === 'mix' || /\bmix\b|مختلط/i.test(name)) {
+    return {
+      sph: applyPowerSign(sph, '+'),
+      cyl: applyPowerSign(cyl, '-'),
+    };
+  }
+  return {
+    sph: sph.trim(),
+    cyl: cyl.trim(),
+  };
+}
+
 export function normalizePower(raw: string): string {
   const cleaned = raw
     .trim()
