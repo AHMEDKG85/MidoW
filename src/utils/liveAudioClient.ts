@@ -39,6 +39,35 @@ function base64Pcm16ToFloat32(base64: string): Float32Array {
   return float32;
 }
 
+function createAudioCtxSafe(
+  AudioCtx: typeof AudioContext,
+  preferredSampleRate: number,
+): AudioContext {
+  try {
+    return new AudioCtx({ sampleRate: preferredSampleRate });
+  } catch {
+    return new AudioCtx();
+  }
+}
+
+function resampleFloat32To16k(input: Float32Array, sourceRate: number): Float32Array {
+  if (!sourceRate || Math.abs(sourceRate - 16000) < 100) {
+    return input;
+  }
+  const ratio = sourceRate / 16000;
+  const targetLen = Math.max(1, Math.round(input.length / ratio));
+  const out = new Float32Array(targetLen);
+  for (let i = 0; i < targetLen; i++) {
+    const pos = i * ratio;
+    const idx = Math.floor(pos);
+    const frac = pos - idx;
+    const a = input[idx] ?? 0;
+    const b = input[Math.min(idx + 1, input.length - 1)] ?? a;
+    out[i] = a + (b - a) * frac;
+  }
+  return out;
+}
+
 export class LiveVoiceAudioSession {
   private inputCtx: AudioContext | null = null;
   private outputCtx: AudioContext | null = null;
@@ -54,9 +83,37 @@ export class LiveVoiceAudioSession {
   public onAudioChunk?: (base64Pcm16: string, rmsLevel: number) => void;
   public onPlaybackStateChange?: (isPlaying: boolean) => void;
 
+  /**
+   * Call synchronously inside click handler before network/mic awaits so speaker output stays unlocked.
+   */
+  public warmupOutput(): void {
+    if (this.disposed || typeof window === 'undefined') return;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!this.outputCtx || this.outputCtx.state === 'closed') {
+      this.outputCtx = createAudioCtxSafe(AudioCtx, 24000);
+    }
+    if (this.outputCtx.state === 'suspended') {
+      void this.outputCtx.resume().catch(() => {});
+    }
+    try {
+      const silent = this.outputCtx.createBuffer(1, 1, this.outputCtx.sampleRate || 24000);
+      const src = this.outputCtx.createBufferSource();
+      src.buffer = silent;
+      src.connect(this.outputCtx.destination);
+      src.start(0);
+    } catch {
+      // ignore
+    }
+  }
+
   public async startCapture(): Promise<void> {
     if (this.disposed) return;
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) {
       throw new Error('المتصفح لا يدعم Web Audio API');
     }
@@ -64,17 +121,18 @@ export class LiveVoiceAudioSession {
     this.stream = await navigator.mediaDevices.getUserMedia({
       audio: {
         channelCount: 1,
-        sampleRate: 16000,
         echoCancellation: true,
         noiseSuppression: true,
         autoGainControl: true,
       },
     });
 
-    this.inputCtx = new AudioCtx({ sampleRate: 16000 });
-    this.outputCtx = new AudioCtx({ sampleRate: 24000 });
-    if (this.inputCtx.state === 'suspended') await this.inputCtx.resume();
-    if (this.outputCtx.state === 'suspended') await this.outputCtx.resume();
+    this.inputCtx = createAudioCtxSafe(AudioCtx, 16000);
+    if (!this.outputCtx || this.outputCtx.state === 'closed') {
+      this.outputCtx = createAudioCtxSafe(AudioCtx, 24000);
+    }
+    if (this.inputCtx.state === 'suspended') await this.inputCtx.resume().catch(() => {});
+    if (this.outputCtx.state === 'suspended') await this.outputCtx.resume().catch(() => {});
 
     this.sourceNode = this.inputCtx.createMediaStreamSource(this.stream);
     this.processorNode = this.inputCtx.createScriptProcessor(2048, 1, 1);
@@ -82,10 +140,12 @@ export class LiveVoiceAudioSession {
     this.silentGainNode = this.inputCtx.createGain();
     this.silentGainNode.gain.value = 0;
 
+    const captureSampleRate = this.inputCtx.sampleRate || 16000;
     this.processorNode.onaudioprocess = (event) => {
       if (this.disposed || this.muted) return;
-      const channelData = event.inputBuffer.getChannelData(0);
-      const { base64, rms } = float32ToPcm16Base64(channelData);
+      const rawData = event.inputBuffer.getChannelData(0);
+      const pcmData = resampleFloat32To16k(rawData, captureSampleRate);
+      const { base64, rms } = float32ToPcm16Base64(pcmData);
       this.onAudioChunk?.(base64, rms);
     };
 
@@ -104,13 +164,15 @@ export class LiveVoiceAudioSession {
 
   public enqueueOutputPcm24k(base64Pcm: string): void {
     if (this.disposed || !base64Pcm) return;
-    if (!this.outputCtx) {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!this.outputCtx || this.outputCtx.state === 'closed') {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return;
-      this.outputCtx = new AudioCtx({ sampleRate: 24000 });
+      this.outputCtx = createAudioCtxSafe(AudioCtx, 24000);
     }
     if (this.outputCtx.state === 'suspended') {
-      void this.outputCtx.resume();
+      void this.outputCtx.resume().catch(() => {});
     }
 
     const samples = base64Pcm16ToFloat32(base64Pcm);

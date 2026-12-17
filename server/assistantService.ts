@@ -2246,6 +2246,17 @@ export async function synthesizeAssistantSpeechStream(
       store: false,
     });
 
+  const runTtsUnary = () =>
+    audioAi.interactions.create({
+      model: TTS_GEMINI_MODEL,
+      input: cleanText,
+      response_format: { type: 'audio' },
+      generation_config: {
+        speech_config: [{ voice }],
+      },
+      store: false,
+    });
+
   const consumeStreamResult = async (rawStream: unknown): Promise<boolean> => {
     if (
       rawStream &&
@@ -2278,8 +2289,11 @@ export async function synthesizeAssistantSpeechStream(
         ) {
           const completed = rawEvt.interaction as {
             output_audio?: { data?: string; mime_type?: string };
+            outputs?: Array<{ type?: string; data?: string; mime_type?: string }>;
           };
-          completedAudio = completed.output_audio;
+          completedAudio =
+            completed.output_audio ||
+            completed.outputs?.find((o) => o?.type === 'audio' && Boolean(o?.data));
         } else if (evtType === 'error') {
           const errObj = rawEvt.error as { message?: string } | undefined;
           throw new Error(errObj?.message || 'Streaming TTS failed');
@@ -2307,11 +2321,16 @@ export async function synthesizeAssistantSpeechStream(
       return false;
     }
 
-    const unary = rawStream as { output_audio?: { data?: string; mime_type?: string } } | null;
-    if (unary?.output_audio?.data) {
-      const mime = unary.output_audio.mime_type || 'audio/wav';
-      if (!deps?.audioAiClient) setCachedTtsEntry(cacheKey, unary.output_audio.data, mime);
-      emit({ type: 'wav', data: unary.output_audio.data, mimeType: mime });
+    const unary = rawStream as {
+      output_audio?: { data?: string; mime_type?: string };
+      outputs?: Array<{ type?: string; data?: string; mime_type?: string }>;
+    } | null;
+    const unaryAudio =
+      unary?.output_audio || unary?.outputs?.find((o) => o?.type === 'audio' && Boolean(o?.data));
+    if (unaryAudio?.data) {
+      const mime = unaryAudio.mime_type || 'audio/wav';
+      if (!deps?.audioAiClient) setCachedTtsEntry(cacheKey, unaryAudio.data, mime);
+      emit({ type: 'wav', data: unaryAudio.data, mimeType: mime });
       emit({ type: 'done' });
       return true;
     }
@@ -2320,7 +2339,12 @@ export async function synthesizeAssistantSpeechStream(
 
   try {
     const streamRes = await runTtsStream();
-    const produced = await consumeStreamResult(streamRes);
+    let produced = await consumeStreamResult(streamRes);
+
+    if (!produced && !deps?.audioAiClient) {
+      const unaryRes = await runTtsUnary();
+      produced = await consumeStreamResult(unaryRes);
+    }
 
     if (!produced) {
       emit({ type: 'error', status: 502, error: 'تعذر توليد الصوت حالياً.' });
@@ -2331,6 +2355,20 @@ export async function synthesizeAssistantSpeechStream(
     const message = err instanceof Error ? err.message : String(err);
     recordAiEvent('error', 'live', `TTS stream failed: ${message}`);
     const quota = /429|quota|RESOURCE_EXHAUSTED|Rate limit/i.test(message);
+    if (!quota && !isInvalidKeyError(message) && !deps?.audioAiClient) {
+      try {
+        const unaryRes = await runTtsUnary();
+        if (await consumeStreamResult(unaryRes)) {
+          return { status: 200, ok: true };
+        }
+      } catch (unaryErr) {
+        recordAiEvent(
+          'error',
+          'live',
+          `TTS unary fallback failed: ${unaryErr instanceof Error ? unaryErr.message : String(unaryErr)}`,
+        );
+      }
+    }
     const status = quota ? 429 : 502;
     emit({
       type: 'error',

@@ -8,6 +8,7 @@ import {
   extractSpeakableSentencePrefix,
   getClientCachedTts,
   getClientTtsCacheStats,
+  parsePcmSampleRate,
   setClientCachedTts,
   splitSpeechChunks,
   StreamingSpeechController,
@@ -53,7 +54,7 @@ test('speechPipeline: يستخرج أول جملة كاملة فورياً أث�
   assert.equal(extractSpeakableSentencePrefix(buffer2, first.nextOffset, 40, 120), null);
 });
 
-test('speechPipeline: يفك تشفير PCM16 24kHz إلى Float32 بدقة', () => {
+test('speechPipeline: يفك تشفير PCM16 24kHz إلى Float32 بدقة ويستخرج تردد العينة', () => {
   const samples = new Int16Array([0, 16384, -16384, 32767]);
   const base64 = Buffer.from(samples.buffer).toString('base64');
   const decoded = decodeBase64Pcm16ToFloat32(base64);
@@ -61,6 +62,8 @@ test('speechPipeline: يفك تشفير PCM16 24kHz إلى Float32 بدقة', ()
   assert.equal(decoded[0], 0);
   assert.ok(Math.abs(decoded[1] - 0.5) < 0.001);
   assert.ok(Math.abs(decoded[2] + 0.5) < 0.001);
+  assert.equal(parsePcmSampleRate('audio/l16;rate=16000'), 16000);
+  assert.equal(parsePcmSampleRate('audio/l16'), 24000);
 });
 
 test('speechPipeline: الكاش المحلي للعميل يمنع إعادة التحميل والمقاطع تُجلب بالتوازي', async () => {
@@ -155,6 +158,183 @@ test('speechPipeline: الكاش المحلي للعميل يمنع إعادة �
   } finally {
     clearClientTtsCache();
     globalThis.fetch = origFetch;
+    if (origWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = origWindow;
+    }
+  }
+});
+
+test('speechPipeline: يتجاوز رفض تردد العينة في AudioContext ويشغل WAV via decodeAudioData', async () => {
+  clearClientTtsCache();
+  const origWindow = (globalThis as { window?: unknown }).window;
+  const origFetch = globalThis.fetch;
+
+  let decodedViaAudioCtx = false;
+  class StrictRateAudioContext {
+    state = 'suspended';
+    currentTime = 0;
+    sampleRate = 48000;
+    destination = {};
+    constructor(opts?: { sampleRate?: number }) {
+      if (opts?.sampleRate === 24000) {
+        throw new Error('NotSupportedError: sampleRate 24000 unsupported');
+      }
+    }
+    async resume() {
+      this.state = 'running';
+    }
+    async close() {}
+    async decodeAudioData(_ab: ArrayBuffer) {
+      decodedViaAudioCtx = true;
+      return { duration: 0.04 };
+    }
+    createBuffer(_ch: number, len: number, _sr: number) {
+      return { duration: 0.01, getChannelData: () => new Float32Array(len) };
+    }
+    createBufferSource() {
+      const node: {
+        buffer: unknown;
+        connect: () => void;
+        onended: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+      } = {
+        buffer: null,
+        connect: () => {},
+        onended: null,
+        start: () => {
+          setTimeout(() => node.onended?.(), 5);
+        },
+        stop: () => {},
+      };
+      return node;
+    }
+  }
+
+  (globalThis as { window?: unknown }).window = {
+    AudioContext: StrictRateAudioContext,
+    setTimeout: globalThis.setTimeout,
+    clearTimeout: globalThis.clearTimeout,
+  };
+
+  const wavBase64 = Buffer.from('RIFFtestWAV').toString('base64');
+  globalThis.fetch = (async () => {
+    const line = `${JSON.stringify({ type: 'wav', data: wavBase64, mimeType: 'audio/wav' })}\n${JSON.stringify({ type: 'done' })}\n`;
+    return new Response(line, {
+      status: 200,
+      headers: { 'Content-Type': 'application/x-ndjson; charset=utf-8' },
+    });
+  }) as typeof fetch;
+
+  try {
+    const ctrl = new StreamingSpeechController();
+    ctrl.warmup();
+    let started = false;
+    ctrl.enqueueSegment('اختبار WAV مع تردد بديل.', {
+      getAuthHeaders: async () => ({ 'Content-Type': 'application/json' }),
+      voiceName: 'Kore',
+      onAudioStart: () => {
+        started = true;
+      },
+    });
+    await ctrl.waitUntilIdle();
+    assert.equal(decodedViaAudioCtx, true);
+    assert.equal(started, true);
+  } finally {
+    clearClientTtsCache();
+    globalThis.fetch = origFetch;
+    if (origWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = origWindow;
+    }
+  }
+});
+
+test('speechPipeline: يتحول تلقائياً إلى نطق المتصفح عند غياب GEMINI_API_KEY (503) بدون تكرار الطلبات', async () => {
+  clearClientTtsCache();
+  const origWindow = (globalThis as { window?: unknown }).window;
+  const origFetch = globalThis.fetch;
+  const origUtt = (globalThis as { SpeechSynthesisUtterance?: unknown }).SpeechSynthesisUtterance;
+
+  const spokenTexts: string[] = [];
+  let ttsFetches = 0;
+
+  class MockUtterance {
+    text: string;
+    lang = '';
+    voice: unknown = null;
+    volume = 1;
+    rate = 1;
+    onstart: (() => void) | null = null;
+    onend: (() => void) | null = null;
+    onerror: ((e: unknown) => void) | null = null;
+    constructor(t: string) {
+      this.text = t;
+    }
+  }
+
+  (globalThis as { SpeechSynthesisUtterance?: unknown }).SpeechSynthesisUtterance = MockUtterance;
+  (globalThis as { window?: unknown }).window = {
+    setTimeout: globalThis.setTimeout,
+    clearTimeout: globalThis.clearTimeout,
+    speechSynthesis: {
+      speaking: false,
+      pending: false,
+      getVoices: () => [{ lang: 'ar-EG', name: 'Arabic Egypt' }],
+      resume: () => {},
+      cancel: () => {},
+      speak: (utt: MockUtterance) => {
+        spokenTexts.push(utt.text);
+        setTimeout(() => {
+          utt.onstart?.();
+          utt.onend?.();
+        }, 5);
+      },
+    },
+  };
+
+  globalThis.fetch = (async () => {
+    ttsFetches += 1;
+    return new Response(
+      JSON.stringify({ ok: false, error: 'خدمة الصوت غير مفعّلة' }),
+      { status: 503, headers: { 'Content-Type': 'application/json' } },
+    );
+  }) as typeof fetch;
+
+  try {
+    const ctrl = new StreamingSpeechController();
+    let started = false;
+    const opts = {
+      getAuthHeaders: async () => ({ 'Content-Type': 'application/json' }),
+      voiceName: 'Kore',
+      allowBrowserFallback: true,
+      onAudioStart: () => {
+        if (!started) {
+          started = true;
+          ctrl.enqueueSegment('والرسالة التانية بدون طلب شبكة مكرر.', opts);
+        }
+      },
+    };
+    ctrl.enqueueSegment('الرسالة الأولى بصوت المتصفح.', opts);
+    await ctrl.waitUntilIdle();
+
+    assert.equal(started, true);
+    assert.equal(ttsFetches, 1);
+    assert.deepEqual(spokenTexts, [
+      'الرسالة الأولى بصوت المتصفح.',
+      'والرسالة التانية بدون طلب شبكة مكرر.',
+    ]);
+  } finally {
+    clearClientTtsCache();
+    globalThis.fetch = origFetch;
+    if (origUtt === undefined) {
+      delete (globalThis as { SpeechSynthesisUtterance?: unknown }).SpeechSynthesisUtterance;
+    } else {
+      (globalThis as { SpeechSynthesisUtterance?: unknown }).SpeechSynthesisUtterance = origUtt;
+    }
     if (origWindow === undefined) {
       delete (globalThis as { window?: unknown }).window;
     } else {

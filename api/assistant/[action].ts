@@ -5,6 +5,7 @@ import {
   getAiServicesStatus,
   resolveBazaarlinkApiKey,
   resolveGeminiApiKey,
+  resolveGroqApiKey,
   resolveNvidiaApiKey,
   resolveVoiceName,
   runAiConnectionTests,
@@ -138,7 +139,11 @@ export default async function handler(req: VercelLikeRequest, res: ServerRespons
 
     if (action === 'live-ticket') {
       const hasGemini = Boolean(resolveGeminiApiKey());
-      const hasAnyChatModel = hasGemini || Boolean(resolveBazaarlinkApiKey()) || Boolean(resolveNvidiaApiKey());
+      const hasAnyChatModel =
+        hasGemini ||
+        Boolean(resolveGroqApiKey()) ||
+        Boolean(resolveBazaarlinkApiKey()) ||
+        Boolean(resolveNvidiaApiKey());
       if (!hasAnyChatModel) {
         send(res, 503, {
           ok: false,

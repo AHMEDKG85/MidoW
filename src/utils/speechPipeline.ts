@@ -138,12 +138,28 @@ export function extractSpeakableSentencePrefix(
   return null;
 }
 
-export function decodeBase64Pcm16ToFloat32(base64: string): Float32Array {
+export function parsePcmSampleRate(mimeType?: string): number {
+  const match = /rate=(\d+)/i.exec(String(mimeType || ''));
+  if (match) {
+    const rate = Number(match[1]);
+    if (Number.isFinite(rate) && rate >= 8000 && rate <= 96000) {
+      return rate;
+    }
+  }
+  return 24000;
+}
+
+function decodeBase64ToUint8Array(base64: string): Uint8Array {
   const binary = atob(base64);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) {
     bytes[i] = binary.charCodeAt(i);
   }
+  return bytes;
+}
+
+export function decodeBase64Pcm16ToFloat32(base64: string): Float32Array {
+  const bytes = decodeBase64ToUint8Array(base64);
   const int16 = new Int16Array(bytes.buffer, bytes.byteOffset, Math.floor(bytes.byteLength / 2));
   const float32 = new Float32Array(int16.length);
   for (let i = 0; i < int16.length; i++) {
@@ -214,6 +230,39 @@ interface QueuedSpeechSegment {
 
 const PREFETCH_WINDOW = 2;
 
+class TtsSegmentError extends Error {
+  public readonly status: number;
+  constructor(message: string, status = 500) {
+    super(message);
+    this.name = 'TtsSegmentError';
+    this.status = status;
+  }
+}
+
+// Keep strong reference during playback to prevent Chromium GC from silencing mid-utterance
+let activeSpeechUtterance: SpeechSynthesisUtterance | null = null;
+
+function pickSpeechVoice(langPrefix: 'ar' | 'en'): SpeechSynthesisVoice | null {
+  try {
+    const voices = window.speechSynthesis.getVoices?.() ?? [];
+    if (!voices.length) return null;
+    if (langPrefix === 'ar') {
+      return (
+        voices.find((v) => v.lang.toLowerCase() === 'ar-eg') ||
+        voices.find((v) => v.lang.toLowerCase().startsWith('ar')) ||
+        null
+      );
+    }
+    return (
+      voices.find((v) => v.lang.toLowerCase() === 'en-us') ||
+      voices.find((v) => v.lang.toLowerCase().startsWith('en')) ||
+      null
+    );
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Progressive streaming speech synthesizer & Web Audio queue:
  * - Warmup on user click eliminates AudioContext resume latency.
@@ -233,20 +282,42 @@ export class StreamingSpeechController {
   private processing = false;
   private idleResolvers: Array<() => void> = [];
   private drainWaiters: Array<() => void> = [];
+  private skipServerTts = false;
+  private browserFallbackUsed = false;
 
   private ensureAudioContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
-    if (!this.audioCtx) {
+    if (!this.audioCtx || this.audioCtx.state === 'closed') {
       const AudioCtx =
         window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return null;
-      this.audioCtx = new AudioCtx({ sampleRate: 24000 });
+      try {
+        this.audioCtx = new AudioCtx({ sampleRate: 24000 });
+      } catch {
+        this.audioCtx = new AudioCtx();
+      }
     }
-    if (this.audioCtx.state === 'suspended') {
+    if (this.audioCtx.state === 'suspended' && typeof this.audioCtx.resume === 'function') {
       void this.audioCtx.resume().catch(() => {});
     }
     return this.audioCtx;
+  }
+
+  private async ensureAudioContextRunning(ctx: AudioContext | null): Promise<boolean> {
+    if (!ctx || this.disposed) return false;
+    if (ctx.state === 'running') return true;
+    if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+      try {
+        await Promise.race([
+          ctx.resume(),
+          new Promise<void>((resolve) => setTimeout(resolve, 350)),
+        ]);
+      } catch {
+        return false;
+      }
+    }
+    return (ctx.state as string) === 'running';
   }
 
   /**
@@ -254,7 +325,18 @@ export class StreamingSpeechController {
    */
   public warmup(): void {
     if (this.disposed) return;
-    this.ensureAudioContext();
+    const ctx = this.ensureAudioContext();
+    if (!ctx) return;
+    try {
+      // Play a 1-sample silent buffer synchronously to unlock Web Audio on Safari / iOS / Chrome iframes
+      const silent = ctx.createBuffer(1, 1, ctx.sampleRate || 24000);
+      const src = ctx.createBufferSource();
+      src.buffer = silent;
+      src.connect(ctx.destination);
+      src.start(0);
+    } catch {
+      // ignore unlock hiccups in constrained/test contexts
+    }
   }
 
   private resolveDrainWaitersIfEmpty(): void {
@@ -264,7 +346,7 @@ export class StreamingSpeechController {
     }
   }
 
-  private enqueuePcmChunk(base64Pcm: string, onStart?: () => void): void {
+  private enqueuePcmChunk(base64Pcm: string, onStart?: () => void, mimeType?: string): void {
     if (this.disposed || !base64Pcm) return;
     const ctx = this.ensureAudioContext();
     if (!ctx) return;
@@ -272,7 +354,8 @@ export class StreamingSpeechController {
     const samples = decodeBase64Pcm16ToFloat32(base64Pcm);
     if (samples.length === 0) return;
 
-    const buffer = ctx.createBuffer(1, samples.length, 24000);
+    const sampleRate = parsePcmSampleRate(mimeType);
+    const buffer = ctx.createBuffer(1, samples.length, sampleRate);
     buffer.getChannelData(0).set(samples);
 
     const src = ctx.createBufferSource();
@@ -311,7 +394,7 @@ export class StreamingSpeechController {
         window.clearTimeout(safetyTimer);
         resolve();
       };
-      const safetyTimer = window.setTimeout(done, remainingMs + 100);
+      const safetyTimer = window.setTimeout(done, remainingMs + 120);
       this.drainWaiters.push(done);
       if (this.disposed || this.activeNodes.size === 0) {
         done();
@@ -320,43 +403,169 @@ export class StreamingSpeechController {
   }
 
   private playBrowserFallback(text: string, onStart?: () => void): Promise<void> {
-    return new Promise<void>((resolve) => {
+    return new Promise<void>((resolve, reject) => {
       if (
         this.disposed ||
         typeof window === 'undefined' ||
         !('speechSynthesis' in window) ||
         typeof SpeechSynthesisUtterance === 'undefined'
       ) {
+        reject(new Error('المتصفح لا يدعم تشغيل النطق الصوتي تلقائياً.'));
+        return;
+      }
+
+      const clean = cleanTextForSpeech(text, 700);
+      if (!clean) {
         resolve();
         return;
       }
-      try {
-        window.speechSynthesis.cancel();
-        const utt = new SpeechSynthesisUtterance(cleanTextForSpeech(text, 700));
-        utt.lang = /[\u0600-\u06FF]/.test(text) ? 'ar-EG' : 'en-US';
-        utt.rate = 1.08;
-        utt.onstart = () => {
-          if (!this.startedPlayback) {
-            this.startedPlayback = true;
-            onStart?.();
+
+      const synth = window.speechSynthesis;
+      const shouldCancelFirst =
+        !this.browserFallbackUsed && (synth.speaking || synth.pending);
+      this.browserFallbackUsed = true;
+
+      const speakNow = () => {
+        if (this.disposed) {
+          resolve();
+          return;
+        }
+        try {
+          if (typeof synth.resume === 'function') {
+            synth.resume();
           }
-        };
-        utt.onend = () => resolve();
-        utt.onerror = () => resolve();
-        window.speechSynthesis.speak(utt);
-      } catch {
-        resolve();
+          const utt = new SpeechSynthesisUtterance(clean);
+          const isArabic = /[\u0600-\u06FF]/.test(clean);
+          utt.lang = isArabic ? 'ar-EG' : 'en-US';
+          const matchedVoice = pickSpeechVoice(isArabic ? 'ar' : 'en');
+          if (matchedVoice) {
+            utt.voice = matchedVoice;
+          }
+          utt.volume = 1;
+          utt.rate = 1.05;
+          activeSpeechUtterance = utt;
+
+          let settled = false;
+          let started = false;
+          const finish = (err?: Error) => {
+            if (settled) return;
+            settled = true;
+            window.clearTimeout(safetyTimer);
+            if (activeSpeechUtterance === utt) {
+              activeSpeechUtterance = null;
+            }
+            if (err) reject(err);
+            else resolve();
+          };
+
+          const maxDurationMs = Math.max(5000, clean.length * 160);
+          const safetyTimer = window.setTimeout(() => finish(), maxDurationMs);
+
+          utt.onstart = () => {
+            started = true;
+            if (!this.startedPlayback) {
+              this.startedPlayback = true;
+              onStart?.();
+            }
+          };
+          utt.onend = () => finish();
+          utt.onerror = (ev) => {
+            const errCode = (ev as { error?: string } | undefined)?.error;
+            if (errCode === 'canceled' || errCode === 'interrupted' || started) {
+              finish();
+              return;
+            }
+            finish(new Error('تعذر تشغيل النطق الصوتي في المتصفح (تحقق من عدم كتم الصوت).'));
+          };
+
+          synth.speak(utt);
+        } catch {
+          reject(new Error('تعذر تشغيل النطق الصوتي في المتصفح.'));
+        }
+      };
+
+      if (shouldCancelFirst) {
+        try {
+          synth.cancel();
+        } catch {
+          // ignore
+        }
+        window.setTimeout(speakNow, 25);
+      } else {
+        speakNow();
       }
     });
   }
 
   private async playWavAudio(dataBase64: string, mimeType: string, onStart?: () => void): Promise<void> {
     if (this.disposed) return;
-    await new Promise<void>((resolve) => {
-      const audio = new Audio(`data:${mimeType || 'audio/wav'};base64,${dataBase64}`);
+
+    // Prefer already-unlocked AudioContext decodeAudioData so async fetches never fail HTMLAudio autoplay checks
+    const ctx = this.ensureAudioContext();
+    if (ctx && typeof ctx.decodeAudioData === 'function') {
+      try {
+        await this.ensureAudioContextRunning(ctx);
+        const bytes = decodeBase64ToUint8Array(dataBase64);
+        const rawCopy = new ArrayBuffer(bytes.byteLength);
+        new Uint8Array(rawCopy).set(bytes);
+        const decoded = await ctx.decodeAudioData(rawCopy);
+        if (this.disposed) return;
+
+        await new Promise<void>((resolve) => {
+          const src = ctx.createBufferSource();
+          src.buffer = decoded;
+          src.connect(ctx.destination);
+          const now = ctx.currentTime;
+          const startAt = Math.max(now + 0.008, this.nextPlaybackTime);
+          this.nextPlaybackTime = startAt + decoded.duration;
+          this.activeNodes.add(src);
+          if (!this.startedPlayback) {
+            this.startedPlayback = true;
+            onStart?.();
+          }
+          src.onended = () => {
+            this.activeNodes.delete(src);
+            this.resolveDrainWaitersIfEmpty();
+            resolve();
+          };
+          src.start(startAt);
+        });
+        return;
+      } catch {
+        // Fall through to HTMLAudio element if decodeAudioData is unavailable/unsupported
+      }
+    }
+
+    await new Promise<void>((resolve, reject) => {
+      let objectUrl = '';
+      try {
+        const bytes = decodeBase64ToUint8Array(dataBase64);
+        const blobCopy = new Uint8Array(bytes.byteLength);
+        blobCopy.set(bytes);
+        const blob = new Blob([blobCopy], { type: mimeType || 'audio/wav' });
+        objectUrl = URL.createObjectURL(blob);
+      } catch {
+        objectUrl = `data:${mimeType || 'audio/wav'};base64,${dataBase64}`;
+      }
+
+      const audio = new Audio(objectUrl);
+      audio.volume = 1;
       this.activeAudioEl = audio;
-      const done = () => {
+      let settled = false;
+      const cleanup = () => {
         if (this.activeAudioEl === audio) this.activeAudioEl = null;
+        if (objectUrl.startsWith('blob:')) {
+          try {
+            URL.revokeObjectURL(objectUrl);
+          } catch {
+            // ignore
+          }
+        }
+      };
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
         resolve();
       };
       audio.onplay = () => {
@@ -366,11 +575,21 @@ export class StreamingSpeechController {
         }
       };
       audio.onended = done;
-      audio.onerror = done;
+      audio.onerror = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(new Error('تعذر تشغيل ملف الصوت.'));
+      };
       audio.onpause = () => {
         if (!audio.ended) done();
       };
-      void audio.play().catch(done);
+      void audio.play().catch((err) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(err instanceof Error ? err : new Error('تعذر تشغيل الصوت تلقائياً في المتصفح.'));
+      });
     });
   }
 
@@ -381,9 +600,11 @@ export class StreamingSpeechController {
   ): Promise<void> {
     if (this.disposed) return;
     if (entry.kind === 'pcm') {
+      const ctx = this.ensureAudioContext();
+      await this.ensureAudioContextRunning(ctx);
       for (const chunk of entry.chunks) {
         if (this.disposed) return;
-        this.enqueuePcmChunk(chunk, opts.onAudioStart);
+        this.enqueuePcmChunk(chunk, opts.onAudioStart, entry.mimeType);
       }
       if (waitForDrain) {
         await this.waitForScheduledAudioDrain();
@@ -395,19 +616,22 @@ export class StreamingSpeechController {
 
   private async fetchTtsSegment(
     seg: QueuedSpeechSegment,
-    onPcmDelta?: (pcmBase64: string) => void,
+    onPcmDelta?: (pcmBase64: string, mimeType?: string) => void,
   ): Promise<CachedTtsAudio | null> {
     const cached = getClientCachedTts(seg.cacheKey);
     if (cached) {
       if (onPcmDelta && cached.kind === 'pcm') {
         for (const chunk of cached.chunks) {
           if (this.disposed) return null;
-          onPcmDelta(chunk);
+          onPcmDelta(chunk, cached.mimeType);
         }
       }
       return cached;
     }
     if (this.disposed) return null;
+    if (this.skipServerTts) {
+      throw new TtsSegmentError('خدمة الصوت على الخادم غير متاحة.', 503);
+    }
 
     const controller = new AbortController();
     this.abortControllers.add(controller);
@@ -433,7 +657,7 @@ export class StreamingSpeechController {
       const contentType = (res.headers.get('content-type') || '').toLowerCase();
       if (!res.ok) {
         const errPayload = (await res.json().catch(() => null)) as { error?: string } | null;
-        throw new Error(errPayload?.error || 'تعذر تشغيل الصوت حالياً.');
+        throw new TtsSegmentError(errPayload?.error || 'تعذر تشغيل الصوت حالياً.', res.status);
       }
 
       if (contentType.includes('application/x-ndjson') && res.body) {
@@ -441,8 +665,10 @@ export class StreamingSpeechController {
         const decoder = new TextDecoder('utf-8');
         let lineBuf = '';
         const pcmChunks: string[] = [];
+        let pcmMimeType = 'audio/l16;rate=24000';
         let wavEntry: CachedTtsAudio | null = null;
         let streamError = '';
+        let streamErrorStatus = 502;
 
         const handleLine = (line: string) => {
           const trimmed = line.trim();
@@ -452,11 +678,13 @@ export class StreamingSpeechController {
               type?: string;
               data?: string;
               mimeType?: string;
+              status?: number;
               error?: string;
             };
             if (evt.type === 'audio' && evt.data) {
+              if (evt.mimeType) pcmMimeType = evt.mimeType;
               pcmChunks.push(evt.data);
-              onPcmDelta?.(evt.data);
+              onPcmDelta?.(evt.data, pcmMimeType);
             } else if (evt.type === 'wav' && evt.data) {
               wavEntry = {
                 kind: 'wav',
@@ -465,6 +693,7 @@ export class StreamingSpeechController {
               };
             } else if (evt.type === 'error' && evt.error) {
               streamError = evt.error;
+              if (typeof evt.status === 'number') streamErrorStatus = evt.status;
             }
           } catch {
             // ignore malformed NDJSON line
@@ -498,7 +727,7 @@ export class StreamingSpeechController {
           const entry: CachedTtsAudio = {
             kind: 'pcm',
             chunks: pcmChunks,
-            mimeType: 'audio/l16;rate=24000',
+            mimeType: pcmMimeType,
           };
           setClientCachedTts(seg.cacheKey, entry);
           return entry;
@@ -507,7 +736,7 @@ export class StreamingSpeechController {
           setClientCachedTts(seg.cacheKey, wavEntry);
           return wavEntry;
         }
-        throw new Error(streamError || 'تعذر توليد الصوت حالياً.');
+        throw new TtsSegmentError(streamError || 'تعذر توليد الصوت حالياً.', streamErrorStatus);
       }
 
       const data = (await res.json().catch(() => null)) as {
@@ -518,7 +747,7 @@ export class StreamingSpeechController {
       } | null;
 
       if (!data?.ok || !data.audioBase64) {
-        throw new Error(data?.error || 'تعذر تشغيل الصوت حالياً.');
+        throw new TtsSegmentError(data?.error || 'تعذر تشغيل الصوت حالياً.', res.status || 502);
       }
       const entry: CachedTtsAudio = {
         kind: 'wav',
@@ -533,7 +762,7 @@ export class StreamingSpeechController {
   }
 
   private scheduleUpcomingPrefetches(): void {
-    if (this.disposed) return;
+    if (this.disposed || this.skipServerTts) return;
     const limit = Math.min(PREFETCH_WINDOW, this.queue.length);
     for (let i = 0; i < limit; i++) {
       const seg = this.queue[i];
@@ -554,18 +783,27 @@ export class StreamingSpeechController {
         return;
       }
 
-      if (seg.prefetchPromise) {
+      if (seg.prefetchPromise && !this.skipServerTts) {
         const prefetched = await seg.prefetchPromise;
         if (!prefetched || this.disposed) return;
         await this.playCachedEntry(prefetched, seg.opts, isLastQueued);
         return;
       }
 
-      // First un-prefetched chunk: stream PCM chunks directly into Web Audio for minimum TTFA
+      if (this.skipServerTts) {
+        throw new TtsSegmentError('خدمة الصوت على الخادم غير متاحة.', 503);
+      }
+
+      // First un-prefetched chunk: kick off AudioContext resume in parallel with fetch so chunk 1 starts immediately
+      const ctx = this.ensureAudioContext();
+      if (ctx && ctx.state === 'suspended') {
+        void this.ensureAudioContextRunning(ctx);
+      }
+
       let streamedPcmInline = false;
-      const result = await this.fetchTtsSegment(seg, (pcmChunk) => {
+      const result = await this.fetchTtsSegment(seg, (pcmChunk, mimeType) => {
         streamedPcmInline = true;
-        this.enqueuePcmChunk(pcmChunk, seg.opts.onAudioStart);
+        this.enqueuePcmChunk(pcmChunk, seg.opts.onAudioStart, mimeType);
       });
       if (!result || this.disposed) return;
 
@@ -578,6 +816,9 @@ export class StreamingSpeechController {
       }
     } catch (err) {
       if ((err as Error).name === 'AbortError' || this.disposed) return;
+      if (err instanceof TtsSegmentError && (err.status === 503 || err.status === 401 || err.status === 429)) {
+        this.skipServerTts = true;
+      }
       if (seg.opts.allowBrowserFallback) {
         await this.playBrowserFallback(seg.text, seg.opts.onAudioStart);
       } else {
@@ -610,13 +851,15 @@ export class StreamingSpeechController {
     try {
       while (this.queue.length > 0 && !this.disposed) {
         const seg = this.queue.shift()!;
-        // Immediately begin background prefetching for the next queued chunks in parallel
-        this.scheduleUpcomingPrefetches();
         const hasMoreQueued = this.queue.length > 0;
+        const segmentPromise = this.runSegment(seg, !hasMoreQueued);
+        // Kick off background prefetches immediately after the active segment starts fetching
+        this.scheduleUpcomingPrefetches();
         try {
-          await this.runSegment(seg, !hasMoreQueued);
+          await segmentPromise;
         } catch (err) {
-          onError?.(err instanceof Error ? err : new Error(String(err)));
+          const handler = seg.opts.onError ?? onError;
+          handler?.(err instanceof Error ? err : new Error(String(err)));
         }
       }
       if (!this.disposed) {
@@ -641,6 +884,7 @@ export class StreamingSpeechController {
   public stop(): void {
     this.disposed = true;
     this.queue = [];
+    activeSpeechUtterance = null;
     for (const ctrl of Array.from(this.abortControllers)) {
       ctrl.abort();
     }

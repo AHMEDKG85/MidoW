@@ -483,19 +483,28 @@ async function startServer() {
   app.use(express.json({ limit: '4mb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
+    const geminiConfigured = Boolean(
+      String(
+        process.env.GEMINI_API_KEY ||
+          process.env.GOOGLE_API_KEY ||
+          process.env.API_KEY ||
+          process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
+          '',
+      ).trim(),
+    );
+    const groqConfigured = Boolean(String(process.env.GROQ_API_KEY || '').trim());
+    const fallbackLlmConfigured = Boolean(
+      groqConfigured ||
+        String(process.env.BAZAARLINK_API_KEY || '').trim() ||
+        String(process.env.NVIDIA_API_KEY || process.env.NVAPI_KEY || '').trim(),
+    );
     res.json({
       ok: true,
       service: 'mido-optics-dashboard',
       webhookSecretConfigured: Boolean(String(process.env.MIDO_SYNC_SECRET || '').trim()),
-      assistantConfigured: Boolean(
-        String(
-          process.env.GEMINI_API_KEY ||
-            process.env.GOOGLE_API_KEY ||
-            process.env.API_KEY ||
-            process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
-            '',
-        ).trim(),
-      ),
+      assistantConfigured: geminiConfigured || fallbackLlmConfigured,
+      ttsConfigured: geminiConfigured,
+      groqConfigured,
       tavilyConfigured: Boolean(String(process.env.TAVILY_API_KEY || '').trim()),
       pexelsConfigured: Boolean(String(process.env.PEXELS_API_KEY || '').trim()),
       pendingWebhookOrders: webhookOrders.length,
@@ -1187,6 +1196,36 @@ async function startServer() {
   app.post('/api/assistant/live-ticket', requireOperationsAdmin, (req: Request, res: Response) => {
     try {
       const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+      const hasGemini = Boolean(
+        String(
+          process.env.GEMINI_API_KEY ||
+            process.env.GOOGLE_API_KEY ||
+            process.env.API_KEY ||
+            process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
+            '',
+        ).trim(),
+      );
+      if (!hasGemini) {
+        const hasFallbackAi = Boolean(
+          String(process.env.GROQ_API_KEY || '').trim() ||
+            String(process.env.BAZAARLINK_API_KEY || '').trim() ||
+            String(process.env.NVIDIA_API_KEY || process.env.NVAPI_KEY || '').trim(),
+        );
+        if (!hasFallbackAi) {
+          res.status(503).setHeader('Cache-Control', 'no-store').json({
+            ok: false,
+            error: 'يلزم ضبط مفتاح الذكاء الاصطناعي على الخادم لتفعيل المحادثة الصوتية.',
+          });
+          return;
+        }
+        res.setHeader('Cache-Control', 'no-store').json({
+          ok: true,
+          mode: 'turn_based',
+          hasGemini: false,
+        });
+        return;
+      }
+
       const issued = issueLiveVoiceTicket({
         rateKey: getAdminRateKey(req),
         voiceName: body.voiceName,

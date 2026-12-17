@@ -1299,6 +1299,11 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
           getAuthHeaders: getTtsAuthHeaders,
           voiceName: liveDataRef.current.prefs.voiceName,
           allowBrowserFallback: true,
+          onError: (err) => {
+            if (!liveManualCloseRef.current) {
+              setLiveError(err.message || 'تعذر تشغيل الرد الصوتي.');
+            }
+          },
         });
       }
       await ctrl.waitUntilIdle();
@@ -1309,6 +1314,9 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
       setLiveOutputText('');
     }
   }, [getTtsAuthHeaders]);
+
+  const prewarmedSpeechRef = useRef<StreamingSpeechController | null>(null);
+  const prewarmedLiveAudioRef = useRef<LiveVoiceAudioSession | null>(null);
 
   const sendRef = useRef<
     (
@@ -1477,6 +1485,8 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
         } | null;
 
         if (ticketRes.status === 501 || (ticketRes.ok && ticketData?.mode === 'turn_based')) {
+          prewarmedLiveAudioRef.current?.stop();
+          prewarmedLiveAudioRef.current = null;
           await startHandsFreeLiveSession();
           return;
         }
@@ -1488,7 +1498,8 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
         liveModeRef.current = 'websocket';
         setLiveMode('websocket');
 
-        const audioSession = new LiveVoiceAudioSession();
+        const audioSession = prewarmedLiveAudioRef.current ?? new LiveVoiceAudioSession();
+        prewarmedLiveAudioRef.current = null;
         audioSession.setMuted(liveMuted);
         audioSession.onAudioChunk = (base64Pcm16, rms) => {
           setLiveMicLevel(rms);
@@ -1698,6 +1709,10 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
 
   const startLiveVoice = () => {
     stopActiveSpeech();
+    prewarmedLiveAudioRef.current?.stop();
+    const session = new LiveVoiceAudioSession();
+    session.warmupOutput();
+    prewarmedLiveAudioRef.current = session;
     setError('');
     setActiveTab('chat');
     liveManualCloseRef.current = false;
@@ -1708,6 +1723,8 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
 
   const endLiveVoice = () => {
     liveManualCloseRef.current = true;
+    prewarmedLiveAudioRef.current?.stop();
+    prewarmedLiveAudioRef.current = null;
     stopActiveSpeech();
     stopLiveResources(true);
   };
@@ -1758,7 +1775,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
         ctrl.enqueueSegment(chunk, {
           getAuthHeaders: getTtsAuthHeaders,
           voiceName: prefs.voiceName,
-          allowBrowserFallback: false,
+          allowBrowserFallback: true,
           onAudioStart: () => {
             if (speechControllerRef.current === ctrl) {
               setLoadingSpeechMsgKey(null);
@@ -1906,12 +1923,15 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
     const msgSpeechKey = `msg:${assistantMsgId}`;
     const wantsAutoSpeak =
       !opts.skipAutoSpeak && (opts.fromVoice || prefs.autoSpeakReplies) && liveState === 'idle';
-    let earlySpeechCtrl: StreamingSpeechController | null = wantsAutoSpeak
-      ? new StreamingSpeechController()
-      : null;
-    if (earlySpeechCtrl) {
+    let earlySpeechCtrl: StreamingSpeechController | null = null;
+    if (wantsAutoSpeak) {
+      earlySpeechCtrl = prewarmedSpeechRef.current ?? new StreamingSpeechController();
+      prewarmedSpeechRef.current = null;
       earlySpeechCtrl.warmup();
       speechControllerRef.current = earlySpeechCtrl;
+    } else if (prewarmedSpeechRef.current) {
+      prewarmedSpeechRef.current.stop();
+      prewarmedSpeechRef.current = null;
     }
     let streamTextAcc = '';
     let speechFlushedUpTo = 0;
@@ -2023,12 +2043,15 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
                   earlySpeechCtrl.enqueueSegment(extracted.chunk, {
                     getAuthHeaders: getTtsAuthHeaders,
                     voiceName: prefs.voiceName,
-                    allowBrowserFallback: false,
+                    allowBrowserFallback: true,
                     onAudioStart: () => {
                       if (speechControllerRef.current === earlySpeechCtrl) {
                         setLoadingSpeechMsgKey(null);
                         setSpeakingMsgKey(msgSpeechKey);
                       }
+                    },
+                    onError: (err) => {
+                      onToast(err.message || 'تعذر تشغيل الرد الصوتي.');
                     },
                   });
                   extracted = extractSpeakableSentencePrefix(streamTextAcc, speechFlushedUpTo);
@@ -2126,12 +2149,15 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
             earlySpeechCtrl.enqueueSegment(tailChunk, {
               getAuthHeaders: getTtsAuthHeaders,
               voiceName: prefs.voiceName,
-              allowBrowserFallback: false,
+              allowBrowserFallback: true,
               onAudioStart: () => {
                 if (speechControllerRef.current === earlySpeechCtrl) {
                   setLoadingSpeechMsgKey(null);
                   setSpeakingMsgKey(msgSpeechKey);
                 }
+              },
+              onError: (err) => {
+                onToast(err.message || 'تعذر تشغيل الرد الصوتي.');
               },
             });
           }
@@ -2296,6 +2322,13 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
 
   const stopVoiceRecording = (cancel = false) => {
     recordCancelledRef.current = cancel;
+    if (!cancel) {
+      stopActiveSpeech();
+      prewarmedSpeechRef.current?.stop();
+      const warm = new StreamingSpeechController();
+      warm.warmup();
+      prewarmedSpeechRef.current = warm;
+    }
     const rec = mediaRecorderRef.current;
     if (rec && rec.state !== 'inactive') {
       try {
