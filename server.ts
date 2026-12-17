@@ -1162,7 +1162,7 @@ async function startServer() {
         historySummary: typeof body.memory === 'string' ? body.memory : '',
       });
       res.setHeader('Cache-Control', 'no-store');
-      res.json({ ok: true, ...issued });
+      res.json({ ok: true, mode: 'websocket', ...issued });
     } catch (err) {
       console.error('[/api/assistant/live-ticket] unexpected error:', err instanceof Error ? err.message : err);
       res.status(500).setHeader('Cache-Control', 'no-store').json({

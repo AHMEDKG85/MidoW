@@ -3,6 +3,10 @@ import {
   extractWebPageSafely,
   getAiEventLogs,
   getAiServicesStatus,
+  resolveBazaarlinkApiKey,
+  resolveGeminiApiKey,
+  resolveNvidiaApiKey,
+  resolveVoiceName,
   runAiConnectionTests,
   searchEyewearImagesWithPexels,
   searchWebWithTavily,
@@ -133,9 +137,20 @@ export default async function handler(req: VercelLikeRequest, res: ServerRespons
     }
 
     if (action === 'live-ticket') {
-      send(res, 501, {
-        ok: false,
-        error: 'البث الصوتي المباشر يتطلب خادم Node.js الحي (WebSocket). يمكنك استخدام الميكروفون والرد الصوتي مباشرة هنا.',
+      const hasGemini = Boolean(resolveGeminiApiKey());
+      const hasAnyChatModel = hasGemini || Boolean(resolveBazaarlinkApiKey()) || Boolean(resolveNvidiaApiKey());
+      if (!hasAnyChatModel) {
+        send(res, 503, {
+          ok: false,
+          error: 'يلزم ضبط مفتاح الذكاء الاصطناعي على الخادم لتفعيل المحادثة الصوتية.',
+        });
+        return;
+      }
+      send(res, 200, {
+        ok: true,
+        mode: 'turn_based',
+        voiceName: resolveVoiceName(body.voiceName),
+        hasGemini,
       });
       return;
     }

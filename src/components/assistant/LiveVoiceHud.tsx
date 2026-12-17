@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  Check,
   Loader2,
   Mic,
   MicOff,
@@ -13,14 +14,17 @@ import type { LiveConnectionState, LiveTranscriptItem } from '../../utils/midoAi
 
 interface LiveVoiceHudProps {
   state: LiveConnectionState;
+  mode?: 'websocket' | 'turn_based';
   muted: boolean;
   micLevel: number;
+  speechDetected?: boolean;
   liveInputText: string;
   liveOutputText: string;
   recentTurns: LiveTranscriptItem[];
   errorMessage?: string;
   onToggleMute: () => void;
   onInterrupt: () => void;
+  onCommitTurn?: () => void;
   onReconnect: () => void;
   onEndCall: () => void;
 }
@@ -37,19 +41,28 @@ const STATE_LABELS: Record<LiveConnectionState, { ar: string; badgeClass: string
 
 export const LiveVoiceHud: React.FC<LiveVoiceHudProps> = ({
   state,
+  mode = 'websocket',
   muted,
   micLevel,
+  speechDetected = false,
   liveInputText,
   liveOutputText,
   recentTurns,
   errorMessage,
   onToggleMute,
   onInterrupt,
+  onCommitTurn,
   onReconnect,
   onEndCall,
 }) => {
   if (state === 'idle') return null;
   const meta = STATE_LABELS[state];
+  const statusLabel =
+    state === 'listening' && mode === 'turn_based'
+      ? speechDetected
+        ? 'أسمعك الآن... تكلّم أو اضغط إرسال'
+        : 'مكالمة صوتية نشطة (تكلّم بحرية)'
+      : meta.ar;
   const barHeights = [0.45, 0.8, 1.0, 0.72, 0.5];
   const normalizedLevel = muted ? 0.08 : Math.min(1, Math.max(0.12, micLevel * 6));
 
@@ -77,7 +90,7 @@ export const LiveVoiceHud: React.FC<LiveVoiceHudProps> = ({
                 Gemini Live Voice
               </span>
               <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${meta.badgeClass}`}>
-                {meta.ar}
+                {statusLabel}
               </span>
             </div>
             {/* Live mic audio bars */}
@@ -97,6 +110,16 @@ export const LiveVoiceHud: React.FC<LiveVoiceHudProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {state === 'listening' && mode === 'turn_based' && !muted && onCommitTurn && (
+            <button
+              type="button"
+              onClick={onCommitTurn}
+              className="h-8 px-2.5 rounded-full border border-emerald-400/70 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+            >
+              <Check className="w-3 h-3" />
+              <span>إرسال الصوت</span>
+            </button>
+          )}
           {state === 'speaking' && (
             <button
               type="button"
