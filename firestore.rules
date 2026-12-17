@@ -638,25 +638,27 @@ service cloud.firestore {
     }
 
     function isValidLensInventoryRoot(data, userId) {
-      return data.keys().hasAll(['ownerId', 'saleMode', 'lowThresholds', 'sheetOrder', 'createdAt', 'updatedAt'])
+      return data.keys().hasAll(['ownerId', 'saleMode', 'lowThresholds', 'sheetOrder', 'updatedAt'])
         && data.keys().hasOnly(['ownerId', 'saleMode', 'lowThresholds', 'sheetOrder', 'createdAt', 'updatedAt'])
         && data.ownerId == userId
         && data.saleMode is bool
         && data.lowThresholds is map
         && data.sheetOrder is list
         && data.sheetOrder.size() <= 30
+        && (!('createdAt' in data) || data.createdAt is timestamp)
         && data.updatedAt == request.time;
     }
 
     function isValidLensSheet(data, userId, sheetId) {
-      return data.keys().hasAll(['ownerId', 'sheetId', 'name', 'rows', 'cols', 'quantities', 'createdAt', 'updatedAt'])
+      return data.keys().hasAll(['ownerId', 'name', 'rows', 'cols', 'quantities', 'updatedAt'])
         && data.keys().hasOnly(['ownerId', 'sheetId', 'name', 'rows', 'cols', 'quantities', 'createdAt', 'updatedAt'])
         && data.ownerId == userId
-        && data.sheetId == sheetId
+        && (!('sheetId' in data) || data.sheetId == sheetId)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
-        && data.rows is list && data.rows.size() >= 1 && data.rows.size() <= 100
-        && data.cols is list && data.cols.size() >= 1 && data.cols.size() <= 100
+        && data.rows is list && data.rows.size() >= 1 && data.rows.size() <= 200
+        && data.cols is list && data.cols.size() >= 1 && data.cols.size() <= 200
         && data.quantities is map
+        && (!('createdAt' in data) || data.createdAt is timestamp)
         && data.updatedAt == request.time;
     }
 
@@ -732,14 +734,15 @@ service cloud.firestore {
       allow create: if isShopAdmin()
         && isValidId(userId) && userId == request.auth.uid
         && isValidLensInventoryRoot(request.resource.data, userId)
+        && ('createdAt' in request.resource.data)
         && request.resource.data.createdAt == request.time;
       allow update: if isShopAdmin()
         && isValidId(userId) && userId == request.auth.uid
-        && resource.data.ownerId == request.auth.uid
+        && (!('ownerId' in resource.data) || resource.data.ownerId == request.auth.uid)
         && isValidLensInventoryRoot(request.resource.data, userId)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['saleMode', 'lowThresholds', 'sheetOrder', 'updatedAt'])
-        && request.resource.data.ownerId == resource.data.ownerId
-        && request.resource.data.createdAt == resource.data.createdAt;
+        && (!('ownerId' in resource.data) || request.resource.data.ownerId == resource.data.ownerId)
+        && (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt);
 
       match /sheets/{sheetId} {
         allow get: if isShopAdmin()
@@ -753,18 +756,21 @@ service cloud.firestore {
           && isValidId(userId) && userId == request.auth.uid
           && isValidId(sheetId) && sheetId.size() <= 64
           && isValidLensSheet(request.resource.data, userId, sheetId)
+          && ('sheetId' in request.resource.data)
+          && request.resource.data.sheetId == sheetId
+          && ('createdAt' in request.resource.data)
           && request.resource.data.createdAt == request.time
           && existsAfter(/databases/$(database)/documents/inventories/$(userId))
           && getAfter(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == request.auth.uid;
         allow update: if isShopAdmin()
           && isValidId(userId) && userId == request.auth.uid
           && isValidId(sheetId) && sheetId.size() <= 64
-          && resource.data.ownerId == request.auth.uid
+          && (!('ownerId' in resource.data) || resource.data.ownerId == request.auth.uid)
           && isValidLensSheet(request.resource.data, userId, sheetId)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'rows', 'cols', 'quantities', 'updatedAt'])
-          && request.resource.data.ownerId == resource.data.ownerId
-          && request.resource.data.sheetId == resource.data.sheetId
-          && request.resource.data.createdAt == resource.data.createdAt
+          && (!('ownerId' in resource.data) || request.resource.data.ownerId == resource.data.ownerId)
+          && (!('sheetId' in resource.data) || request.resource.data.sheetId == resource.data.sheetId)
+          && (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt)
           && exists(/databases/$(database)/documents/inventories/$(userId))
           && get(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == request.auth.uid;
         allow delete: if isShopAdmin()
@@ -789,7 +795,18 @@ service cloud.firestore {
           && isValidLensFinished(request.resource.data, userId)
           && existsAfter(/databases/$(database)/documents/inventories/$(userId))
           && getAfter(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == request.auth.uid;
-        allow update: if false;
+        allow update: if isShopAdmin()
+          && isValidId(userId) && userId == request.auth.uid
+          && isValidId(finishedId)
+          && resource.data.ownerId == request.auth.uid
+          && isValidLensFinished(request.resource.data, userId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['recordedAtMs', 'createdAt'])
+          && request.resource.data.ownerId == resource.data.ownerId
+          && request.resource.data.sheetId == resource.data.sheetId
+          && request.resource.data.sph == resource.data.sph
+          && request.resource.data.cyl == resource.data.cyl
+          && exists(/databases/$(database)/documents/inventories/$(userId))
+          && get(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == request.auth.uid;
         allow delete: if isShopAdmin()
           && isValidId(userId) && userId == request.auth.uid
           && isValidId(finishedId)

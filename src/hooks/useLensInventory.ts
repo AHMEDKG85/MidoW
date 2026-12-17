@@ -100,6 +100,132 @@ function writeCachedInventory(snapshot: LensInventorySnapshot | null): void {
   }
 }
 
+function syncDeltasToLensAppStorage(
+  deltas: Array<{ sheetId: string; sheetName: string; cellKey: string; delta: number }>,
+  updatedSnapshot: LensInventorySnapshot,
+  nowMs: number
+): void {
+  if (typeof window === 'undefined' || deltas.length === 0) return;
+  try {
+    const raw = localStorage.getItem(LENS_APP_STORAGE_KEY);
+    const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : null;
+    const baseSheets: Record<
+      string,
+      { name: string; rows: string[]; cols: string[]; q: Record<string, number> }
+    > = {};
+
+    const existingSheets =
+      parsed?.sheets && typeof parsed.sheets === 'object'
+        ? (parsed.sheets as Record<string, Record<string, unknown>>)
+        : {};
+
+    for (const sheetId of updatedSnapshot.sheetOrder) {
+      const snapSheet = updatedSnapshot.sheets[sheetId];
+      if (!snapSheet) continue;
+      const existing = existingSheets[sheetId];
+      baseSheets[sheetId] = {
+        name: snapSheet.name,
+        rows:
+          Array.isArray(existing?.rows) && existing.rows.length > 0
+            ? (existing.rows as string[])
+            : [...snapSheet.rows],
+        cols:
+          Array.isArray(existing?.cols) && existing.cols.length > 0
+            ? (existing.cols as string[])
+            : [...snapSheet.cols],
+        q: { ...snapSheet.q },
+      };
+    }
+
+    const finishedList: Array<{ id?: string; s: string; r: string; c: string; t: number }> =
+      Array.isArray(parsed?.finished)
+        ? (parsed.finished as Array<{ id?: string; s: string; r: string; c: string; t: number }>)
+            .filter((f) => Boolean(f && typeof f === 'object' && f.s && f.r && f.c))
+            .map((f) => ({ ...f }))
+        : [];
+
+    const salesList: Array<{
+      id?: string;
+      s: string;
+      r: string;
+      c: string;
+      n: number;
+      t: number;
+      kind?: string;
+    }> = Array.isArray(parsed?.sales)
+      ? (
+          parsed.sales as Array<{
+            id?: string;
+            s: string;
+            r: string;
+            c: string;
+            n: number;
+            t: number;
+            kind?: string;
+          }>
+        ).filter((s) => Boolean(s && typeof s === 'object' && s.s && s.r && s.c))
+      : [];
+
+    for (const item of deltas) {
+      const [sph = '', cyl = ''] = item.cellKey.split('|');
+      if (!sph || !cyl) continue;
+      const sheet = baseSheets[item.sheetId];
+      const nextQty = sheet ? Math.floor(Number(sheet.q[item.cellKey]) || 0) : 0;
+
+      const existingFinIdx = finishedList.findIndex(
+        (f) => f.s === item.sheetId && f.r === sph && f.c === cyl
+      );
+      if (nextQty <= 0 && item.delta < 0) {
+        if (existingFinIdx === -1) {
+          finishedList.push({ s: item.sheetId, r: sph, c: cyl, t: nowMs });
+        }
+      } else if (nextQty > 0 && existingFinIdx !== -1) {
+        finishedList.splice(existingFinIdx, 1);
+      }
+
+      const absQty = Math.abs(Math.trunc(item.delta));
+      if (absQty > 0) {
+        salesList.push({
+          id: `sale_${nowMs}_${Math.random().toString(36).slice(2, 8)}`,
+          s: item.sheetId,
+          r: sph,
+          c: cyl,
+          n: absQty,
+          t: nowMs,
+          kind: item.delta < 0 ? 'sale' : 'return',
+        });
+      }
+    }
+
+    const nextAppData = {
+      sheets: baseSheets,
+      sheetOrder: [...updatedSnapshot.sheetOrder],
+      finished: finishedList,
+      sales: salesList,
+      saleMode: typeof parsed?.saleMode === 'boolean' ? parsed.saleMode : true,
+      lowThresholds: { ...updatedSnapshot.lowThresholds },
+      barcodes:
+        parsed?.barcodes && typeof parsed.barcodes === 'object'
+          ? parsed.barcodes
+          : updatedSnapshot.barcodes || {},
+      ...(parsed?.monthlySummaries && typeof parsed.monthlySummaries === 'object'
+        ? { monthlySummaries: parsed.monthlySummaries }
+        : {}),
+      ...(Array.isArray(parsed?.audits) && parsed.audits.length > 0
+        ? { audits: parsed.audits }
+        : {}),
+      _t: nowMs,
+    };
+
+    localStorage.setItem(LENS_APP_STORAGE_KEY, JSON.stringify(nextAppData));
+    window.dispatchEvent(
+      new CustomEvent('mido-lens-app-external-sync', { detail: nextAppData })
+    );
+  } catch {
+    // ignore storage/dispatch errors
+  }
+}
+
 function readLensOrdersState(): LensOrdersState {
   try {
     const raw = localStorage.getItem(LENS_ORDERS_STORAGE_KEY);
@@ -381,7 +507,7 @@ export function useLensInventory(shopUser: User | null = null) {
   const syncOrderLensDeductions = useCallback(
     async (
       customer: CustomerRecord,
-      options?: { strictStockCheck?: boolean }
+      options?: { strictStockCheck?: boolean; requirePreferredSheetMatch?: boolean }
     ): Promise<{
       deductedCount: number;
       restoredCount: number;
@@ -401,6 +527,7 @@ export function useLensInventory(shopUser: User | null = null) {
           inventory: currentInv,
           previousLedgerEntry: previousLedger,
           strictStockCheck: options?.strictStockCheck ?? true,
+          requirePreferredSheetMatch: options?.requirePreferredSheetMatch ?? false,
           ownerId: activeShopUser?.uid,
           nowMs,
         });
@@ -422,13 +549,30 @@ export function useLensInventory(shopUser: User | null = null) {
         let updatedInv = currentInv;
         if (plan.netDeltas.length > 0 && currentInv) {
           const activeLensUser = lensUserRef.current;
-          if (currentInv.source === 'cloud' && activeLensUser && activeLensUser.emailVerified) {
-            await commitLensCellDeltasTx(activeLensUser.uid, plan.netDeltas);
+          if (
+            currentInv.source === 'cloud' &&
+            activeLensUser &&
+            activeLensUser.emailVerified &&
+            !isFirestoreQuotaCooldownActive()
+          ) {
+            try {
+              await commitLensCellDeltasTx(activeLensUser.uid, plan.netDeltas);
+            } catch (err) {
+              if (isFirestoreQuotaError(err)) {
+                markFirestoreQuotaExceeded();
+                setSyncError('تم خصم العدسات محلياً لأن الحصة اليومية للسحابة ممتلئة مؤقتاً.');
+              } else if (isFirestoreUnavailableError(err)) {
+                setSyncError('تم خصم العدسات محلياً لأن الاتصال بالسحابة متوقف مؤقتاً.');
+              } else {
+                throw err;
+              }
+            }
           }
           updatedInv = applyLensCellDeltasToSnapshot(currentInv, plan.netDeltas, nowMs);
           inventoryRef.current = updatedInv;
           setInventory(updatedInv);
           writeCachedInventory(updatedInv);
+          syncDeltasToLensAppStorage(plan.netDeltas, updatedInv, nowMs);
         }
 
         const nextLedgerEntry: LensOrderLedgerEntry | null =
@@ -543,13 +687,30 @@ export function useLensInventory(shopUser: User | null = null) {
         let updatedInv = currentInv;
         if (deltas.length > 0 && currentInv) {
           const activeLensUser = lensUserRef.current;
-          if (currentInv.source === 'cloud' && activeLensUser && activeLensUser.emailVerified) {
-            await commitLensCellDeltasTx(activeLensUser.uid, deltas);
+          if (
+            currentInv.source === 'cloud' &&
+            activeLensUser &&
+            activeLensUser.emailVerified &&
+            !isFirestoreQuotaCooldownActive()
+          ) {
+            try {
+              await commitLensCellDeltasTx(activeLensUser.uid, deltas);
+            } catch (err) {
+              if (isFirestoreQuotaError(err)) {
+                markFirestoreQuotaExceeded();
+                setSyncError('تم استعادة رصيد العدسات محلياً لأن الحصة اليومية للسحابة ممتلئة مؤقتاً.');
+              } else if (isFirestoreUnavailableError(err)) {
+                setSyncError('تم استعادة رصيد العدسات محلياً لأن الاتصال بالسحابة متوقف مؤقتاً.');
+              } else {
+                throw err;
+              }
+            }
           }
           updatedInv = applyLensCellDeltasToSnapshot(currentInv, deltas, nowMs);
           inventoryRef.current = updatedInv;
           setInventory(updatedInv);
           writeCachedInventory(updatedInv);
+          syncDeltasToLensAppStorage(deltas, updatedInv, nowMs);
         }
 
         if (activeShopUser && activeShopUser.emailVerified && prevLedger) {

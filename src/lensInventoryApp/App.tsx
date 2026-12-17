@@ -228,6 +228,19 @@ export function LensInventoryPage({
     return () => window.clearTimeout(timer);
   }, [data, persistLocalInventory]);
 
+  // Apply external lens stock deductions/restorations performed when saving or cancelling customers
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleExternalSync = (evt: Event) => {
+      const detail = (evt as CustomEvent<InventoryData | undefined>).detail;
+      if (!detail || typeof detail !== 'object' || !detail.sheets) return;
+      if ((detail._t || 0) <= (dataRef.current._t || 0)) return;
+      dispatch({ type: 'REPLACE_DATA', nextData: detail });
+    };
+    window.addEventListener('mido-lens-app-external-sync', handleExternalSync);
+    return () => window.removeEventListener('mido-lens-app-external-sync', handleExternalSync);
+  }, []);
+
   useEffect(() => {
     const handleBeforeUnload = () => {
       persistLocalInventory(dataRef.current);
@@ -469,6 +482,7 @@ export function LensInventoryPage({
             fx.delta,
             fx.isDelta,
             fx.outcome,
+            fx.nextSheet,
           );
         case 'undo':
           return syncUndoMutation(
@@ -481,6 +495,7 @@ export function LensInventoryPage({
             fx.saleIdToDelete,
             fx.finishedIdToDelete,
             fx.finishedToRestore,
+            fx.nextSheet,
           );
         case 'saleMode':
           return syncSaleMode(uid, fx.saleMode);
@@ -515,6 +530,7 @@ export function LensInventoryPage({
             fx.cyl,
             fx.newQty,
             fx.finishedId,
+            fx.nextSheet,
           );
         case 'dropFinished':
           return syncDropFinished(uid, fx.finishedId);

@@ -40,7 +40,13 @@ import {
   resolveCustomerTrackingUrl,
 } from '../utils/optics';
 import { formatFamilyRelationshipLabel, hasRxTupleValues } from '../utils/family';
-import { formatMissingLensOrderSummary, LensMissingOrder } from '../utils/lensOrders';
+import {
+  formatMissingLensOrderSummary,
+  getDeductedLensesCount,
+  hasActiveDeductedLenses,
+  LensMissingOrder,
+  LensOrderLedgerEntry,
+} from '../utils/lensOrders';
 import { deriveTrackingCode, sanitizeTrackingPin } from '../utils/trackingSync';
 import { deriveCustomerReferralCode, renderReferralInviteWhatsApp } from '../utils/shopFeatures';
 import { EyeLensStatusBadge } from './EyeLensStatusBadge';
@@ -49,10 +55,12 @@ interface OrderDetailModalProps {
   customer: CustomerRecord | null;
   settings: ShopSettings;
   lensInventory: LensInventorySnapshot | null;
+  lensLedger?: LensOrderLedgerEntry | null;
   lensMissingOrders?: LensMissingOrder[];
   families?: FamilyGroup[];
   saleLink?: InvSaleLink;
   onClose: () => void;
+  onReturnLensesToStock?: (customerId: string) => void | Promise<void>;
   onSetStage: (customerId: string, stage: number) => void;
   onMarkDelivered: (customerId: string) => void | Promise<boolean | void>;
   isDelivering?: boolean;
@@ -68,10 +76,12 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
   customer: customerProp,
   settings,
   lensInventory,
+  lensLedger = null,
   lensMissingOrders = [],
   families = [],
   saleLink,
   onClose,
+  onReturnLensesToStock,
   onSetStage,
   onMarkDelivered,
   isDelivering = false,
@@ -84,6 +94,8 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
 }) => {
   const qrCanvasRef = useRef<HTMLCanvasElement>(null);
   const [confirmCancelSale, setConfirmCancelSale] = useState(false);
+  const [confirmReturnLenses, setConfirmReturnLenses] = useState(false);
+  const [isReturningLenses, setIsReturningLenses] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
   const lastCustomerRef = useRef<CustomerRecord | null>(null);
   const prevCustomerIdRef = useRef<string | null>(null);
@@ -110,6 +122,8 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
 
   useEffect(() => {
     setConfirmCancelSale(false);
+    setConfirmReturnLenses(false);
+    setIsReturningLenses(false);
   }, [activeCustomer?.id]);
 
   const handleRequestClose = useCallback(() => {
@@ -650,6 +664,61 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
                     compact
                   />
                 </div>
+              )}
+            </div>
+          )}
+
+          {hasActiveDeductedLenses(lensLedger) && onReturnLensesToStock && (
+            <div className="rounded-2xl border border-amber-300 dark:border-amber-700 bg-amber-50/90 dark:bg-amber-950/35 p-3 space-y-2 text-xs">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="font-extrabold text-amber-900 dark:text-amber-200 inline-flex items-center gap-1.5">
+                  <RotateCcw className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                  <span>
+                    مخزون العدسات: تم خصم {getDeductedLensesCount(lensLedger)} عدسة من الاستوك
+                  </span>
+                </span>
+              </div>
+              {confirmReturnLenses ? (
+                <div className="flex items-center gap-2 pt-0.5">
+                  <button
+                    type="button"
+                    disabled={isReturningLenses}
+                    onClick={async () => {
+                      if (isReturningLenses) return;
+                      setIsReturningLenses(true);
+                      try {
+                        await onReturnLensesToStock(customer.id);
+                        setConfirmReturnLenses(false);
+                      } finally {
+                        setIsReturningLenses(false);
+                      }
+                    }}
+                    className="flex-1 min-h-[38px] px-3 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>
+                      {isReturningLenses
+                        ? 'جاري إرجاع العدسات...'
+                        : 'تأكيد إرجاع العدسات للاستوك'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmReturnLenses(false)}
+                    className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] text-xs font-semibold cursor-pointer"
+                  >
+                    تراجع
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmReturnLenses(true)}
+                  className="min-h-[38px] px-3 rounded-xl border border-amber-300 dark:border-amber-700 bg-white dark:bg-[#15232f] text-amber-800 dark:text-amber-300 hover:border-amber-500 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>إرجاع العدسات للاستوك</span>
+                </button>
               )}
             </div>
           )}

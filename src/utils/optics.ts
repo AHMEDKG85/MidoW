@@ -1262,7 +1262,7 @@ function normalizeLensCategoryMatchKey(value: string): string {
     .replace(/[\s.\-_()/\\+]+/g, '');
 }
 
-function doesSheetMatchPreferredLens(
+export function doesSheetMatchPreferredLens(
   sheetId: string,
   sheetName: string,
   preferredLensName: string
@@ -1278,6 +1278,17 @@ function doesSheetMatchPreferredLens(
     return true;
   }
   return false;
+}
+
+export function hasMatchingLensSheetInSnapshot(
+  inventory: LensInventorySnapshot | null,
+  preferredLensName: string
+): boolean {
+  if (!inventory || !preferredLensName.trim()) return false;
+  return inventory.sheetOrder.some((id) => {
+    const sheet = inventory.sheets[id];
+    return Boolean(sheet && doesSheetMatchPreferredLens(id, sheet.name, preferredLensName));
+  });
 }
 
 export function detectSheetPolarity(sheetId: string, sheetName: string): LensSheetPolarity {

@@ -4,8 +4,13 @@ import {
   InvoiceGlassesItem,
   LensInventorySnapshot,
   LensSheet,
+  ORDER_READY_STAGE,
 } from '../types/optics';
-import { checkEyeLensAvailability } from './optics';
+import {
+  checkEyeLensAvailability,
+  hasMatchingLensSheetInSnapshot,
+  normalizeCustomerStageValue,
+} from './optics';
 
 export const MIDO_LENS_GITHUB_URL = 'https://github.com/AHMEDKG85/lens-inventory.git';
 
@@ -174,7 +179,9 @@ export function extractCustomerLensRequirements(
 
   const reqs: LensEyeRequirement[] = [];
   items.forEach((item, glassesIndex) => {
-    const preferredLensName = String(item.lens || customer.lens || '').trim();
+    const preferredLensName = String(
+      item.lens || (items.length === 1 ? customer.lens : '') || ''
+    ).trim();
     const isReadingOnly = item.usageType === 'reading';
     const primaryRole: LensEyeUsageRole = isReadingOnly ? 'reading' : 'distance';
     const unitsPerEye = Math.max(1, Math.trunc(Number(item.invQty) || 1));
@@ -272,11 +279,52 @@ function makeMissingOrderId(customerId: string, reqKey: string): string {
   return `lmo_${customerId}_${reqKey.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
 }
 
+export function hasActiveDeductedLenses(
+  ledgerEntry?: LensOrderLedgerEntry | null
+): boolean {
+  if (!ledgerEntry || ledgerEntry.state === 'restored') return false;
+  return (
+    Array.isArray(ledgerEntry.allocations) &&
+    ledgerEntry.allocations.some((item) => Math.floor(Number(item.qty) || 0) > 0)
+  );
+}
+
+export function getDeductedLensesCount(
+  ledgerEntry?: LensOrderLedgerEntry | null
+): number {
+  if (!hasActiveDeductedLenses(ledgerEntry)) return 0;
+  return (ledgerEntry?.allocations || []).reduce(
+    (sum, item) => sum + Math.max(0, Math.floor(Number(item.qty) || 0)),
+    0
+  );
+}
+
+export function shouldSyncOrderLensDeductions(params: {
+  status: number;
+  delivered?: boolean;
+  isNewCustomer?: boolean;
+  stageJustBecameReady?: boolean;
+  hasExistingLensLedger: boolean;
+}): boolean {
+  const isReadyOrDelivered =
+    normalizeCustomerStageValue(params.status) === ORDER_READY_STAGE ||
+    Boolean(params.delivered);
+  if (!isReadyOrDelivered) {
+    return false;
+  }
+  return Boolean(
+    params.hasExistingLensLedger ||
+      params.stageJustBecameReady ||
+      params.isNewCustomer
+  );
+}
+
 export function evaluateAndPlanCustomerLensDeduction(params: {
   customer: CustomerRecord;
   inventory: LensInventorySnapshot | null;
   previousLedgerEntry?: LensOrderLedgerEntry | null;
   strictStockCheck?: boolean;
+  requirePreferredSheetMatch?: boolean;
   ownerId?: string;
   nowMs?: number;
 }): LensDeductionPlan {
@@ -285,6 +333,7 @@ export function evaluateAndPlanCustomerLensDeduction(params: {
     inventory,
     previousLedgerEntry = null,
     strictStockCheck = false,
+    requirePreferredSheetMatch = false,
     ownerId,
     nowMs = Date.now(),
   } = params;
@@ -347,6 +396,13 @@ export function evaluateAndPlanCustomerLensDeduction(params: {
   const shortages: LensShortageItem[] = [];
 
   for (const req of requirements) {
+    if (
+      requirePreferredSheetMatch &&
+      !hasMatchingLensSheetInSnapshot(workingInventory, req.preferredLensName)
+    ) {
+      continue;
+    }
+
     const reqQty = Math.max(1, Math.trunc(Number(req.qty) || 1));
     const availability = checkEyeLensAvailability(
       req.eye,

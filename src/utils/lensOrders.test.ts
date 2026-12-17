@@ -6,7 +6,10 @@ import {
   buildRestoreLensDeltas,
   evaluateAndPlanCustomerLensDeduction,
   formatMissingLensOrderSummary,
+  getDeductedLensesCount,
+  hasActiveDeductedLenses,
   mergeMissingLensOrdersForCustomer,
+  shouldSyncOrderLensDeductions,
 } from './lensOrders';
 import { parseLensInventoryBackupJson } from './optics';
 
@@ -211,4 +214,186 @@ test('re-evaluating edited delivered order calculates net delta accurately and c
     3000
   );
   assert.equal(reEvaluatedSameMissing[0].status, 'ordered');
+});
+
+test('requirePreferredSheetMatch: B.N deducts from B-N stock, non-B.N is ignored, editing restores B-N, and re-sync does not double deduct', () => {
+  const snapshot = makeLensSnapshot();
+
+  // 1) Customer with B.N deducts matching minus & plus B-N sheets
+  const bnCustomer = makeCustomer({
+    id: 'cust_bn_1',
+    lens: 'B.N',
+    r: ['-1.25', '-0.50', '90'], // minus_bn has 2
+    l: ['+1.50', '+0.50', '90'], // plus_bn has 1
+  });
+  const planBn = evaluateAndPlanCustomerLensDeduction({
+    customer: bnCustomer,
+    inventory: snapshot,
+    strictStockCheck: false,
+    requirePreferredSheetMatch: true,
+    nowMs: 1000,
+  });
+  assert.equal(planBn.deductedCount, 2);
+  assert.deepEqual(
+    planBn.netDeltas.sort((a, b) => a.sheetId.localeCompare(b.sheetId)),
+    [
+      { sheetId: 'minus_bn', sheetName: '(-) B-N', cellKey: '1.25|0.50', delta: -1 },
+      { sheetId: 'plus_bn', sheetName: '(+) B-N', cellKey: '1.50|0.50', delta: -1 },
+    ]
+  );
+
+  const afterBn = applyLensCellDeltasToSnapshot(snapshot, planBn.netDeltas);
+  assert.equal(afterBn.sheets.minus_bn.q['1.25|0.50'], 1);
+  assert.equal(afterBn.sheets.plus_bn.q['1.50|0.50'], undefined);
+
+  // 2) Re-evaluating same customer (e.g. on delivery) produces 0 netDeltas (no double deduction)
+  const resyncSame = evaluateAndPlanCustomerLensDeduction({
+    customer: bnCustomer,
+    inventory: afterBn,
+    previousLedgerEntry: {
+      customerId: bnCustomer.id,
+      allocations: planBn.allocations,
+      updatedAtMs: 1000,
+    },
+    strictStockCheck: false,
+    requirePreferredSheetMatch: true,
+    nowMs: 1500,
+  });
+  assert.equal(resyncSame.netDeltas.length, 0);
+  assert.equal(resyncSame.deductedCount, 2);
+
+  // 3) Changing customer lens type away from B.N restores B-N stock cleanly
+  const changedToBlueCut = makeCustomer({
+    ...bnCustomer,
+    lens: 'Blue Cut',
+  });
+  const planChanged = evaluateAndPlanCustomerLensDeduction({
+    customer: changedToBlueCut,
+    inventory: afterBn,
+    previousLedgerEntry: {
+      customerId: bnCustomer.id,
+      allocations: planBn.allocations,
+      updatedAtMs: 1000,
+    },
+    strictStockCheck: false,
+    requirePreferredSheetMatch: true,
+    nowMs: 2000,
+  });
+  assert.equal(planChanged.deductedCount, 0);
+  assert.equal(planChanged.restoredCount, 2);
+  assert.equal(planChanged.missingOrders.length, 0);
+  const restoredSnap = applyLensCellDeltasToSnapshot(afterBn, planChanged.netDeltas);
+  assert.equal(restoredSnap.sheets.minus_bn.q['1.25|0.50'], 2);
+  assert.equal(restoredSnap.sheets.plus_bn.q['1.50|0.50'], 1);
+
+  // 4) New customer with non-matching lens type ('Blue Cut') or empty '' does NOT touch B-N stock
+  const newBlueCut = makeCustomer({
+    id: 'cust_blue_2',
+    lens: 'Blue Cut',
+    r: ['-1.25', '-0.50', '90'],
+    l: ['-2.00', '-', '-'],
+  });
+  const planIgnored = evaluateAndPlanCustomerLensDeduction({
+    customer: newBlueCut,
+    inventory: snapshot,
+    strictStockCheck: false,
+    requirePreferredSheetMatch: true,
+  });
+  assert.equal(planIgnored.deductedCount, 0);
+  assert.equal(planIgnored.netDeltas.length, 0);
+  assert.equal(planIgnored.missingOrders.length, 0);
+});
+
+test('shouldSyncOrderLensDeductions deducts ONLY when status is ready (4) or delivered and skips stage 0 & prior customers', () => {
+  // New customer added at stage 0 (تم استلام الطلب): must NOT deduct lenses yet
+  assert.equal(
+    shouldSyncOrderLensDeductions({
+      status: 0,
+      delivered: false,
+      isNewCustomer: true,
+      hasExistingLensLedger: false,
+    }),
+    false
+  );
+
+  // Moving order to "النظارة جاهزة للاستلام" (stage 4): deducts lenses
+  assert.equal(
+    shouldSyncOrderLensDeductions({
+      status: 4,
+      delivered: false,
+      stageJustBecameReady: true,
+      hasExistingLensLedger: false,
+    }),
+    true
+  );
+
+  // New customer created with completeImmediately (status 4 + delivered): deducts lenses
+  assert.equal(
+    shouldSyncOrderLensDeductions({
+      status: 4,
+      delivered: true,
+      isNewCustomer: true,
+      hasExistingLensLedger: false,
+    }),
+    true
+  );
+
+  // Previously registered customer edited without stage transition or existing ledger: skipped
+  assert.equal(
+    shouldSyncOrderLensDeductions({
+      status: 4,
+      delivered: true,
+      isNewCustomer: false,
+      stageJustBecameReady: false,
+      hasExistingLensLedger: false,
+    }),
+    false
+  );
+
+  // Existing deducted order at stage 4 edited: reconciles
+  assert.equal(
+    shouldSyncOrderLensDeductions({
+      status: 4,
+      delivered: false,
+      isNewCustomer: false,
+      hasExistingLensLedger: true,
+    }),
+    true
+  );
+
+  // Returned to stage 0 (with or without ledger): does NOT re-deduct
+  assert.equal(
+    shouldSyncOrderLensDeductions({
+      status: 0,
+      delivered: false,
+      isNewCustomer: false,
+      hasExistingLensLedger: true,
+    }),
+    false
+  );
+});
+
+test('hasActiveDeductedLenses and getDeductedLensesCount reflect active vs restored ledger state', () => {
+  assert.equal(hasActiveDeductedLenses(null), false);
+  assert.equal(getDeductedLensesCount(null), 0);
+
+  const activeLedger = {
+    customerId: 'cust_bn',
+    state: 'deducted' as const,
+    allocations: [
+      { sheetId: 'minus_bn', sheetName: '(-) B-N', cellKey: '1.25|0.50', qty: 2 },
+    ],
+    updatedAtMs: 1000,
+  };
+  assert.equal(hasActiveDeductedLenses(activeLedger), true);
+  assert.equal(getDeductedLensesCount(activeLedger), 2);
+
+  assert.equal(
+    hasActiveDeductedLenses({ ...activeLedger, state: 'restored', allocations: [] }),
+    false
+  );
+  assert.equal(
+    getDeductedLensesCount({ ...activeLedger, state: 'restored', allocations: [] }),
+    0
+  );
 });

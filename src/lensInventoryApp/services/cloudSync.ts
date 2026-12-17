@@ -597,6 +597,7 @@ export async function subscribeToCloudInventory(
     },
   );
 
+  let seededMissingCoreSheets = false;
   const sheetsPath = `inventories/${uid}/sheets`;
   unsubSheets = onSnapshot(
     query(collection(db, 'inventories', uid, 'sheets'), where('ownerId', '==', uid), limit(MAX_SHEETS)),
@@ -607,6 +608,51 @@ export async function subscribeToCloudInventory(
       emitMetadata();
       gotSheets = true;
       const defaults = createDefaultSheets();
+
+      if (!snap.metadata.fromCache && !seededMissingCoreSheets) {
+        const serverIds = new Set(snap.docs.map((d) => d.id));
+        const missingCoreIds = SHEET_IDS.filter((coreId) => !serverIds.has(coreId));
+        if (missingCoreIds.length > 0) {
+          seededMissingCoreSheets = true;
+          void (async () => {
+            try {
+              const rootSnap = await getDoc(rootRef);
+              const seedBatch = writeBatch(db);
+              if (!rootSnap.exists()) {
+                const orderedIds = getOrderedSheetIds(localDataSnapshot).slice(0, MAX_SHEETS);
+                seedBatch.set(rootRef, {
+                  ownerId: uid,
+                  saleMode: Boolean(localDataSnapshot.saleMode),
+                  lowThresholds: sanitizeLowThresholds(localDataSnapshot.lowThresholds, orderedIds),
+                  sheetOrder: orderedIds,
+                  createdAt: serverTimestamp(),
+                  updatedAt: serverTimestamp(),
+                });
+              }
+              for (const coreId of missingCoreIds) {
+                const seedSheet = localDataSnapshot.sheets[coreId] || defaults[coreId];
+                if (!seedSheet) continue;
+                seedBatch.set(doc(db, 'inventories', uid, 'sheets', coreId), {
+                  ownerId: uid,
+                  sheetId: coreId,
+                  name: seedSheet.name.slice(0, 40) || coreId,
+                  rows: seedSheet.rows.slice(0, 100),
+                  cols: seedSheet.cols.slice(0, 100),
+                  quantities: sanitizeQuantitiesMap(seedSheet.q),
+                  createdAt: serverTimestamp(),
+                  updatedAt: serverTimestamp(),
+                });
+              }
+              await seedBatch.commit();
+            } catch (seedErr) {
+              if (!isOfflineOrNetworkError(seedErr) && !isFirestoreQuotaError(seedErr)) {
+                console.warn('Auto-seed missing core sheets skipped:', seedErr);
+              }
+            }
+          })();
+        }
+      }
+
       callbacks.onData((prev) => {
         const nextSheets: Record<SheetId, LensSheet> = {};
         for (const coreId of SHEET_IDS) {
@@ -909,6 +955,99 @@ export async function syncDeleteCustomSheet(
   }
 }
 
+function buildFallbackSheet(sheetId: SheetId, sheetSnapshot?: LensSheet): LensSheet {
+  if (sheetSnapshot) return sheetSnapshot;
+  const defaults = createDefaultSheets();
+  return (
+    defaults[sheetId] || {
+      name: sheetId,
+      rows: ['plano'],
+      cols: ['plano'],
+      q: {},
+    }
+  );
+}
+
+async function ensureRootAndSheetExistIfMissing(
+  uid: string,
+  sheetId: SheetId,
+  sheetSnapshot?: LensSheet,
+): Promise<boolean> {
+  const rootRef = doc(db, 'inventories', uid);
+  const sheetRef = doc(db, 'inventories', uid, 'sheets', sheetId);
+  const [rootSnap, sheetSnap] = await Promise.all([getDoc(rootRef), getDoc(sheetRef)]);
+  if (rootSnap.exists() && sheetSnap.exists()) {
+    return false;
+  }
+
+  const batch = writeBatch(db);
+  if (!rootSnap.exists()) {
+    const base = createInitialInventory();
+    const order = base.sheetOrder.includes(sheetId) ? base.sheetOrder : [...base.sheetOrder, sheetId];
+    batch.set(rootRef, {
+      ownerId: uid,
+      saleMode: base.saleMode,
+      lowThresholds: sanitizeLowThresholds(base.lowThresholds, order),
+      sheetOrder: order,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+  if (!sheetSnap.exists()) {
+    const sheet = buildFallbackSheet(sheetId, sheetSnapshot);
+    batch.set(sheetRef, {
+      ownerId: uid,
+      sheetId,
+      name: sheet.name.slice(0, 40) || sheetId,
+      rows: sheet.rows.slice(0, 100),
+      cols: sheet.cols.slice(0, 100),
+      quantities: sanitizeQuantitiesMap(sheet.q),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+  await batch.commit();
+  return true;
+}
+
+function appendOutcomeSideEffectsToBatch(
+  batch: ReturnType<typeof writeBatch>,
+  uid: string,
+  outcome: QuantityChangeOutcome,
+): void {
+  if (outcome.saleAdded) {
+    const s = outcome.saleAdded;
+    const saleId = s.id || makeSafeId('sale');
+    batch.set(doc(db, 'inventories', uid, 'sales', saleId), {
+      ownerId: uid,
+      sheetId: s.s,
+      sph: s.r.slice(0, 20),
+      cyl: s.c.slice(0, 20),
+      qty: Math.max(1, Math.min(100000, Math.floor(s.n))),
+      kind: s.kind ?? 'sale',
+      recordedAtMs: s.t,
+      createdAt: serverTimestamp(),
+    });
+  }
+
+  if (outcome.finishedAdded) {
+    const f = outcome.finishedAdded;
+    const fId = finishedDocId(f.s, f.r, f.c);
+    batch.set(doc(db, 'inventories', uid, 'finished', fId), {
+      ownerId: uid,
+      sheetId: f.s,
+      sph: f.r.slice(0, 20),
+      cyl: f.c.slice(0, 20),
+      recordedAtMs: f.t,
+      createdAt: serverTimestamp(),
+    });
+  }
+
+  if (outcome.finishedRemovedId) {
+    batch.delete(doc(db, 'inventories', uid, 'finished', outcome.finishedRemovedId));
+  }
+}
+
 export async function syncQuantityMutation(
   uid: string,
   sheetId: SheetId,
@@ -918,9 +1057,10 @@ export async function syncQuantityMutation(
   delta: number,
   isDelta: boolean,
   outcome: QuantityChangeOutcome,
+  sheetSnapshot?: LensSheet,
 ): Promise<void> {
   const path = `inventories/${uid}/sheets/${sheetId}`;
-  try {
+  const runBatchUpdate = async () => {
     const batch = writeBatch(db);
     const sheetRef = doc(db, 'inventories', uid, 'sheets', sheetId);
     const key = cellKey(sph, cyl);
@@ -959,39 +1099,29 @@ export async function syncQuantityMutation(
       );
     }
 
-    if (outcome.saleAdded) {
-      const s = outcome.saleAdded;
-      const saleId = s.id || makeSafeId('sale');
-      batch.set(doc(db, 'inventories', uid, 'sales', saleId), {
-        ownerId: uid,
-        sheetId: s.s,
-        sph: s.r.slice(0, 20),
-        cyl: s.c.slice(0, 20),
-        qty: Math.max(1, Math.min(100000, Math.floor(s.n))),
-        kind: s.kind ?? 'sale',
-        recordedAtMs: s.t,
-        createdAt: serverTimestamp(),
-      });
-    }
-
-    if (outcome.finishedAdded) {
-      const f = outcome.finishedAdded;
-      const fId = finishedDocId(f.s, f.r, f.c);
-      batch.set(doc(db, 'inventories', uid, 'finished', fId), {
-        ownerId: uid,
-        sheetId: f.s,
-        sph: f.r.slice(0, 20),
-        cyl: f.c.slice(0, 20),
-        recordedAtMs: f.t,
-        createdAt: serverTimestamp(),
-      });
-    }
-
-    if (outcome.finishedRemovedId) {
-      batch.delete(doc(db, 'inventories', uid, 'finished', outcome.finishedRemovedId));
-    }
-
+    appendOutcomeSideEffectsToBatch(batch, uid, outcome);
     await batch.commit();
+  };
+
+  try {
+    try {
+      await runBatchUpdate();
+    } catch (firstError) {
+      if (isOfflineOrNetworkError(firstError) || isFirestoreQuotaError(firstError)) {
+        throw firstError;
+      }
+      const healed = await ensureRootAndSheetExistIfMissing(uid, sheetId, sheetSnapshot);
+      if (!healed) {
+        throw firstError;
+      }
+      if (sheetSnapshot) {
+        const sideBatch = writeBatch(db);
+        appendOutcomeSideEffectsToBatch(sideBatch, uid, outcome);
+        await sideBatch.commit();
+      } else {
+        await runBatchUpdate();
+      }
+    }
   } catch (error) {
     throwCloudError(error, OperationType.WRITE, path);
   }
@@ -1007,9 +1137,34 @@ export async function syncUndoMutation(
   saleIdToDelete: string | null,
   finishedIdToDelete: string | null,
   finishedToRestore: FinishedLens | null,
+  sheetSnapshot?: LensSheet,
 ): Promise<void> {
   const path = `inventories/${uid}/sheets/${sheetId}`;
-  try {
+  const appendUndoSideEffects = (batch: ReturnType<typeof writeBatch>) => {
+    if (saleIdToDelete) {
+      batch.delete(doc(db, 'inventories', uid, 'sales', saleIdToDelete));
+    }
+
+    if (finishedIdToDelete) {
+      batch.delete(doc(db, 'inventories', uid, 'finished', finishedIdToDelete));
+    }
+
+    if (finishedToRestore) {
+      const fId =
+        finishedToRestore.id ||
+        finishedDocId(finishedToRestore.s, finishedToRestore.r, finishedToRestore.c);
+      batch.set(doc(db, 'inventories', uid, 'finished', fId), {
+        ownerId: uid,
+        sheetId: finishedToRestore.s,
+        sph: finishedToRestore.r.slice(0, 20),
+        cyl: finishedToRestore.c.slice(0, 20),
+        recordedAtMs: finishedToRestore.t,
+        createdAt: serverTimestamp(),
+      });
+    }
+  };
+
+  const runBatchUndo = async () => {
     const batch = writeBatch(db);
     const sheetRef = doc(db, 'inventories', uid, 'sheets', sheetId);
     const qtyField = new FieldPath('quantities', cellKey(sph, cyl));
@@ -1040,29 +1195,29 @@ export async function syncUndoMutation(
       );
     }
 
-    if (saleIdToDelete) {
-      batch.delete(doc(db, 'inventories', uid, 'sales', saleIdToDelete));
-    }
-
-    if (finishedIdToDelete) {
-      batch.delete(doc(db, 'inventories', uid, 'finished', finishedIdToDelete));
-    }
-
-    if (finishedToRestore) {
-      const fId =
-        finishedToRestore.id ||
-        finishedDocId(finishedToRestore.s, finishedToRestore.r, finishedToRestore.c);
-      batch.set(doc(db, 'inventories', uid, 'finished', fId), {
-        ownerId: uid,
-        sheetId: finishedToRestore.s,
-        sph: finishedToRestore.r.slice(0, 20),
-        cyl: finishedToRestore.c.slice(0, 20),
-        recordedAtMs: finishedToRestore.t,
-        createdAt: serverTimestamp(),
-      });
-    }
-
+    appendUndoSideEffects(batch);
     await batch.commit();
+  };
+
+  try {
+    try {
+      await runBatchUndo();
+    } catch (firstError) {
+      if (isOfflineOrNetworkError(firstError) || isFirestoreQuotaError(firstError)) {
+        throw firstError;
+      }
+      const healed = await ensureRootAndSheetExistIfMissing(uid, sheetId, sheetSnapshot);
+      if (!healed) {
+        throw firstError;
+      }
+      if (sheetSnapshot) {
+        const sideBatch = writeBatch(db);
+        appendUndoSideEffects(sideBatch);
+        await sideBatch.commit();
+      } else {
+        await runBatchUndo();
+      }
+    }
   } catch (error) {
     throwCloudError(error, OperationType.WRITE, path);
   }
@@ -1484,9 +1639,10 @@ export async function syncRestockFinished(
   cyl: string,
   newQty: number,
   finishedId: string,
+  sheetSnapshot?: LensSheet,
 ): Promise<void> {
   const path = `inventories/${uid}/sheets/${sheetId}`;
-  try {
+  const runRestock = async () => {
     const batch = writeBatch(db);
     batch.update(
       doc(db, 'inventories', uid, 'sheets', sheetId),
@@ -1497,6 +1653,25 @@ export async function syncRestockFinished(
     );
     batch.delete(doc(db, 'inventories', uid, 'finished', finishedId));
     await batch.commit();
+  };
+
+  try {
+    try {
+      await runRestock();
+    } catch (firstError) {
+      if (isOfflineOrNetworkError(firstError) || isFirestoreQuotaError(firstError)) {
+        throw firstError;
+      }
+      const healed = await ensureRootAndSheetExistIfMissing(uid, sheetId, sheetSnapshot);
+      if (!healed) {
+        throw firstError;
+      }
+      if (sheetSnapshot) {
+        await deleteDoc(doc(db, 'inventories', uid, 'finished', finishedId));
+      } else {
+        await runRestock();
+      }
+    }
   } catch (error) {
     throwCloudError(error, OperationType.WRITE, path);
   }

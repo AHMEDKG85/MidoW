@@ -7,6 +7,7 @@ import {
   Glasses,
   Plus,
   Printer,
+  RotateCcw,
   Search,
   Send,
   Trash2,
@@ -44,15 +45,22 @@ import {
   normalizeFamilyRelationship,
   resolveInvoiceProfileId,
 } from '../utils/family';
+import {
+  getDeductedLensesCount,
+  hasActiveDeductedLenses,
+  LensOrderLedgerEntry,
+} from '../utils/lensOrders';
 
 interface CustomersPageProps {
   customers: CustomerRecord[];
   customerProfiles?: CustomerProfile[];
   families?: FamilyGroup[];
   saleLinksByCustomerId?: Map<string, InvSaleLink>;
+  lensLedgers?: Record<string, LensOrderLedgerEntry>;
   onAddCustomer: (triggerEl?: HTMLElement | null) => void;
   onEditCustomer: (customer: CustomerRecord) => void;
-  onDeleteCustomer: (id: string) => void;
+  onDeleteCustomer: (id: string) => void | Promise<void>;
+  onReturnLensesToStock?: (customerId: string) => void | Promise<void>;
   onCancelSaleAndDeleteCustomer?: (id: string) => void;
   onChangeStage: (customerId: string, nextStage: number) => void;
   onOpenOrder: (customer: CustomerRecord) => void;
@@ -74,9 +82,11 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
   customerProfiles = [],
   families = [],
   saleLinksByCustomerId,
+  lensLedgers,
   onAddCustomer,
   onEditCustomer,
   onDeleteCustomer,
+  onReturnLensesToStock,
   onCancelSaleAndDeleteCustomer,
   onChangeStage,
   onOpenOrder,
@@ -91,6 +101,8 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
 }) => {
   const [query, setQuery] = useState('');
   const [armedDeleteId, setArmedDeleteId] = useState<string | null>(null);
+  const [armedReturnLensId, setArmedReturnLensId] = useState<string | null>(null);
+  const [returningLensId, setReturningLensId] = useState<string | null>(null);
   const [deductedDeleteChoiceCustomer, setDeductedDeleteChoiceCustomer] =
     useState<CustomerRecord | null>(null);
 
@@ -99,6 +111,23 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
     const timer = window.setTimeout(() => setArmedDeleteId(null), 3200);
     return () => window.clearTimeout(timer);
   }, [armedDeleteId]);
+
+  useEffect(() => {
+    if (!armedReturnLensId) return;
+    const timer = window.setTimeout(() => setArmedReturnLensId(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [armedReturnLensId]);
+
+  const handleConfirmReturnLenses = async (customerId: string) => {
+    if (!onReturnLensesToStock || returningLensId === customerId) return;
+    setReturningLensId(customerId);
+    try {
+      await onReturnLensesToStock(customerId);
+      setArmedReturnLensId(null);
+    } finally {
+      setReturningLensId(null);
+    }
+  };
 
   const profileById = new Map(customerProfiles.map((p) => [p.id, p]));
   const familyById = new Map(families.map((f) => [f.id, f]));
@@ -226,9 +255,8 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
       return;
     }
     if (armedDeleteId === id) {
-      onDeleteCustomer(id);
+      void onDeleteCustomer(id);
       setArmedDeleteId(null);
-      onToast('تم حذف العميل');
     } else {
       setArmedDeleteId(id);
     }
@@ -347,6 +375,11 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
                 {filtered.map((c) => {
                   const rest = calculateRemaining(c.total, c.paid);
                   const isArmed = armedDeleteId === c.id;
+                  const lensLedger = lensLedgers?.[c.id];
+                  const hasDeductedLenses = hasActiveDeductedLenses(lensLedger);
+                  const deductedLensesCount = getDeductedLensesCount(lensLedger);
+                  const isReturnArmed = armedReturnLensId === c.id;
+                  const isReturningLenses = returningLensId === c.id;
                   const { profileId, family, role } = resolveCustomerFamilyMeta(c);
                   const hasReadingRx =
                     hasRxTupleValues(c.readingR) || hasRxTupleValues(c.readingL);
@@ -576,6 +609,43 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
                               <span>{isArmed ? 'تأكيد؟' : 'حذف'}</span>
                             </button>
                           </div>
+                          {hasDeductedLenses && onReturnLensesToStock && (
+                            isReturnArmed ? (
+                              <div className="flex items-center gap-1 w-full">
+                                <button
+                                  type="button"
+                                  disabled={isReturningLenses}
+                                  onClick={() => void handleConfirmReturnLenses(c.id)}
+                                  aria-label={`تأكيد إرجاع العدسات للاستوك للعميل ${c.name}`}
+                                  className="flex-1 min-h-[28px] px-2 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-[10px] font-bold inline-flex items-center justify-center gap-1 shadow-xs cursor-pointer"
+                                >
+                                  <RotateCcw className="w-3 h-3 shrink-0" />
+                                  <span>
+                                    {isReturningLenses
+                                      ? 'جاري الإرجاع...'
+                                      : 'تأكيد إرجاع العدسات للاستوك'}
+                                  </span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setArmedReturnLensId(null)}
+                                  className="min-h-[28px] px-2 rounded-xl border border-slate-200 dark:border-slate-700 text-[10px] font-semibold cursor-pointer"
+                                >
+                                  تراجع
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setArmedReturnLensId(c.id)}
+                                aria-label={`إرجاع العدسات للاستوك للعميل ${c.name}`}
+                                className="w-full min-h-[28px] px-2 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 hover:border-amber-500 text-[10px] font-bold inline-flex items-center justify-center gap-1 shadow-xs transition-all cursor-pointer"
+                              >
+                                <RotateCcw className="w-3 h-3 shrink-0" />
+                                <span>إرجاع العدسات للاستوك ({deductedLensesCount})</span>
+                              </button>
+                            )
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -590,6 +660,11 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
             {filtered.map((c) => {
               const rest = calculateRemaining(c.total, c.paid);
               const isArmed = armedDeleteId === c.id;
+              const lensLedger = lensLedgers?.[c.id];
+              const hasDeductedLenses = hasActiveDeductedLenses(lensLedger);
+              const deductedLensesCount = getDeductedLensesCount(lensLedger);
+              const isReturnArmed = armedReturnLensId === c.id;
+              const isReturningLenses = returningLensId === c.id;
               const { profileId, family, role } = resolveCustomerFamilyMeta(c);
               const hasReadingRx =
                 hasRxTupleValues(c.readingR) || hasRxTupleValues(c.readingL);
@@ -849,6 +924,45 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
                       {isArmed ? 'تأكيد؟' : <Trash2 className="w-4 h-4" />}
                     </button>
                   </div>
+                  {hasDeductedLenses && onReturnLensesToStock && (
+                    <div className="pt-1">
+                      {isReturnArmed ? (
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={isReturningLenses}
+                            onClick={() => void handleConfirmReturnLenses(c.id)}
+                            aria-label={`تأكيد إرجاع العدسات للاستوك للعميل ${c.name}`}
+                            className="flex-1 min-h-[42px] px-3 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
+                          >
+                            <RotateCcw className="w-4 h-4 shrink-0" />
+                            <span>
+                              {isReturningLenses
+                                ? 'جاري إرجاع العدسات...'
+                                : `تأكيد إرجاع العدسات للاستوك (${deductedLensesCount})`}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setArmedReturnLensId(null)}
+                            className="min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold cursor-pointer"
+                          >
+                            تراجع
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setArmedReturnLensId(c.id)}
+                          aria-label={`إرجاع العدسات للاستوك للعميل ${c.name}`}
+                          className="w-full min-h-[40px] px-3 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
+                        >
+                          <RotateCcw className="w-4 h-4 shrink-0" />
+                          <span>إرجاع العدسات للاستوك ({deductedLensesCount})</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </article>
               );
             })}
@@ -872,7 +986,10 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
               حذف العميل: {deductedDeleteChoiceCustomer.name}
             </h3>
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              هذا الطلب تم تسليمه وخصم شمبره من المخزون. حذف سجل العميل وحده لا يسترجع المخزون تلقائياً. اختر الإجراء المطلوب:
+              هذا الطلب تم تسليمه وخصم شمبره من المخزون.
+              {hasActiveDeductedLenses(lensLedgers?.[deductedDeleteChoiceCustomer.id])
+                ? ' سيتم إرجاع العدسات المخصومة للاستوك تلقائياً عند الحذف، ويمكنك اختيار مصير الشمبر:'
+                : ' حذف سجل العميل وحده لا يسترجع الشمبر تلقائياً. اختر الإجراء المطلوب:'}
             </p>
             <div className="space-y-2">
               {onCancelSaleAndDeleteCustomer && (
@@ -890,13 +1007,14 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  onDeleteCustomer(deductedDeleteChoiceCustomer.id);
+                  void onDeleteCustomer(deductedDeleteChoiceCustomer.id);
                   setDeductedDeleteChoiceCustomer(null);
-                  onToast('تم حذف سجل العميل فقط بدون استرجاع المخزون');
                 }}
                 className="w-full min-h-[42px] px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer"
               >
-                حذف سجل العميل فقط (بدون استرجاع المخزون)
+                {hasActiveDeductedLenses(lensLedgers?.[deductedDeleteChoiceCustomer.id])
+                  ? 'حذف العميل وإرجاع العدسات تلقائياً (بدون استرجاع الشمبر)'
+                  : 'حذف سجل العميل فقط (بدون استرجاع المخزون)'}
               </button>
               <button
                 type="button"

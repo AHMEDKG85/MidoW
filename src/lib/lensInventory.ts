@@ -13,8 +13,10 @@ import firebaseConfig from '../../firebase-applet-config.json';
 import {
   auth,
   db,
+  handleFirestoreWriteError,
   isFirestoreQuotaError,
   markFirestoreQuotaExceeded,
+  OperationType,
   signInWithGoogle,
   signOutUser,
 } from './firebase';
@@ -193,72 +195,86 @@ export async function commitLensCellDeltasTx(
   }
   if (groupedBySheet.size === 0) return;
 
-  await runTransaction(lensDb, async (tx) => {
-    const sheetRefs = Array.from(groupedBySheet.keys()).map((sheetId) => ({
-      sheetId,
-      ref: doc(lensDb, 'inventories', uid, 'sheets', sheetId),
-      deltas: groupedBySheet.get(sheetId)!,
-    }));
+  const firstSheetId = Array.from(groupedBySheet.keys())[0];
+  const txPath = `inventories/${uid}/sheets/${firstSheetId}`;
 
-    // Phase 1: All reads first
-    const snaps = await Promise.all(
-      sheetRefs.map(async (entry) => ({
-        ...entry,
-        snap: await tx.get(entry.ref),
-      }))
-    );
+  try {
+    await runTransaction(lensDb, async (tx) => {
+      const sheetRefs = Array.from(groupedBySheet.keys()).map((sheetId) => ({
+        sheetId,
+        ref: doc(lensDb, 'inventories', uid, 'sheets', sheetId),
+        deltas: groupedBySheet.get(sheetId)!,
+      }));
 
-    // Phase 2: Validate & prepare next quantities map (never use dotted paths for decimals)
-    const pendingUpdates: Array<{
-      ref: ReturnType<typeof doc>;
-      nextQuantities: Record<string, number>;
-    }> = [];
+      // Phase 1: All reads first
+      const snaps = await Promise.all(
+        sheetRefs.map(async (entry) => ({
+          ...entry,
+          snap: await tx.get(entry.ref),
+        }))
+      );
 
-    for (const entry of snaps) {
-      if (!entry.snap.exists()) {
-        const hasDeduction = entry.deltas.some((d) => d.delta < 0);
-        if (hasDeduction) {
-          throw new Error(`صفحة العدسات غير موجودة في السحابة (${entry.sheetId})`);
+      // Phase 2: Validate & prepare next quantities map (never use dotted paths for decimals)
+      const pendingUpdates: Array<{
+        ref: ReturnType<typeof doc>;
+        nextQuantities: Record<string, number>;
+      }> = [];
+
+      for (const entry of snaps) {
+        if (!entry.snap.exists()) {
+          const hasDeduction = entry.deltas.some((d) => d.delta < 0);
+          if (hasDeduction) {
+            throw new Error(`صفحة العدسات غير موجودة في السحابة (${entry.sheetId})`);
+          }
+          continue;
         }
-        continue;
+        const data = entry.snap.data() || {};
+        const rawQ =
+          data.quantities && typeof data.quantities === 'object'
+            ? (data.quantities as Record<string, unknown>)
+            : {};
+        const nextQuantities: Record<string, number> = {};
+        for (const [k, v] of Object.entries(rawQ)) {
+          const num = Math.floor(Number(v) || 0);
+          if (num > 0 && k.includes('|')) {
+            nextQuantities[k] = num;
+          }
+        }
+
+        for (const d of entry.deltas) {
+          const current = Math.floor(Number(nextQuantities[d.cellKey]) || 0);
+          const updated = current + Math.trunc(d.delta);
+          if (updated < 0) {
+            throw new Error(
+              `رصيد العدسة (${d.cellKey}) في صفحة ${d.sheetName} غير كافٍ للخصم`
+            );
+          }
+          if (updated > 0) {
+            nextQuantities[d.cellKey] = updated;
+          } else {
+            delete nextQuantities[d.cellKey];
+          }
+        }
+
+        pendingUpdates.push({ ref: entry.ref, nextQuantities });
       }
-      const data = entry.snap.data() || {};
-      const rawQ =
-        data.quantities && typeof data.quantities === 'object'
-          ? (data.quantities as Record<string, unknown>)
-          : {};
-      const nextQuantities: Record<string, number> = {};
-      for (const [k, v] of Object.entries(rawQ)) {
-        const num = Math.floor(Number(v) || 0);
-        if (num > 0 && k.includes('|')) {
-          nextQuantities[k] = num;
-        }
-      }
 
-      for (const d of entry.deltas) {
-        const current = Math.floor(Number(nextQuantities[d.cellKey]) || 0);
-        const updated = current + Math.trunc(d.delta);
-        if (updated < 0) {
-          throw new Error(
-            `رصيد العدسة (${d.cellKey}) في صفحة ${d.sheetName} غير كافٍ للخصم`
-          );
-        }
-        if (updated > 0) {
-          nextQuantities[d.cellKey] = updated;
-        } else {
-          delete nextQuantities[d.cellKey];
-        }
+      // Phase 3: All writes
+      for (const upd of pendingUpdates) {
+        tx.update(upd.ref, {
+          quantities: upd.nextQuantities,
+          updatedAt: serverTimestamp(),
+        });
       }
-
-      pendingUpdates.push({ ref: entry.ref, nextQuantities });
+    });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('صفحة العدسات غير موجودة') ||
+        error.message.includes('غير كافٍ للخصم'))
+    ) {
+      throw error;
     }
-
-    // Phase 3: All writes
-    for (const upd of pendingUpdates) {
-      tx.update(upd.ref, {
-        quantities: upd.nextQuantities,
-        updatedAt: serverTimestamp(),
-      });
-    }
-  });
+    handleFirestoreWriteError(error, OperationType.WRITE, txPath);
+  }
 }

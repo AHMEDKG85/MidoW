@@ -14,6 +14,7 @@ import {
   PackageCheck,
   Printer,
   QrCode,
+  RotateCcw,
   Search,
 } from 'lucide-react';
 import {
@@ -39,6 +40,11 @@ import {
   resolveCustomerTrackingUrl,
 } from '../utils/optics';
 import { EyeLensStatusBadge } from './EyeLensStatusBadge';
+import {
+  getDeductedLensesCount,
+  hasActiveDeductedLenses,
+  LensOrderLedgerEntry,
+} from '../utils/lensOrders';
 
 export interface WhatsAppDispatchItem {
   customer: CustomerRecord;
@@ -60,9 +66,11 @@ interface OrdersWhatsAppPageProps {
   isCloudSignedIn: boolean;
   pendingDispatch: WhatsAppDispatchItem | null;
   lensInventory: LensInventorySnapshot | null;
+  lensLedgers?: Record<string, LensOrderLedgerEntry>;
   onClearDispatch: () => void;
   onAdvanceStage: (customerId: string, nextStage: number) => void;
   onMarkDelivered: (customerId: string) => void | Promise<boolean | void>;
+  onReturnLensesToStock?: (customerId: string) => void | Promise<void>;
   deliveringCustomerIds?: string[];
   onOpenOrderModal: (customer: CustomerRecord) => void;
   onOpenInvoice: (customer: CustomerRecord) => void;
@@ -79,9 +87,11 @@ export const OrdersWhatsAppPage: React.FC<OrdersWhatsAppPageProps> = ({
   isCloudSignedIn,
   pendingDispatch,
   lensInventory,
+  lensLedgers,
   onClearDispatch,
   onAdvanceStage,
   onMarkDelivered,
+  onReturnLensesToStock,
   deliveringCustomerIds = [],
   onOpenOrderModal,
   onOpenInvoice,
@@ -92,7 +102,26 @@ export const OrdersWhatsAppPage: React.FC<OrdersWhatsAppPageProps> = ({
 }) => {
   const [filter, setFilter] = useState<'all' | 'active' | 'ready'>('all');
   const [search, setSearch] = useState('');
+  const [armedReturnLensId, setArmedReturnLensId] = useState<string | null>(null);
+  const [returningLensId, setReturningLensId] = useState<string | null>(null);
   const dispatchCardRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!armedReturnLensId) return;
+    const timer = window.setTimeout(() => setArmedReturnLensId(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [armedReturnLensId]);
+
+  const handleConfirmReturnLenses = async (customerId: string) => {
+    if (!onReturnLensesToStock || returningLensId === customerId) return;
+    setReturningLensId(customerId);
+    try {
+      await onReturnLensesToStock(customerId);
+      setArmedReturnLensId(null);
+    } finally {
+      setReturningLensId(null);
+    }
+  };
 
   useEffect(() => {
     if (pendingDispatch && dispatchCardRef.current) {
@@ -475,6 +504,11 @@ export const OrdersWhatsAppPage: React.FC<OrdersWhatsAppPageProps> = ({
             const urgency = getPickupUrgency(c.pickupDate, c.delivered);
             const isUrgentRed = urgency.level === 'overdue' || urgency.level === 'today';
             const isUrgentAmber = urgency.level === 'soon';
+            const lensLedger = lensLedgers?.[c.id];
+            const hasDeductedLenses = hasActiveDeductedLenses(lensLedger);
+            const deductedLensesCount = getDeductedLensesCount(lensLedger);
+            const isReturnArmed = armedReturnLensId === c.id;
+            const isReturningLenses = returningLensId === c.id;
 
             return (
               <article
@@ -587,6 +621,49 @@ export const OrdersWhatsAppPage: React.FC<OrdersWhatsAppPageProps> = ({
                         preferredLensName={c.lens}
                         compact
                       />
+                    </div>
+                  )}
+
+                  {hasDeductedLenses && onReturnLensesToStock && (
+                    <div className="rounded-xl border border-amber-300 dark:border-amber-700/80 bg-amber-50/90 dark:bg-amber-950/35 p-2.5 flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-amber-900 dark:text-amber-200">
+                        تم خصم {deductedLensesCount} عدسة من الاستوك
+                      </span>
+                      {isReturnArmed ? (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={isReturningLenses}
+                            onClick={() => void handleConfirmReturnLenses(c.id)}
+                            aria-label={`تأكيد إرجاع العدسات للاستوك للعميل ${c.name}`}
+                            className="min-h-[34px] px-2.5 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>
+                              {isReturningLenses
+                                ? 'جاري الإرجاع...'
+                                : 'تأكيد إرجاع العدسات للاستوك'}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setArmedReturnLensId(null)}
+                            className="min-h-[34px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] text-[11px] font-semibold cursor-pointer"
+                          >
+                            تراجع
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setArmedReturnLensId(c.id)}
+                          aria-label={`إرجاع العدسات للاستوك للعميل ${c.name}`}
+                          className="min-h-[34px] px-2.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-[#15232f] text-amber-800 dark:text-amber-300 hover:border-amber-500 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>إرجاع العدسات للاستوك</span>
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>

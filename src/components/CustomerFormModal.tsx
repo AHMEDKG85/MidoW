@@ -1676,15 +1676,38 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                         <input
                           id={idx === 0 ? 'cust-lens' : `cust-lens-${idx}`}
                           enterKeyHint="next"
+                          list="cust-lens-suggestions"
                           value={item.lens}
                           onChange={(e) => updateDraftAt(idx, { lens: e.target.value })}
                           className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-sm focus:outline-none focus:border-[#c9a24b]"
                         />
+                        {idx === 0 && (
+                          <datalist id="cust-lens-suggestions">
+                            <option value="B.N" />
+                            {lensInventory?.sheetOrder.map((sheetId) => {
+                              const sheet = lensInventory.sheets[sheetId];
+                              return sheet ? <option key={sheet.id} value={sheet.name} /> : null;
+                            })}
+                            {lensPriceItems.map((pi) => (
+                              <option key={pi.id} value={pi.name} />
+                            ))}
+                          </datalist>
+                        )}
                         {lensInventory && lensInventory.sheetOrder.some((id) => lensInventory.sheets[id]) && (
                           <select
                             aria-label={`اختيار نوع العدسة من المخزن لنظارة ${idx + 1}`}
-                            value={lensInventory.sheetOrder.some((id) => lensInventory.sheets[id]?.name === item.lens) ? item.lens : ''}
+                            value={
+                              item.lens.trim().toUpperCase() === 'B.N'
+                                ? 'B.N'
+                                : lensInventory.sheetOrder.some((id) => lensInventory.sheets[id]?.name === item.lens)
+                                ? item.lens
+                                : ''
+                            }
                             onChange={(e) => {
+                              if (e.target.value === 'B.N') {
+                                updateDraftAt(idx, { lens: 'B.N' });
+                                return;
+                              }
                               const selectedSheet = lensInventory.sheetOrder
                                 .map((id) => lensInventory.sheets[id])
                                 .find((sheet) => sheet?.name === e.target.value);
@@ -1693,6 +1716,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                             className="mt-1.5 w-full min-h-[36px] px-2.5 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/20 text-xs font-semibold text-emerald-800 dark:text-emerald-200 focus:outline-none focus:border-emerald-500"
                           >
                             <option value="">— اختر نوع العدسة من صفحات المخزن —</option>
+                            <option value="B.N">B.N (خصم تلقائي من استوك B-N)</option>
                             {lensInventory.sheetOrder.map((sheetId) => {
                               const sheet = lensInventory.sheets[sheetId];
                               if (!sheet) return null;
