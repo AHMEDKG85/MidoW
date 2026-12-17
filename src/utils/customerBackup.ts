@@ -7,8 +7,19 @@ export function parseBackupJsonText(rawText: string): unknown {
   return JSON.parse(cleaned);
 }
 
-/** Read an uploaded file as UTF-8 text with FileReader fallback for older WebViews. */
+/** Read an uploaded file as UTF-8 / UTF-16 text with FileReader fallback for older WebViews. */
 export async function readUploadedTextFile(file: File): Promise<string> {
+  if (typeof file.arrayBuffer === 'function' && typeof TextDecoder !== 'undefined') {
+    const buffer = await file.arrayBuffer();
+    const bytes = new Uint8Array(buffer);
+    if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+      return new TextDecoder('utf-16le').decode(bytes.subarray(2));
+    }
+    if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+      return new TextDecoder('utf-16be').decode(bytes.subarray(2));
+    }
+    return new TextDecoder('utf-8').decode(bytes);
+  }
   if (typeof file.text === 'function') {
     return file.text();
   }

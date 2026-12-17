@@ -24,6 +24,7 @@ import type {
   AllowedLiveVoice,
   MidoAiLanguagePref,
   MidoAiPreferences,
+  MidoAiSpeedMode,
   ProviderHealthStatus,
 } from '../../utils/midoAiTypes';
 
@@ -345,7 +346,7 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({
       )}
 
       {/* AI Preferences Controls */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
         <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-[#f8fbfd] dark:bg-[#101c28] p-3 space-y-1.5">
           <label htmlFor="mido-ai-lang" className="block font-extrabold text-slate-700 dark:text-slate-200">
             {isEn ? 'Assistant Language Mode' : 'لغة رد المساعد'}
@@ -374,6 +375,25 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({
           >
             <option value="gemini-4-hydrogen">gemini-4-hydrogen (الأذكى والأحدث)</option>
             <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (فائق السرعة)</option>
+          </select>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-[#f8fbfd] dark:bg-[#101c28] p-3 space-y-1.5">
+          <label htmlFor="mido-ai-speed" className="block font-extrabold text-slate-700 dark:text-slate-200">
+            {isEn ? 'Thinking & Response Speed' : 'سرعة التفكير والرد'}
+          </label>
+          <select
+            id="mido-ai-speed"
+            value={prefs.speedMode === 'balanced' ? 'balanced' : 'fast'}
+            onChange={(e) => updatePref('speedMode', e.target.value as MidoAiSpeedMode)}
+            className="w-full min-h-[38px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] font-bold"
+          >
+            <option value="fast">
+              {isEn ? 'Ultra Fast (Instant Lite + Streaming Voice)' : 'سريع جداً (استجابة فورية + بث صوتي)'}
+            </option>
+            <option value="balanced">
+              {isEn ? 'Deep Analysis (Full Reasoning Priority)' : 'متوازن (أولوية للتحليل العميق)'}
+            </option>
           </select>
         </div>
 

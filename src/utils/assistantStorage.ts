@@ -632,6 +632,7 @@ export function loadMidoAiPreferences(userId?: string | null): MidoAiPreferences
         p.preferredModel === 'gemini-3.5-flash-lite'
           ? 'gemini-3.5-flash-lite'
           : 'gemini-4-hydrogen',
+      speedMode: p.speedMode === 'balanced' ? 'balanced' : 'fast',
       voiceName:
         p.voiceName === 'Zephyr' || p.voiceName === 'Aoede' || p.voiceName === 'Puck'
           ? p.voiceName

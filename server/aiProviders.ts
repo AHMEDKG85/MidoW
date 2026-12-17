@@ -856,7 +856,7 @@ async function callOpenAiCompatibleChatCompletion(params: {
 
   const runRequest = async (useJsonFormat: boolean) => {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 25_000);
+    const timer = setTimeout(() => controller.abort(), 15_000);
     try {
       const response = await fetch(endpointUrl, {
         method: 'POST',

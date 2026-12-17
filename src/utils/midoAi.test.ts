@@ -489,3 +489,44 @@ test('assistantContext: يقلّص السياق غير المرتبط ويركّ
   assert.match(broad, /كريم علي/);
   assert.match(broad, /مخزون العدسات/);
 });
+
+test('assistantStorage & assistantContext: يحفظ speedMode ويضغط السياق في الوضع السريع عند كثرة الطلبات', () => {
+  const storage = createMemoryStorage();
+  (globalThis as { window?: unknown }).window = { localStorage: storage };
+
+  const defaults = loadMidoAiPreferences('speed-test-user');
+  assert.equal(defaults.speedMode, 'fast');
+
+  saveMidoAiPreferences({ ...defaults, speedMode: 'balanced' }, 'speed-test-user');
+  const reloaded = loadMidoAiPreferences('speed-test-user');
+  assert.equal(reloaded.speedMode, 'balanced');
+
+  const manyCustomers: CustomerRecord[] = Array.from({ length: 24 }, (_, idx) => ({
+    ...SAMPLE_CUSTOMERS[0],
+    id: `cust_bulk_${idx + 1}`,
+    name: `عميل رقم ${idx + 1}`,
+    phone: `0100000${String(idx + 1).padStart(4, '0')}`,
+    pickupDate: `2026-12-${String(idx + 1).padStart(2, '0')}`,
+    delivered: false,
+  }));
+
+  const fastCtx = buildAssistantContext('Mido Optics', manyCustomers, SAMPLE_REPAIRS, {
+    variants: SAMPLE_VARIANTS,
+    movements: SAMPLE_MOVEMENTS,
+    lensInventory: SAMPLE_LENS_INVENTORY,
+    query: 'حالة طلب عميل رقم 1',
+    speedMode: 'fast',
+  });
+  const balancedCtx = buildAssistantContext('Mido Optics', manyCustomers, SAMPLE_REPAIRS, {
+    variants: SAMPLE_VARIANTS,
+    movements: SAMPLE_MOVEMENTS,
+    lensInventory: SAMPLE_LENS_INVENTORY,
+    query: 'حالة طلب عميل رقم 1',
+    speedMode: 'balanced',
+  });
+
+  assert.ok(fastCtx.length < balancedCtx.length);
+  assert.equal(fastCtx.includes('عميل رقم 23 |'), false);
+  assert.equal(balancedCtx.includes('عميل رقم 23 |'), true);
+});
+

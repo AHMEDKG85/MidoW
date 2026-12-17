@@ -393,8 +393,24 @@ export function parseGitHubInventoryText(
   try {
     const parsed = JSON.parse(trimmed) as unknown;
 
-    // Case 1: Official Mido Optics Inventory backup payload (version 1)
-    const backupPayload = parseInventoryBackupPayload(trimmed);
+    // Case 1: Official Mido Optics Inventory backup payload (v1, v2 nightly, wrapped, or full-store)
+    const parsedObj =
+      parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : null;
+    const looksLikeBackupEnvelope = Boolean(
+      parsedObj &&
+        (parsedObj.version !== undefined ||
+          parsedObj.collections ||
+          parsedObj.inventoryBackup ||
+          parsedObj.payloadJson ||
+          parsedObj.exportedAtMs !== undefined ||
+          parsedObj.exportedAtIso !== undefined ||
+          (Array.isArray(parsedObj.categories) &&
+            (Array.isArray(parsedObj.models) || Array.isArray(parsedObj.variants))) ||
+          (Array.isArray(parsedObj.inv_models) && Array.isArray(parsedObj.inv_variants)))
+    );
+    const backupPayload = looksLikeBackupEnvelope ? parseInventoryBackupPayload(trimmed) : null;
     if (backupPayload) {
       const catById = new Map(
         backupPayload.categories.map((c) => [c.id, c.name || c.nameAr || c.id])

@@ -115,7 +115,7 @@ export class HandsFreeLiveVoiceClient {
         if (!this.speechStartedAtMs) {
           this.speechStartedAtMs = now;
         }
-        if (!this.hasSpokenInTurn && now - this.speechStartedAtMs >= 130) {
+        if (!this.hasSpokenInTurn && now - this.speechStartedAtMs >= 85) {
           this.hasSpokenInTurn = true;
           this.callbacks.onSpeechDetectedChange?.(true);
         }
@@ -124,11 +124,11 @@ export class HandsFreeLiveVoiceClient {
         this.speechStartedAtMs = 0;
       }
 
-      // Auto-commit turn after ~1.15s of silence following detected speech, or 20s max turn
+      // Auto-commit turn after ~700ms of silence following detected speech, or 20s max turn
       if (this.recorder && this.recorder.state === 'recording') {
         const silenceMs = this.hasSpokenInTurn ? now - this.lastSpeechAtMs : 0;
         const turnElapsedMs = now - this.turnStartedAtMs;
-        if ((this.hasSpokenInTurn && silenceMs >= 1150) || (this.hasSpokenInTurn && turnElapsedMs >= 20_000)) {
+        if ((this.hasSpokenInTurn && silenceMs >= 700) || (this.hasSpokenInTurn && turnElapsedMs >= 20_000)) {
           this.commitCurrentTurn();
         } else if (!this.hasSpokenInTurn && turnElapsedMs >= 15_000) {
           // Rotate silent buffer cleanly so audio blob doesn't accumulate long silence
@@ -140,7 +140,7 @@ export class HandsFreeLiveVoiceClient {
           }
         }
       }
-    }, 80);
+    }, 50);
   }
 
   private startTurnRecorder(): void {
@@ -193,7 +193,7 @@ export class HandsFreeLiveVoiceClient {
       };
 
       this.recorder = rec;
-      rec.start(200);
+      rec.start(100);
     } catch (err) {
       this.callbacks.onError?.(
         err instanceof Error ? err.message : 'تعذر بدء التقاط الصوت.',

@@ -41,6 +41,7 @@ export interface AssistantContextExtras {
   orderFeedbacks?: OrderFeedbackRecord[];
   query?: string;
   compact?: boolean;
+  speedMode?: 'fast' | 'balanced';
 }
 
 function extractQueryTokens(raw?: string): string[] {
@@ -268,13 +269,14 @@ export function buildAssistantContext(
     lines.push('مخزن العدسات: غير محمّل أو لا توجد صفحات عدسات ببيانات مضافة حالياً.');
   }
 
-  const activeLimit = extras.compact ? 18 : hasQuery && !isBroadOrAnalysis ? 18 : MAX_ACTIVE_ORDERS;
-  const deliveredLimit = extras.compact ? 5 : hasQuery && !isBroadOrAnalysis ? 5 : MAX_DELIVERED_ORDERS;
-  const repairLimit = extras.compact ? 10 : hasQuery && !isBroadOrAnalysis ? 8 : MAX_REPAIRS;
-  const lowStockLimit = extras.compact ? 8 : hasQuery && !isBroadOrAnalysis ? 8 : MAX_LOW_STOCK;
-  const variantLimit = extras.compact ? 10 : hasQuery && !isBroadOrAnalysis ? 10 : MAX_VARIANTS;
-  const movementLimit = extras.compact ? 6 : hasQuery && !isBroadOrAnalysis ? 8 : MAX_MOVEMENTS;
-  const priceLimit = extras.compact ? 12 : hasQuery && !isBroadOrAnalysis ? 14 : MAX_PRICES;
+  const isFastFocused = hasQuery && !isBroadOrAnalysis && extras.speedMode !== 'balanced';
+  const activeLimit = extras.compact ? 14 : isFastFocused ? 12 : MAX_ACTIVE_ORDERS;
+  const deliveredLimit = extras.compact ? 4 : isFastFocused ? 4 : MAX_DELIVERED_ORDERS;
+  const repairLimit = extras.compact ? 8 : isFastFocused ? 6 : MAX_REPAIRS;
+  const lowStockLimit = extras.compact ? 6 : isFastFocused ? 6 : MAX_LOW_STOCK;
+  const variantLimit = extras.compact ? 8 : isFastFocused ? 8 : MAX_VARIANTS;
+  const movementLimit = extras.compact ? 5 : isFastFocused ? 5 : MAX_MOVEMENTS;
+  const priceLimit = extras.compact ? 10 : isFastFocused ? 10 : MAX_PRICES;
 
   lines.push(
     '',

@@ -72,6 +72,12 @@ import {
 import { HandsFreeLiveVoiceClient } from '../utils/handsFreeVoiceClient';
 import { LiveVoiceAudioSession } from '../utils/liveAudioClient';
 import {
+  cleanTextForSpeech,
+  extractSpeakableSentencePrefix,
+  splitSpeechChunks,
+  StreamingSpeechController,
+} from '../utils/speechPipeline';
+import {
   buildConfirmationSummary,
   executeMidoReadTool,
   isConfirmationRequiredAction,
@@ -381,14 +387,14 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
   const syncedUserIdRef = useRef<string | null>(effectiveUserId);
   const wasOpenRef = useRef(false);
 
-  // Legacy push-to-talk recorder refs
+  // Legacy push-to-talk & streaming speech refs
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const recordTimerRef = useRef<number | null>(null);
   const recordCancelledRef = useRef(false);
-  const activeAudioRef = useRef<HTMLAudioElement | null>(null);
-  const ttsAbortRef = useRef<AbortController | null>(null);
+  const speechControllerRef = useRef<StreamingSpeechController | null>(null);
+  const cachedIdTokenRef = useRef<{ token: string; expiresAtMs: number; uid: string } | null>(null);
 
   // Live Voice refs
   const liveWsRef = useRef<WebSocket | null>(null);
@@ -588,20 +594,32 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
     return () => document.removeEventListener('keydown', onKey);
   }, [open, closing]);
 
-  const stopActiveSpeech = () => {
-    ttsAbortRef.current?.abort();
-    ttsAbortRef.current = null;
-    if (activeAudioRef.current) {
-      activeAudioRef.current.pause();
-      activeAudioRef.current.src = '';
-      activeAudioRef.current = null;
+  const getFastIdToken = useCallback(async (): Promise<string | undefined> => {
+    const user = auth.currentUser;
+    if (!user) return undefined;
+    const now = Date.now();
+    const cached = cachedIdTokenRef.current;
+    if (cached && cached.uid === user.uid && cached.expiresAtMs > now) {
+      return cached.token;
     }
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch {
-        // ignore
-      }
+    const token = await user.getIdToken().catch(() => undefined);
+    if (token) {
+      cachedIdTokenRef.current = { token, uid: user.uid, expiresAtMs: now + 4 * 60_000 };
+    }
+    return token;
+  }, []);
+
+  const getTtsAuthHeaders = useCallback(async () => {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    const idToken = await getFastIdToken();
+    if (idToken) headers.Authorization = `Bearer ${idToken}`;
+    return headers;
+  }, [getFastIdToken]);
+
+  const stopActiveSpeech = () => {
+    if (speechControllerRef.current) {
+      speechControllerRef.current.stop();
+      speechControllerRef.current = null;
     }
     setSpeakingMsgKey(null);
     setLoadingSpeechMsgKey(null);
@@ -1260,89 +1278,36 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
   );
 
   const speakLiveTurnReply = useCallback(async (text: string) => {
-    const cleanText = text.trim();
+    const cleanText = cleanTextForSpeech(text);
     if (!cleanText || liveManualCloseRef.current) return;
     stopActiveSpeech();
     setLiveState('speaking');
     setLiveOutputText(cleanText.slice(0, 220));
 
-    const playBrowserSpeechFallback = () =>
-      new Promise<void>((resolve) => {
-        if (
-          typeof window === 'undefined' ||
-          !('speechSynthesis' in window) ||
-          typeof SpeechSynthesisUtterance === 'undefined'
-        ) {
-          resolve();
-          return;
-        }
-        try {
-          window.speechSynthesis.cancel();
-          const utt = new SpeechSynthesisUtterance(cleanText.slice(0, 600));
-          utt.lang = /[\u0600-\u06FF]/.test(cleanText) ? 'ar-EG' : 'en-US';
-          utt.rate = 1.05;
-          utt.onend = () => resolve();
-          utt.onerror = () => resolve();
-          window.speechSynthesis.speak(utt);
-        } catch {
-          resolve();
-        }
-      });
+    const ctrl = new StreamingSpeechController();
+    speechControllerRef.current = ctrl;
+    const chunks = splitSpeechChunks(cleanText, {
+      firstChunkMaxChars: 110,
+      nextChunkMaxChars: 240,
+    });
 
-    const controller = new AbortController();
-    ttsAbortRef.current = controller;
     try {
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      const idToken = await auth.currentUser?.getIdToken().catch(() => undefined);
-      if (idToken) headers.Authorization = `Bearer ${idToken}`;
-
-      const res = await fetch('/api/assistant/tts', {
-        method: 'POST',
-        headers,
-        signal: controller.signal,
-        body: JSON.stringify({
-          text: cleanText,
+      for (const chunk of chunks) {
+        if (liveManualCloseRef.current || speechControllerRef.current !== ctrl) break;
+        ctrl.enqueueSegment(chunk, {
+          getAuthHeaders: getTtsAuthHeaders,
           voiceName: liveDataRef.current.prefs.voiceName,
-        }),
-      });
-      const data = (await res.json().catch(() => null)) as {
-        ok?: boolean;
-        audioBase64?: string;
-        mimeType?: string;
-      } | null;
-
-      if (!res.ok || !data?.ok || !data.audioBase64) {
-        await playBrowserSpeechFallback();
-        return;
+          allowBrowserFallback: true,
+        });
       }
-
-      if (liveManualCloseRef.current) return;
-      await new Promise<void>((resolve) => {
-        const audio = new Audio(
-          `data:${data.mimeType || 'audio/wav'};base64,${data.audioBase64}`,
-        );
-        activeAudioRef.current = audio;
-        const done = () => {
-          if (activeAudioRef.current === audio) {
-            activeAudioRef.current = null;
-          }
-          resolve();
-        };
-        audio.onended = done;
-        audio.onerror = done;
-        audio.onpause = () => {
-          if (!audio.ended) done();
-        };
-        void audio.play().catch(done);
-      });
-    } catch (err) {
-      if ((err as Error).name !== 'AbortError') {
-        await playBrowserSpeechFallback();
-      }
+      await ctrl.waitUntilIdle();
     } finally {
+      if (speechControllerRef.current === ctrl) {
+        speechControllerRef.current = null;
+      }
       setLiveOutputText('');
     }
-  }, []);
+  }, [getTtsAuthHeaders]);
 
   const sendRef = useRef<
     (
@@ -1770,59 +1735,50 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
   };
 
   const speakAssistantReply = async (msgKey: string, text: string) => {
-    if (!text.trim()) return;
+    const cleanText = cleanTextForSpeech(text);
+    if (!cleanText) return;
     if (speakingMsgKey === msgKey || loadingSpeechMsgKey === msgKey) {
       stopActiveSpeech();
       return;
     }
     stopActiveSpeech();
     setLoadingSpeechMsgKey(msgKey);
-    const controller = new AbortController();
-    ttsAbortRef.current = controller;
+    const ctrl = new StreamingSpeechController();
+    speechControllerRef.current = ctrl;
+    const chunks = splitSpeechChunks(cleanText, {
+      firstChunkMaxChars: 115,
+      nextChunkMaxChars: 250,
+    });
+    let encounteredError = false;
     try {
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      const idToken = await auth.currentUser?.getIdToken();
-      if (idToken) headers.Authorization = `Bearer ${idToken}`;
-
-      const res = await fetch('/api/assistant/tts', {
-        method: 'POST',
-        headers,
-        signal: controller.signal,
-        body: JSON.stringify({ text, voiceName: prefs.voiceName }),
-      });
-      const data = (await res.json().catch(() => null)) as {
-        ok?: boolean;
-        audioBase64?: string;
-        mimeType?: string;
-        error?: string;
-      } | null;
-
-      if (!res.ok || !data?.ok || !data.audioBase64) {
-        throw new Error(data?.error || 'تعذر تشغيل الصوت حالياً.');
+      for (const chunk of chunks) {
+        if (speechControllerRef.current !== ctrl) break;
+        ctrl.enqueueSegment(chunk, {
+          getAuthHeaders: getTtsAuthHeaders,
+          voiceName: prefs.voiceName,
+          allowBrowserFallback: false,
+          onAudioStart: () => {
+            if (speechControllerRef.current === ctrl) {
+              setLoadingSpeechMsgKey(null);
+              setSpeakingMsgKey(msgKey);
+            }
+          },
+          onError: (err) => {
+            encounteredError = true;
+            onToast(err.message || 'تعذر تشغيل الرد الصوتي.');
+          },
+        });
       }
-
-      const audio = new Audio(`data:${data.mimeType || 'audio/wav'};base64,${data.audioBase64}`);
-      activeAudioRef.current = audio;
-      setLoadingSpeechMsgKey(null);
-      setSpeakingMsgKey(msgKey);
-      audio.onended = () => {
-        if (activeAudioRef.current === audio) {
-          activeAudioRef.current = null;
-          setSpeakingMsgKey(null);
-        }
-      };
-      audio.onerror = () => {
-        if (activeAudioRef.current === audio) {
-          activeAudioRef.current = null;
-          setSpeakingMsgKey(null);
-        }
-      };
-      await audio.play();
-    } catch (err) {
-      if ((err as Error).name === 'AbortError') return;
-      setLoadingSpeechMsgKey(null);
-      setSpeakingMsgKey(null);
-      onToast(err instanceof Error ? err.message : 'تعذر تشغيل الرد الصوتي.');
+      await ctrl.waitUntilIdle();
+    } finally {
+      if (speechControllerRef.current === ctrl) {
+        speechControllerRef.current = null;
+        setLoadingSpeechMsgKey(null);
+        setSpeakingMsgKey(null);
+      } else if (encounteredError) {
+        setLoadingSpeechMsgKey(null);
+        setSpeakingMsgKey(null);
+      }
     }
   };
 
@@ -1866,7 +1822,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
     const apiPayload = buildAssistantChatPayload(
       nextMessages,
       olderMemory,
-      Math.min(8, MAX_API_RECENT_MESSAGES),
+      Math.min(6, MAX_API_RECENT_MESSAGES),
     );
     const pendingImg = attachedImage;
     setAttachedImage(null);
@@ -1944,12 +1900,26 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
 
     const controller = new AbortController();
     abortRef.current = controller;
+    const assistantMsgId = createAssistantMessageId();
+    const msgSpeechKey = `msg:${assistantMsgId}`;
+    const wantsAutoSpeak =
+      !opts.skipAutoSpeak && (opts.fromVoice || prefs.autoSpeakReplies) && liveState === 'idle';
+    let earlySpeechCtrl: StreamingSpeechController | null = wantsAutoSpeak
+      ? new StreamingSpeechController()
+      : null;
+    if (earlySpeechCtrl) {
+      speechControllerRef.current = earlySpeechCtrl;
+    }
+    let streamTextAcc = '';
+    let speechFlushedUpTo = 0;
+    let earlySpeechSegmentCount = 0;
+
     try {
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
         Accept: 'text/event-stream, application/json',
       };
-      const idToken = await auth.currentUser?.getIdToken().catch(() => undefined);
+      const idToken = await getFastIdToken();
       if (idToken) headers.Authorization = `Bearer ${idToken}`;
 
       const context = buildAssistantContext(shopName, customers, repairs, {
@@ -1960,6 +1930,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
         orderFeedbacks,
         lensInventory,
         query: text,
+        speedMode: prefs.speedMode ?? 'fast',
       });
 
       const res = await fetch('/api/assistant/chat', {
@@ -1971,6 +1942,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
           ...(apiPayload.memory ? { memory: apiPayload.memory } : {}),
           context,
           model: prefs.preferredModel,
+          speedMode: prefs.speedMode ?? 'fast',
           allowWebSearch: prefs.allowWebSearch,
           language: prefs.language,
           dailyLimit: prefs.dailyLimit,
@@ -2016,6 +1988,26 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
             };
             if (evt.type === 'delta' && evt.text) {
               setStreamingReply((prev) => prev + evt.text);
+              if (earlySpeechCtrl && speechControllerRef.current === earlySpeechCtrl) {
+                streamTextAcc += evt.text;
+                let extracted = extractSpeakableSentencePrefix(streamTextAcc, speechFlushedUpTo);
+                while (extracted) {
+                  speechFlushedUpTo = extracted.nextOffset;
+                  earlySpeechSegmentCount += 1;
+                  earlySpeechCtrl.enqueueSegment(extracted.chunk, {
+                    getAuthHeaders: getTtsAuthHeaders,
+                    voiceName: prefs.voiceName,
+                    allowBrowserFallback: false,
+                    onAudioStart: () => {
+                      if (speechControllerRef.current === earlySpeechCtrl) {
+                        setLoadingSpeechMsgKey(null);
+                        setSpeakingMsgKey(msgSpeechKey);
+                      }
+                    },
+                  });
+                  extracted = extractSpeakableSentencePrefix(streamTextAcc, speechFlushedUpTo);
+                }
+              }
             } else if (evt.type === 'done') {
               if (typeof evt.status === 'number') effectiveStatus = evt.status;
               if (evt.payload) data = evt.payload;
@@ -2060,7 +2052,6 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
       }
 
       const actions = Array.isArray(data.suggestedActions) ? data.suggestedActions : [];
-      const assistantMsgId = createAssistantMessageId();
       const assistantMessage: PersistedChatMessage = {
         id: assistantMsgId,
         role: 'assistant',
@@ -2098,11 +2089,47 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
         }
       }
 
-      if (!opts.skipAutoSpeak && (opts.fromVoice || prefs.autoSpeakReplies) && liveState === 'idle') {
-        void speakAssistantReply(`msg:${assistantMsgId}`, data.reply);
+      if (wantsAutoSpeak) {
+        if (earlySpeechCtrl && earlySpeechSegmentCount > 0 && speechControllerRef.current === earlySpeechCtrl) {
+          const remainingTail = data.reply.slice(speechFlushedUpTo);
+          for (const tailChunk of splitSpeechChunks(remainingTail, {
+            firstChunkMaxChars: 140,
+            nextChunkMaxChars: 250,
+          })) {
+            earlySpeechCtrl.enqueueSegment(tailChunk, {
+              getAuthHeaders: getTtsAuthHeaders,
+              voiceName: prefs.voiceName,
+              allowBrowserFallback: false,
+              onAudioStart: () => {
+                if (speechControllerRef.current === earlySpeechCtrl) {
+                  setLoadingSpeechMsgKey(null);
+                  setSpeakingMsgKey(msgSpeechKey);
+                }
+              },
+            });
+          }
+          void earlySpeechCtrl.waitUntilIdle().finally(() => {
+            if (speechControllerRef.current === earlySpeechCtrl) {
+              speechControllerRef.current = null;
+              setLoadingSpeechMsgKey(null);
+              setSpeakingMsgKey(null);
+            }
+          });
+        } else {
+          void speakAssistantReply(msgSpeechKey, data.reply);
+        }
       }
       return data.reply;
     } catch (err) {
+      if (earlySpeechCtrl) {
+        earlySpeechCtrl.stop();
+        if (speechControllerRef.current === earlySpeechCtrl) {
+          speechControllerRef.current = null;
+          setSpeakingMsgKey(null);
+          setLoadingSpeechMsgKey(null);
+        }
+        earlySpeechCtrl = null;
+      }
       if ((err as Error).name === 'AbortError') return null;
       if (text) {
         lastFailedQueryRef.current = { raw: text, opts: { fromVoice: opts.fromVoice } };
@@ -2397,15 +2424,17 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
 
   const contextSnapshotText = useMemo(
     () =>
-      buildAssistantContext(shopName, customers, repairs, {
-        priceItems,
-        variants,
-        movements,
-        lowStockAlerts,
-        orderFeedbacks,
-        lensInventory,
-      }),
-    [shopName, customers, repairs, priceItems, variants, movements, lowStockAlerts, orderFeedbacks, lensInventory],
+      panelRendered && activeTab === 'fashion_bi'
+        ? buildAssistantContext(shopName, customers, repairs, {
+            priceItems,
+            variants,
+            movements,
+            lowStockAlerts,
+            orderFeedbacks,
+            lensInventory,
+          })
+        : '',
+    [panelRendered, activeTab, shopName, customers, repairs, priceItems, variants, movements, lowStockAlerts, orderFeedbacks, lensInventory],
   );
 
   const isLiveActive = liveState !== 'idle';

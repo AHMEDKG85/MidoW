@@ -1353,7 +1353,7 @@
       "properties": {
         "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
         "defaultLowStockThreshold": { "type": "integer" },
-        "labelPreset": { "type": "string", "enum": ["thermal_50x30", "thermal_40x20", "a4_grid", "custom"] },
+        "labelPreset": { "type": "string", "enum": ["thermal_40x60", "thermal_50x30", "thermal_40x20", "a4_grid", "custom"] },
         "labelWidthMm": { "type": "number" },
         "labelHeightMm": { "type": "number" },
         "language": { "type": "string", "enum": ["ar", "en"] },

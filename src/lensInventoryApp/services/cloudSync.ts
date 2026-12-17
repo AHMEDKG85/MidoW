@@ -65,6 +65,13 @@ const BATCH_CHUNK_LIMIT = 400;
 const VALID_KINDS = new Set<MovementKind>(['sale', 'correction', 'damaged', 'return', 'receive']);
 
 function throwCloudError(error: unknown, operationType: OperationType, path: string | null): never {
+  if (
+    error instanceof Error &&
+    error.message.startsWith('{') &&
+    error.message.includes('"operationType"')
+  ) {
+    throw error;
+  }
   handleFirestoreError(error, operationType, path);
 }
 

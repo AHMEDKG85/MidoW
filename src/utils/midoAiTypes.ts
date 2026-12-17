@@ -27,6 +27,7 @@ export const CLIENT_MUTATION_ACTION_TYPES = new Set<AssistantActionType>([
 ]);
 
 export type MidoAiLanguagePref = 'auto' | 'ar' | 'en';
+export type MidoAiSpeedMode = 'fast' | 'balanced';
 export type MidoAiPanelTab = 'chat' | 'search' | 'gallery' | 'fashion_bi';
 export type LiveConnectionState =
   | 'idle'
@@ -40,6 +41,7 @@ export type LiveConnectionState =
 export interface MidoAiPreferences {
   language: MidoAiLanguagePref;
   preferredModel: AllowedChatModel;
+  speedMode?: MidoAiSpeedMode;
   voiceName: AllowedLiveVoice;
   allowWebSearch: boolean;
   autoSpeakReplies: boolean;
@@ -50,6 +52,7 @@ export interface MidoAiPreferences {
 export const DEFAULT_MIDO_AI_PREFERENCES: MidoAiPreferences = {
   language: 'auto',
   preferredModel: 'gemini-4-hydrogen',
+  speedMode: 'fast',
   voiceName: 'Kore',
   allowWebSearch: true,
   autoSpeakReplies: false,

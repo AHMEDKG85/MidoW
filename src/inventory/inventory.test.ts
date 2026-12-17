@@ -53,7 +53,11 @@ import {
   rankCamerasForMacro,
 } from './lib/macroCamera';
 import { buildInventoryReports } from './lib/reports';
-import { buildInventoryBackupPayload, parseInventoryBackupPayload } from './lib/backup';
+import {
+  buildInventoryBackupPayload,
+  detectNonInventoryBackupKind,
+  parseInventoryBackupPayload,
+} from './lib/backup';
 import {
   buildSaleLinesFromVariantSelection,
   buildSaleOutMovementId,
@@ -1178,6 +1182,148 @@ test('macroCamera prefers dedicated macro lenses, respects saved lens, and confi
   const flatFrame = new Uint8ClampedArray(20 * 4).fill(128);
   assert.equal(enhanceQrImageDataContrast(flatFrame), false);
 });
+
+test('parseInventoryBackupPayload supports GitHub nightly v2 Firestore REST, full-store backups, wrapped records, unversioned catalogs, and rejects non-inventory backups cleanly', () => {
+  // 1) GitHub nightly backup v2 with Firestore REST `fields` & document `name` ID extraction
+  const nightlyV2 = {
+    version: 2,
+    backupMode: 'daily',
+    exportedAtIso: '2026-12-16T02:00:00.000Z',
+    collections: {
+      inv_categories: [
+        {
+          name: 'projects/mythic-math-hlvvl/databases/mido-optics-db2/documents/inv_categories/cat_fashion_metal',
+          fields: {
+            name: { stringValue: 'Fashion Metal' },
+            nameAr: { stringValue: 'فاشون معدن' },
+            slug: { stringValue: 'fashion-metal' },
+            sortOrder: { integerValue: '1' },
+            isDefault: { booleanValue: true },
+            status: { stringValue: 'active' },
+          },
+        },
+      ],
+      inv_branches: [
+        {
+          name: 'projects/mythic-math-hlvvl/databases/mido-optics-db2/documents/inv_branches/branch_main',
+          fields: {
+            code: { stringValue: 'MAIN' },
+            name: { stringValue: 'Main Branch' },
+            nameAr: { stringValue: 'الفرع الرئيسي' },
+            isDefault: { booleanValue: true },
+            sortOrder: { integerValue: '1' },
+            status: { stringValue: 'active' },
+          },
+        },
+      ],
+      inv_models: [
+        {
+          name: 'projects/mythic-math-hlvvl/databases/mido-optics-db2/documents/inv_models/mod_ts_01',
+          fields: {
+            sku: { stringValue: 'TS-01' },
+            name: { stringValue: 'TIMESQUARE' },
+            brand: { stringValue: 'TIMESQUARE' },
+            categoryId: { stringValue: 'cat_fashion_metal' },
+            size: { stringValue: '52-18-140' },
+            status: { stringValue: 'active' },
+          },
+        },
+      ],
+      inv_variants: [
+        {
+          name: 'projects/mythic-math-hlvvl/databases/mido-optics-db2/documents/inv_variants/var_ts_01_blk',
+          fields: {
+            modelId: { stringValue: 'mod_ts_01' },
+            colorName: { stringValue: 'Black' },
+            qty: { integerValue: '12' },
+            price: { doubleValue: 450.5 },
+            barcode: { stringValue: 'MO00000059' },
+            lowStockThreshold: { integerValue: '3' },
+            status: { stringValue: 'active' },
+          },
+        },
+      ],
+      inv_branchStock: [
+        {
+          name: 'projects/mythic-math-hlvvl/databases/mido-optics-db2/documents/inv_branchStock/branch_main__var_ts_01_blk',
+          fields: {
+            branchId: { stringValue: 'branch_main' },
+            variantId: { stringValue: 'var_ts_01_blk' },
+            modelId: { stringValue: 'mod_ts_01' },
+            qty: { integerValue: '12' },
+            lowStockThreshold: { integerValue: '3' },
+          },
+        },
+      ],
+      inv_saleLinks: [
+        {
+          name: 'projects/mythic-math-hlvvl/databases/mido-optics-db2/documents/inv_saleLinks/cust_88',
+          fields: {
+            state: { stringValue: 'pending' },
+            lines: { arrayValue: { values: [] } },
+          },
+        },
+      ],
+    },
+  };
+
+  const parsedV2 = parseInventoryBackupPayload(JSON.stringify(nightlyV2));
+  assert.ok(parsedV2);
+  assert.equal(parsedV2.version, 1);
+  assert.equal(parsedV2.models[0].id, 'mod_ts_01');
+  assert.equal(parsedV2.models[0].brand, 'TIMESQUARE');
+  assert.equal(parsedV2.models[0].variantCount, 1);
+  assert.equal(parsedV2.variants[0].id, 'var_ts_01_blk');
+  assert.equal(parsedV2.variants[0].qty, 12);
+  assert.equal(parsedV2.variants[0].price, 450.5);
+  assert.equal(parsedV2.variants[0].barcode, 'MO00000059');
+  assert.equal(parsedV2.branches?.[0].id, 'branch_main');
+  assert.equal(parsedV2.branchStock?.[0].qty, 12);
+  assert.equal(parsedV2.saleLinks[0].customerId, 'cust_88');
+
+  // 2) Full store backup containing `{ customers, inventoryBackup }`
+  const fullStoreBackup = {
+    customers: [{ id: 'c1', name: 'Ahmed' }],
+    inventoryBackup: parsedV2,
+  };
+  const parsedFull = parseInventoryBackupPayload(JSON.stringify(fullStoreBackup));
+  assert.ok(parsedFull);
+  assert.equal(parsedFull.models[0].sku, 'TS-01');
+  assert.equal(parsedFull.variants[0].barcode, 'MO00000059');
+
+  // 3) Wrapped Firestore InvBackupRecord (`payloadJson`) and nested `{ data: { payload } }`
+  const backupRecord = {
+    id: 'bk_1',
+    payloadJson: JSON.stringify(parsedV2),
+  };
+  const parsedRecord = parseInventoryBackupPayload(JSON.stringify(backupRecord));
+  assert.ok(parsedRecord);
+  assert.equal(parsedRecord.models[0].name, 'TIMESQUARE');
+
+  const wrappedData = { data: { payload: { models: [{ sku: 'UNV-1', name: 'Unversioned', variants: [{ colorName: 'Gold', qty: 4, price: 600 }] }] } } };
+  const parsedWrapped = parseInventoryBackupPayload(JSON.stringify(wrappedData));
+  assert.ok(parsedWrapped);
+  assert.equal(parsedWrapped.categories.length, DEFAULT_INVENTORY_CATEGORIES.length);
+  assert.equal(parsedWrapped.models[0].sku, 'UNV-1');
+  assert.equal(parsedWrapped.variants[0].colorName, 'Gold');
+  assert.ok(parsedWrapped.variants[0].barcode.length >= 3);
+
+  // 4) GitHubImportText still distinguishes v2 nightly backup ('backup') vs catalog template ('catalog')
+  const parsedV2FromGithub = parseGitHubInventoryText('nightly-backup.json', JSON.stringify(nightlyV2));
+  assert.ok(parsedV2FromGithub);
+  assert.equal(parsedV2FromGithub.kind, 'backup');
+
+  // 5) Non-inventory backups are rejected cleanly & classified for diagnostic messages
+  const lensBackupJson = JSON.stringify({ sheets: { '1.56': { sph: {} } } });
+  const customersOnlyJson = JSON.stringify({ customers: [{ id: 'c1', name: 'Test' }] });
+  assert.equal(parseInventoryBackupPayload(lensBackupJson), null);
+  assert.equal(parseInventoryBackupPayload(customersOnlyJson), null);
+  assert.equal(parseInventoryBackupPayload(''), null);
+  assert.equal(detectNonInventoryBackupKind(lensBackupJson), 'lenses');
+  assert.equal(detectNonInventoryBackupKind(customersOnlyJson), 'customers_or_repairs');
+  assert.equal(detectNonInventoryBackupKind('not json'), 'unknown');
+});
+
 
 
 

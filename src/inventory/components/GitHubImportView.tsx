@@ -12,6 +12,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { authenticatedOperationsFetch } from '../../lib/firebase';
+import { readUploadedTextFile } from '../../utils/customerBackup';
 import {
   buildGitHubCatalogTemplateJson,
   DEFAULT_GLASSES_GITHUB_REPO,
@@ -148,7 +149,7 @@ export const GitHubImportView: React.FC<GitHubImportViewProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const text = await file.text();
+      const text = await readUploadedTextFile(file);
       const parsed = parseGitHubInventoryText(file.name, text);
       if (!parsed) {
         onToast('تعذر قراءة بيانات النظارات من هذا الملف (استخدم صيغة JSON أو CSV)');

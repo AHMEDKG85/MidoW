@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import {
+  deleteField,
   getDoc,
   getDocs,
   getDocsFromCache,
@@ -67,7 +68,7 @@ import {
 } from '../lib/branches';
 import { applyCountScan } from '../lib/counting';
 import { ExcelImportValidatedRow } from '../lib/excel';
-import { generateInvId, invCol, invCountItemsCol, invDoc, makeBarcodeDocId, makeBranchStockId } from '../lib/inventoryDb';
+import { generateInvId, invCol, invCountItemsCol, invDoc, makeBarcodeDocId, makeBranchStockId, makeSkuDocId } from '../lib/inventoryDb';
 import {
   addVariantToModelTx,
   adjustVariantStockTx,
@@ -2739,7 +2740,7 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
         return;
       }
 
-      // Cloud restore: check existence so existing docs use rule-compliant update() without overwriting createdAt
+      // Cloud restore: probe existence in parallel chunks so large restores complete quickly and satisfy rules
       const probeExistingStatus = async (
         ref: ReturnType<typeof invDoc>
       ): Promise<'create' | 'update' | 'skip'> => {
@@ -2753,12 +2754,106 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
         }
       };
 
-      const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
-      for (const br of restoredBranches) {
+      const probeMany = async (
+        refs: Array<ReturnType<typeof invDoc>>
+      ): Promise<Array<'create' | 'update' | 'skip'>> => {
+        const results: Array<'create' | 'update' | 'skip'> = new Array(refs.length);
+        const CHUNK_SIZE = 25;
+        for (let i = 0; i < refs.length; i += CHUNK_SIZE) {
+          const slice = refs.slice(i, i + CHUNK_SIZE);
+          const chunkResults = await Promise.all(slice.map((r) => probeExistingStatus(r)));
+          chunkResults.forEach((res, offset) => {
+            results[i + offset] = res;
+          });
+        }
+        return results;
+      };
+
+      const branchItems = restoredBranches.map((br) => {
         const cleanBranchId = toFirestoreSafeId(br.id, 'br').slice(0, 56);
-        const ref = invDoc('branches', cleanBranchId);
-        const mode = await probeExistingStatus(ref);
-        if (mode === 'skip') continue;
+        return { br, cleanBranchId, ref: invDoc('branches', cleanBranchId) };
+      });
+      const stockItems = restoredBranchStock.map((bs) => {
+        const cleanBranchId = toFirestoreSafeId(bs.branchId, 'br').slice(0, 56);
+        const cleanVariantId = toFirestoreSafeId(bs.variantId, 'var').slice(0, 56);
+        const cleanStockId = makeBranchStockId(cleanBranchId, cleanVariantId);
+        return { bs, cleanBranchId, cleanVariantId, cleanStockId, ref: invDoc('branchStock', cleanStockId) };
+      });
+      const catItems = payload.categories.map((c) => {
+        const cleanCatId = toFirestoreSafeId(c.id, 'cat').slice(0, 56);
+        return { c, cleanCatId, ref: invDoc('categories', cleanCatId) };
+      });
+      const validImages = payload.images.filter((img) => Boolean(img.dataUrl && img.dataUrl.length <= 200_000));
+      const imageItems = validImages.map((img) => {
+        const cleanImgId = toFirestoreSafeId(img.id, 'img').slice(0, 64);
+        return { img, cleanImgId, ref: invDoc('images', cleanImgId) };
+      });
+      const modelItems = payload.models.map((m) => {
+        const cleanModelId = toFirestoreSafeId(m.id, 'mod').slice(0, 64);
+        const cleanSku = String(m.sku || cleanModelId).trim().slice(0, 64) || cleanModelId;
+        const cleanSkuNorm = normalizeSku(m.skuNormalized || cleanSku).slice(0, 64) || cleanModelId;
+        const skuDocId = makeSkuDocId(ownerId, cleanSkuNorm);
+        return {
+          m,
+          cleanModelId,
+          cleanSku,
+          cleanSkuNorm,
+          skuDocId,
+          ref: invDoc('models', cleanModelId),
+          skuRef: invDoc('skus', skuDocId),
+        };
+      });
+      const variantItems = payload.variants.map((v, idx) => {
+        const cleanVariantId = toFirestoreSafeId(v.id, 'var').slice(0, 56);
+        const cleanModelId = toFirestoreSafeId(v.modelId, 'mod').slice(0, 64);
+        const sanitizedBc = sanitizeBarcodeValue(v.barcode || '');
+        const cleanBarcode =
+          sanitizedBc.length >= 3
+            ? sanitizedBc.slice(0, 64)
+            : `MO${Date.now().toString().slice(-6)}${String(idx + 1).padStart(2, '0')}`;
+        const barcodeDocId = makeBarcodeDocId(ownerId, cleanBarcode);
+        return {
+          v,
+          cleanVariantId,
+          cleanModelId,
+          cleanBarcode,
+          barcodeDocId,
+          varRef: invDoc('variants', cleanVariantId),
+          barcodeRef: invDoc('barcodes', barcodeDocId),
+        };
+      });
+
+      const [
+        branchModes,
+        stockModes,
+        catModes,
+        imageModes,
+        modelModes,
+        skuModes,
+        variantModes,
+        barcodeModes,
+      ] = await Promise.all([
+        probeMany(branchItems.map((x) => x.ref)),
+        probeMany(stockItems.map((x) => x.ref)),
+        probeMany(catItems.map((x) => x.ref)),
+        probeMany(imageItems.map((x) => x.ref)),
+        probeMany(modelItems.map((x) => x.ref)),
+        probeMany(modelItems.map((x) => x.skuRef)),
+        probeMany(variantItems.map((x) => x.varRef)),
+        probeMany(variantItems.map((x) => x.barcodeRef)),
+      ]);
+
+      const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+      const seenDocPaths = new Set<string>();
+      const pushUniqueOp = (pathKey: string, fn: (batch: ReturnType<typeof writeBatch>) => void) => {
+        if (seenDocPaths.has(pathKey)) return;
+        seenDocPaths.add(pathKey);
+        ops.push(fn);
+      };
+
+      branchItems.forEach(({ br, cleanBranchId, ref }, idx) => {
+        const mode = branchModes[idx];
+        if (mode === 'skip') return;
         const baseFields = {
           code: String(br.code || 'MAIN').trim().slice(0, 24) || 'MAIN',
           name: String(br.name || 'Main').trim().slice(0, 80) || 'Main',
@@ -2769,9 +2864,9 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
           updatedAt: serverTimestamp(),
         };
         if (mode === 'update') {
-          ops.push((b) => b.update(ref, baseFields));
+          pushUniqueOp(ref.path, (b) => b.update(ref, baseFields));
         } else {
-          ops.push((b) =>
+          pushUniqueOp(ref.path, (b) =>
             b.set(ref, {
               id: cleanBranchId,
               ownerId,
@@ -2785,14 +2880,11 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
             })
           );
         }
-      }
-      for (const bs of restoredBranchStock) {
-        const cleanBranchId = toFirestoreSafeId(bs.branchId, 'br').slice(0, 56);
-        const cleanVariantId = toFirestoreSafeId(bs.variantId, 'var').slice(0, 56);
-        const cleanStockId = makeBranchStockId(cleanBranchId, cleanVariantId);
-        const ref = invDoc('branchStock', cleanStockId);
-        const mode = await probeExistingStatus(ref);
-        if (mode === 'skip') continue;
+      });
+
+      stockItems.forEach(({ bs, cleanBranchId, cleanVariantId, cleanStockId, ref }, idx) => {
+        const mode = stockModes[idx];
+        if (mode === 'skip') return;
         const qty = Math.min(1_000_000, Math.max(0, Math.trunc(Number(bs.qty) || 0)));
         const lowStockThreshold = Math.min(
           100_000,
@@ -2800,7 +2892,7 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
         );
         const lastMovementId = String(bs.lastMovementId || '').slice(0, 96);
         if (mode === 'update') {
-          ops.push((b) =>
+          pushUniqueOp(ref.path, (b) =>
             b.update(ref, {
               qty,
               lowStockThreshold,
@@ -2809,7 +2901,7 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
             })
           );
         } else {
-          ops.push((b) =>
+          pushUniqueOp(ref.path, (b) =>
             b.set(ref, {
               id: cleanStockId,
               ownerId,
@@ -2824,12 +2916,11 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
             })
           );
         }
-      }
-      for (const c of payload.categories) {
-        const cleanCatId = toFirestoreSafeId(c.id, 'cat').slice(0, 56);
-        const ref = invDoc('categories', cleanCatId);
-        const mode = await probeExistingStatus(ref);
-        if (mode === 'skip') continue;
+      });
+
+      catItems.forEach(({ c, cleanCatId, ref }, idx) => {
+        const mode = catModes[idx];
+        if (mode === 'skip') return;
         const updateFields = {
           name: String(c.name || 'Category').trim().slice(0, 80) || 'Category',
           nameAr: String(c.nameAr || c.name || 'تصنيف').trim().slice(0, 80) || 'تصنيف',
@@ -2838,13 +2929,17 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
           status: c.status === 'trashed' ? 'trashed' : 'active',
           ...(typeof c.deletedAtMs === 'number' && c.deletedAtMs >= 0
             ? { deletedAtMs: c.deletedAtMs }
+            : c.status === 'trashed'
+            ? {}
+            : mode === 'update'
+            ? { deletedAtMs: deleteField() }
             : {}),
           updatedAt: serverTimestamp(),
         };
         if (mode === 'update') {
-          ops.push((b) => b.update(ref, updateFields));
+          pushUniqueOp(ref.path, (b) => b.update(ref, updateFields));
         } else {
-          ops.push((b) =>
+          pushUniqueOp(ref.path, (b) =>
             b.set(ref, {
               id: cleanCatId,
               ownerId,
@@ -2854,14 +2949,11 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
             })
           );
         }
-      }
-      for (const img of payload.images) {
-        if (!img.dataUrl || img.dataUrl.length > 200_000) continue;
-        const cleanImgId = toFirestoreSafeId(img.id, 'img').slice(0, 64);
-        const ref = invDoc('images', cleanImgId);
-        const mode = await probeExistingStatus(ref);
-        if (mode !== 'create') continue; // inv_images allows create/delete only
-        ops.push((b) =>
+      });
+
+      imageItems.forEach(({ img, cleanImgId, ref }, idx) => {
+        if (imageModes[idx] !== 'create') return; // inv_images allows create/delete only
+        pushUniqueOp(ref.path, (b) =>
           b.set(ref, {
             id: cleanImgId,
             ownerId,
@@ -2871,120 +2963,144 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
             updatedAt: serverTimestamp(),
           })
         );
-      }
-      for (const m of payload.models) {
-        const cleanModelId = toFirestoreSafeId(m.id, 'mod').slice(0, 64);
-        const cleanSku = String(m.sku || cleanModelId).trim().slice(0, 64) || cleanModelId;
-        const cleanSkuNorm = normalizeSku(m.skuNormalized || cleanSku).slice(0, 64) || cleanModelId;
-        const cleanCategoryId = toFirestoreSafeId(m.categoryId, 'cat').slice(0, 56);
-        const ref = invDoc('models', cleanModelId);
-        const mode = await probeExistingStatus(ref);
-        if (mode === 'skip') continue;
-        const commonFields = {
-          sku: cleanSku,
-          skuNormalized: cleanSkuNorm,
-          name: String(m.name || cleanSku).trim().slice(0, 120) || cleanSku,
-          brand: String(m.brand || '').trim().slice(0, 80),
-          categoryId: cleanCategoryId,
-          size: String(m.size || '').trim().slice(0, 40),
-          notes: String(m.notes || '').trim().slice(0, 500),
-          ...(m.attributesText ? { attributesText: String(m.attributesText).trim().slice(0, 400) } : {}),
-          ...(m.imageId ? { imageId: toFirestoreSafeId(m.imageId, 'img').slice(0, 64) } : {}),
-          variantCount: Math.min(500, Math.max(0, Math.trunc(Number(m.variantCount) || 0))),
-          searchText: String(m.searchText || `${cleanSku} ${m.name || ''}`).slice(0, 400),
-          updatedAt: serverTimestamp(),
-        };
-        if (mode === 'update') {
-          ops.push((b) => b.update(ref, commonFields));
-        } else {
-          ops.push((b) =>
-            b.set(ref, {
-              id: cleanModelId,
-              ownerId,
-              ...commonFields,
-              status: m.status === 'trashed' ? 'trashed' : 'active',
-              ...(typeof m.deletedAtMs === 'number' && m.deletedAtMs >= 0
-                ? { deletedAtMs: m.deletedAtMs }
-                : {}),
-              createdAt: serverTimestamp(),
-            })
-          );
+      });
+
+      modelItems.forEach(({ m, cleanModelId, cleanSku, cleanSkuNorm, skuDocId, ref, skuRef }, idx) => {
+        const mode = modelModes[idx];
+        if (mode !== 'skip') {
+          const cleanCategoryId = toFirestoreSafeId(m.categoryId, 'cat').slice(0, 56);
+          const nextStatus = m.status === 'trashed' ? 'trashed' : 'active';
+          const commonFields = {
+            sku: cleanSku,
+            skuNormalized: cleanSkuNorm,
+            name: String(m.name || cleanSku).trim().slice(0, 120) || cleanSku,
+            brand: String(m.brand || '').trim().slice(0, 80),
+            categoryId: cleanCategoryId,
+            size: String(m.size || '').trim().slice(0, 40),
+            notes: String(m.notes || '').trim().slice(0, 500),
+            ...(m.attributesText ? { attributesText: String(m.attributesText).trim().slice(0, 400) } : {}),
+            ...(m.imageId ? { imageId: toFirestoreSafeId(m.imageId, 'img').slice(0, 64) } : {}),
+            status: nextStatus,
+            ...(typeof m.deletedAtMs === 'number' && m.deletedAtMs >= 0
+              ? { deletedAtMs: m.deletedAtMs }
+              : nextStatus === 'active' && mode === 'update'
+              ? { deletedAtMs: deleteField() }
+              : {}),
+            variantCount: Math.min(500, Math.max(0, Math.trunc(Number(m.variantCount) || 0))),
+            searchText: String(m.searchText || `${cleanSku} ${m.name || ''}`).slice(0, 400),
+            updatedAt: serverTimestamp(),
+          };
+          if (mode === 'update') {
+            pushUniqueOp(ref.path, (b) => b.update(ref, commonFields));
+          } else {
+            pushUniqueOp(ref.path, (b) =>
+              b.set(ref, {
+                id: cleanModelId,
+                ownerId,
+                ...commonFields,
+                createdAt: serverTimestamp(),
+              })
+            );
+          }
         }
-      }
-      for (const v of payload.variants) {
-        const cleanVariantId = toFirestoreSafeId(v.id, 'var').slice(0, 56);
-        const cleanModelId = toFirestoreSafeId(v.modelId, 'mod').slice(0, 64);
-        const cleanBarcode = sanitizeBarcodeValue(v.barcode) || `MO${Date.now().toString().slice(-8)}`;
-        const cleanCategoryId = toFirestoreSafeId(v.categoryId, 'cat').slice(0, 56);
-        const rawPrice = Number(v.price);
-        const qty = Math.min(1_000_000, Math.max(0, Math.trunc(Number(v.qty) || 0)));
-        const price = Math.min(10_000_000, Math.max(0, Number.isFinite(rawPrice) ? rawPrice : 0));
-        const lowStockThreshold = Math.min(
-          100_000,
-          Math.max(0, Math.trunc(Number(v.lowStockThreshold) || 0))
-        );
-        const lastMovementId = String(v.lastMovementId || '').slice(0, 96);
-        const varRef = invDoc('variants', cleanVariantId);
-        const varMode = await probeExistingStatus(varRef);
-        if (varMode === 'update') {
-          ops.push((b) =>
-            b.update(varRef, {
-              colorName: String(v.colorName || 'افتراضي').trim().slice(0, 60) || 'افتراضي',
-              qty,
-              price,
-              lowStockThreshold,
-              lastMovementId,
-              ...(v.imageId ? { imageId: toFirestoreSafeId(v.imageId, 'img').slice(0, 64) } : {}),
-              updatedAt: serverTimestamp(),
-            })
-          );
-        } else if (varMode === 'create') {
-          ops.push((b) =>
-            b.set(varRef, {
-              id: cleanVariantId,
+        if (skuModes[idx] === 'create') {
+          pushUniqueOp(skuRef.path, (b) =>
+            b.set(skuRef, {
+              id: skuDocId,
+              skuNormalized: cleanSkuNorm,
               ownerId,
               modelId: cleanModelId,
-              colorName: String(v.colorName || 'افتراضي').trim().slice(0, 60) || 'افتراضي',
-              qty,
-              price,
-              barcode: cleanBarcode,
-              lowStockThreshold,
-              ...(v.imageId ? { imageId: toFirestoreSafeId(v.imageId, 'img').slice(0, 64) } : {}),
-              status: v.status === 'trashed' ? 'trashed' : 'active',
-              ...(typeof v.deletedAtMs === 'number' && v.deletedAtMs >= 0
-                ? { deletedAtMs: v.deletedAtMs }
-                : {}),
-              lastMovementId,
-              sku: String(v.sku || cleanModelId).trim().slice(0, 64) || cleanModelId,
-              modelName: String(v.modelName || v.sku || 'Model').trim().slice(0, 120) || 'Model',
-              brand: String(v.brand || '').trim().slice(0, 80),
-              categoryId: cleanCategoryId,
-              size: String(v.size || '').trim().slice(0, 40),
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
             })
           );
         }
-        const barcodeRef = invDoc('barcodes', makeBarcodeDocId(ownerId, cleanBarcode));
-        const barcodeMode = await probeExistingStatus(barcodeRef);
-        if (barcodeMode === 'create') {
-          ops.push((b) =>
-            b.set(barcodeRef, {
-              barcode: cleanBarcode,
-              ownerId,
-              variantId: cleanVariantId,
-              modelId: cleanModelId,
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            })
+      });
+
+      variantItems.forEach(
+        ({ v, cleanVariantId, cleanModelId, cleanBarcode, varRef, barcodeRef }, idx) => {
+          const cleanCategoryId = toFirestoreSafeId(v.categoryId, 'cat').slice(0, 56);
+          const rawPrice = Number(v.price);
+          const qty = Math.min(1_000_000, Math.max(0, Math.trunc(Number(v.qty) || 0)));
+          const price = Math.min(10_000_000, Math.max(0, Number.isFinite(rawPrice) ? rawPrice : 0));
+          const lowStockThreshold = Math.min(
+            100_000,
+            Math.max(0, Math.trunc(Number(v.lowStockThreshold) || 0))
           );
+          const lastMovementId = String(v.lastMovementId || '').slice(0, 96);
+          const varMode = variantModes[idx];
+          const nextStatus = v.status === 'trashed' ? 'trashed' : 'active';
+          if (varMode === 'update') {
+            pushUniqueOp(varRef.path, (b) =>
+              b.update(varRef, {
+                colorName: String(v.colorName || 'افتراضي').trim().slice(0, 60) || 'افتراضي',
+                qty,
+                price,
+                lowStockThreshold,
+                lastMovementId,
+                status: nextStatus,
+                ...(typeof v.deletedAtMs === 'number' && v.deletedAtMs >= 0
+                  ? { deletedAtMs: v.deletedAtMs }
+                  : nextStatus === 'active'
+                  ? { deletedAtMs: deleteField() }
+                  : {}),
+                ...(v.imageId ? { imageId: toFirestoreSafeId(v.imageId, 'img').slice(0, 64) } : {}),
+                updatedAt: serverTimestamp(),
+              })
+            );
+          } else if (varMode === 'create') {
+            pushUniqueOp(varRef.path, (b) =>
+              b.set(varRef, {
+                id: cleanVariantId,
+                ownerId,
+                modelId: cleanModelId,
+                colorName: String(v.colorName || 'افتراضي').trim().slice(0, 60) || 'افتراضي',
+                qty,
+                price,
+                barcode: cleanBarcode,
+                lowStockThreshold,
+                ...(v.imageId ? { imageId: toFirestoreSafeId(v.imageId, 'img').slice(0, 64) } : {}),
+                status: nextStatus,
+                ...(typeof v.deletedAtMs === 'number' && v.deletedAtMs >= 0
+                  ? { deletedAtMs: v.deletedAtMs }
+                  : {}),
+                lastMovementId,
+                sku: String(v.sku || cleanModelId).trim().slice(0, 64) || cleanModelId,
+                modelName: String(v.modelName || v.sku || 'Model').trim().slice(0, 120) || 'Model',
+                brand: String(v.brand || '').trim().slice(0, 80),
+                categoryId: cleanCategoryId,
+                size: String(v.size || '').trim().slice(0, 40),
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              })
+            );
+          }
+          if (barcodeModes[idx] === 'create') {
+            pushUniqueOp(barcodeRef.path, (b) =>
+              b.set(barcodeRef, {
+                barcode: cleanBarcode,
+                ownerId,
+                variantId: cleanVariantId,
+                modelId: cleanModelId,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              })
+            );
+          }
         }
-      }
+      );
 
       for (let i = 0; i < ops.length; i += 400) {
         const batch = writeBatch(db);
         ops.slice(i, i + 400).forEach((fn) => fn(batch));
         await batch.commit();
+      }
+
+      // Sync one-time fetched categories/branches/images immediately in state
+      setCloudCategories(payload.categories.map((c) => ({ ...c, ownerId })));
+      setCloudBranches(restoredBranches.map((b) => ({ ...b, ownerId })));
+      if (payload.images.length > 0) {
+        setCloudImages(payload.images.map((i) => ({ ...i, ownerId })));
       }
     },
     [assertOnlineForCloudMutation, commitLocalState, isCloudActive, ownerId]

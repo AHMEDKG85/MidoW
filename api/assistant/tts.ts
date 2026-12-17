@@ -1,5 +1,8 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { synthesizeAssistantSpeech } from '../../server/assistantService.js';
+import {
+  synthesizeAssistantSpeech,
+  synthesizeAssistantSpeechStream,
+} from '../../server/assistantService.js';
 import { verifyStoreFirebaseIdToken } from '../../server/trackingService.js';
 
 type VercelLikeRequest = IncomingMessage & { body?: unknown };
@@ -59,7 +62,27 @@ export default async function handler(req: VercelLikeRequest, res: ServerRespons
       send(res, 400, { ok: false, error: 'طلب غير صالح.' });
       return;
     }
-    const result = await synthesizeAssistantSpeech(body, (check as { uid?: string }).uid || 'admin');
+
+    const rateKey = (check as { uid?: string }).uid || 'admin';
+    const wantsStream =
+      String(req.headers.accept || '').includes('application/x-ndjson') ||
+      Boolean(body && typeof body === 'object' && (body as Record<string, unknown>).stream === true);
+
+    if (wantsStream) {
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('X-Accel-Buffering', 'no');
+      await synthesizeAssistantSpeechStream(body, rateKey, (event) => {
+        if (!res.writableEnded) {
+          res.write(`${JSON.stringify(event)}\n`);
+        }
+      });
+      if (!res.writableEnded) res.end();
+      return;
+    }
+
+    const result = await synthesizeAssistantSpeech(body, rateKey);
     send(res, result.status, result.json);
   } catch (err) {
     console.error('[api/assistant/tts] unexpected error:', err instanceof Error ? err.message : err);

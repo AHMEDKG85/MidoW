@@ -20,11 +20,14 @@ import {
   parseStructuredAssistantOutput,
   runAssistant,
   runAssistantStream,
+  shouldPreFetchTavily,
   shouldPreferSearchModel,
   shouldUseFastLiteModel,
   synthesizeAssistantSpeech,
+  synthesizeAssistantSpeechStream,
   transcribeAssistantAudio,
   type AssistantStreamEvent,
+  type TtsStreamEvent,
 } from './assistantService.ts';
 
 test('assistant: النموذج الافتراضي هو gemini-4-hydrogen', () => {
@@ -748,3 +751,80 @@ test('assistant: يدعم مزود BazaarLink AI البديل مع إخفاء ا
     else delete process.env.BAZAARLINK_MODEL;
   }
 });
+
+test('assistant: shouldPreFetchTavily يتجنب تأخير البحث الخارجي في تحليلات المحل الداخلية', () => {
+  assert.equal(shouldPreFetchTavily('حليلي المبيعات'), false);
+  assert.equal(shouldPreFetchTavily('analyze monthly sales and suggest offers'), false);
+  assert.equal(shouldPreFetchTavily('حليلي سوق مصر للنظارات'), true);
+  assert.equal(shouldPreFetchTavily('search blue cut lens prices in Egypt'), true);
+});
+
+test('assistant: speedMode يوسّع المسار السريع في الوضع السريع ويسمح بالتفكير الأعمق في الوضع المتوازن', () => {
+  const longRoutinePrompt = 'احسب لي صافي الإيراد والخصم للعميل أحمد حسن على الشمبر الجديد والعدسات '.repeat(4);
+  assert.ok(longRoutinePrompt.length > 240 && longRoutinePrompt.length < 650);
+  assert.equal(
+    shouldUseFastLiteModel(longRoutinePrompt, {
+      shouldSearch: false,
+      attachmentsCount: 0,
+      speedMode: 'fast',
+    }),
+    true,
+  );
+  assert.equal(
+    shouldUseFastLiteModel(longRoutinePrompt, {
+      shouldSearch: false,
+      attachmentsCount: 0,
+      speedMode: 'balanced',
+    }),
+    false,
+  );
+});
+
+test('assistant: synthesizeAssistantSpeechStream يبث مقاطع الصوت PCM16 ثم يختم بـ done', async () => {
+  const events: TtsStreamEvent[] = [];
+  const fakeAudioClient = {
+    interactions: {
+      create: async (params: Record<string, unknown>) => {
+        assert.equal(params.stream, true);
+        async function* gen() {
+          yield {
+            event_type: 'step.delta',
+            delta: { type: 'audio', data: 'AAAA', mime_type: 'audio/l16;rate=24000' },
+          };
+          yield {
+            event_type: 'step.delta',
+            delta: { type: 'audio', data: 'BBBB', mime_type: 'audio/l16;rate=24000' },
+          };
+          yield { event_type: 'interaction.completed', interaction: { status: 'completed' } };
+        }
+        return gen();
+      },
+    },
+  };
+
+  const res = await synthesizeAssistantSpeechStream(
+    { text: 'أهلاً بك يا ميدو، الطلب جاهز للتسليم.', voiceName: 'Aoede' },
+    'tts-stream-test-user',
+    (evt) => events.push(evt),
+    { audioAiClient: fakeAudioClient },
+  );
+
+  assert.equal(res.status, 200);
+  assert.equal(res.ok, true);
+  assert.equal(events.length, 3);
+  assert.deepEqual(events[0], { type: 'audio', data: 'AAAA', mimeType: 'audio/l16;rate=24000' });
+  assert.deepEqual(events[1], { type: 'audio', data: 'BBBB', mimeType: 'audio/l16;rate=24000' });
+  assert.deepEqual(events[2], { type: 'done' });
+
+  const badEvents: TtsStreamEvent[] = [];
+  const badRes = await synthesizeAssistantSpeechStream(
+    { text: '   ' },
+    'tts-stream-test-user-empty',
+    (evt) => badEvents.push(evt),
+    { audioAiClient: fakeAudioClient },
+  );
+  assert.equal(badRes.status, 400);
+  assert.equal(badRes.ok, false);
+  assert.equal(badEvents[0]?.type, 'error');
+});
+

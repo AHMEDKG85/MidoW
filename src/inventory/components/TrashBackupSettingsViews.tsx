@@ -1,7 +1,11 @@
 import React, { useState } from 'react';
 import { Download, RotateCcw, Settings, ShieldCheck, Trash2, Upload } from 'lucide-react';
 import { getInvDict } from '../i18n';
-import { downloadInventoryBackupJson, parseInventoryBackupPayload } from '../lib/backup';
+import {
+  detectNonInventoryBackupKind,
+  downloadInventoryBackupJson,
+  parseInventoryBackupPayload,
+} from '../lib/backup';
 import { readUploadedTextFile } from '../../utils/customerBackup';
 import {
   InvBackupPayload,
@@ -340,7 +344,26 @@ export const BackupView: React.FC<BackupViewProps> = ({
       const rawText = await readUploadedTextFile(file);
       const parsed = parseInventoryBackupPayload(rawText);
       if (!parsed) {
-        onToast(lang === 'en' ? 'Invalid backup JSON file' : 'ملف النسخة الاحتياطية غير صالح');
+        const nonInvKind = detectNonInventoryBackupKind(rawText);
+        if (nonInvKind === 'lenses') {
+          onToast(
+            lang === 'en'
+              ? 'This is a lens inventory backup — restore it from Lens Inventory in Settings'
+              : 'هذا ملف مخزون عدسات وليس إطارات — استعده من قسم مخزون العدسات في الإعدادات'
+          );
+        } else if (nonInvKind === 'customers_or_repairs') {
+          onToast(
+            lang === 'en'
+              ? 'This backup contains customers/repairs only without frames inventory'
+              : 'هذا الملف يخص العملاء/التصليح ولا يحتوي على بيانات مخزون النظارات'
+          );
+        } else {
+          onToast(
+            lang === 'en'
+              ? 'Invalid frames inventory backup file'
+              : 'ملف النسخة الاحتياطية غير صالح أو لا يحتوي على بيانات مخزون النظارات'
+          );
+        }
         return;
       }
       setPendingRestore(parsed);
@@ -381,7 +404,7 @@ export const BackupView: React.FC<BackupViewProps> = ({
               <span>{dict.actions.restoreBackup}</span>
               <input
                 type="file"
-                accept=".json,.txt,application/json,text/plain,application/octet-stream"
+                accept=".json,.txt,application/json,text/plain,*/*"
                 onChange={(e) => void handleUploadBackupFile(e)}
                 className="sr-only"
               />
@@ -401,7 +424,7 @@ export const BackupView: React.FC<BackupViewProps> = ({
               ? `Models: ${pendingRestore.models.length} · Variants: ${pendingRestore.variants.length} · Categories: ${pendingRestore.categories.length}${
                   pendingRestore.branches ? ` · Branches: ${pendingRestore.branches.length}` : ''
                 }`
-              : `الموديلات: ${pendingRestore.models.length} · النظارات بالمخزون: ${pendingRestore.variants.filter((v) => v.status === 'active').reduce((sum, v) => sum + Math.max(0, Number(v.qty) || 0), 0)} قطعة · الألوان: ${pendingRestore.variants.length} · التصنيفات: ${pendingRestore.categories.length}${
+              : `الموديلات: ${pendingRestore.models.length} · النظارات بالمخزون: ${pendingRestore.variants.filter((v) => v.status !== 'trashed').reduce((sum, v) => sum + Math.max(0, Number(v.qty) || 0), 0)} قطعة · الألوان: ${pendingRestore.variants.length} · التصنيفات: ${pendingRestore.categories.length}${
                   pendingRestore.branches ? ` · الفروع: ${pendingRestore.branches.length}` : ''
                 }`}
           </p>

@@ -21,6 +21,7 @@ import {
   runAssistantStream,
   runFashionIntelligence,
   synthesizeAssistantSpeech,
+  synthesizeAssistantSpeechStream,
   transcribeAssistantAudio,
 } from './server/assistantService';
 import {
@@ -1051,6 +1052,35 @@ async function startServer() {
   });
 
   app.post('/api/assistant/tts', requireOperationsAdmin, async (req: Request, res: Response) => {
+    const wantsStream =
+      String(req.headers.accept || '').includes('application/x-ndjson') ||
+      Boolean(req.body && typeof req.body === 'object' && (req.body as Record<string, unknown>).stream === true);
+
+    if (wantsStream) {
+      res.status(200);
+      res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('X-Accel-Buffering', 'no');
+      res.flushHeaders?.();
+      try {
+        await synthesizeAssistantSpeechStream(req.body, getAdminRateKey(req), (event) => {
+          if (!res.writableEnded) {
+            res.write(`${JSON.stringify(event)}\n`);
+          }
+        });
+      } catch (err) {
+        console.error('[/api/assistant/tts:stream] unexpected error:', err instanceof Error ? err.message : err);
+        if (!res.writableEnded) {
+          res.write(
+            `${JSON.stringify({ type: 'error', status: 500, error: 'تعذر تشغيل الرد الصوتي حالياً.' })}\n`,
+          );
+        }
+      } finally {
+        if (!res.writableEnded) res.end();
+      }
+      return;
+    }
+
     try {
       const result = await synthesizeAssistantSpeech(req.body, getAdminRateKey(req));
       res.status(result.status).setHeader('Cache-Control', 'no-store').json(result.json);
