@@ -2,6 +2,7 @@ import {
   ALLOWED_CHAT_MODELS,
   type AllowedChatModel,
   callBazaarlinkChatCompletion,
+  callGroqChatCompletion,
   callNvidiaChatCompletion,
   consumeAiQuota,
   CORE_GEMINI_MODEL,
@@ -13,10 +14,12 @@ import {
   resolveBazaarlinkApiKey,
   resolveChatModel,
   resolveGeminiApiKey,
+  resolveGroqApiKey,
   resolveNvidiaApiKey,
   resolveVoiceName,
   searchEyewearImagesWithPexels,
   searchWebWithTavily,
+  transcribeAudioWithGroq,
   TRANSCRIBE_GEMINI_MODEL,
   TTS_GEMINI_MODEL,
   validateExternalHttpUrl,
@@ -1100,9 +1103,10 @@ export async function runAssistant(
   deps?: RunAssistantDeps,
 ): Promise<AssistantResult> {
   const apiKey = resolveGeminiApiKey();
+  const groqKey = resolveGroqApiKey();
   const bazaarlinkKey = resolveBazaarlinkApiKey();
   const nvidiaKey = resolveNvidiaApiKey();
-  if (!apiKey && !bazaarlinkKey && !nvidiaKey && !deps?.aiClient) {
+  if (!apiKey && !groqKey && !bazaarlinkKey && !nvidiaKey && !deps?.aiClient) {
     return {
       status: 503,
       json: { ok: false, error: 'خدمة المساعد الذكي غير مفعّلة على الخادم حالياً.' },
@@ -1193,22 +1197,38 @@ export async function runAssistant(
 
   const inputText = buildInteractionInput(messages, memory);
 
-  const runOpenAiProviderFallback = async (provider: 'bazaarlink' | 'nvidia') => {
+  const runOpenAiProviderFallback = async (provider: 'groq' | 'bazaarlink' | 'nvidia') => {
     const jsonInstruction = `${systemInstruction}\n\nIMPORTANT RESPONSE FORMAT: Respond strictly with a single valid JSON object containing keys: "reply" (string), "whatsappDrafts" (array), and "suggestedActions" (array). Do not output markdown fences or prose outside the JSON.`;
+    const extractor = deps?.onTextDelta ? new IncrementalReplyStreamExtractor() : null;
     const res =
-      provider === 'bazaarlink'
-        ? await callBazaarlinkChatCompletion({
+      provider === 'groq'
+        ? await callGroqChatCompletion({
             systemInstruction: jsonInstruction,
             userPrompt: inputText,
             expectJson: true,
-            maxTokens: 2048,
+            maxTokens: speedMode === 'fast' ? 1200 : 2048,
+            ...(extractor
+              ? {
+                  onDelta: (chunk: string) => {
+                    const visible = extractor.push(chunk);
+                    if (visible) deps?.onTextDelta?.(visible);
+                  },
+                }
+              : {}),
           })
-        : await callNvidiaChatCompletion({
-            systemInstruction: jsonInstruction,
-            userPrompt: inputText,
-            expectJson: true,
-            maxTokens: 2048,
-          });
+        : provider === 'bazaarlink'
+          ? await callBazaarlinkChatCompletion({
+              systemInstruction: jsonInstruction,
+              userPrompt: inputText,
+              expectJson: true,
+              maxTokens: 2048,
+            })
+          : await callNvidiaChatCompletion({
+              systemInstruction: jsonInstruction,
+              userPrompt: inputText,
+              expectJson: true,
+              maxTokens: 2048,
+            });
     if (!res.ok || !res.text) {
       return { ok: false as const, error: res.error || `${provider} fallback failed`, status: res.status };
     }
@@ -1236,8 +1256,30 @@ export async function runAssistant(
     };
   };
 
-  if (!apiKey && (bazaarlinkKey || nvidiaKey) && !deps?.aiClient) {
+  const strictModel = obj.strictModel === true;
+  let triedGroqFastPath = false;
+  const shouldUseGroqFastPath =
+    !deps?.aiClient &&
+    Boolean(groqKey) &&
+    !strictModel &&
+    speedMode === 'fast' &&
+    attachments.length === 0 &&
+    (!shouldSearch || Boolean(tavilyRes?.ok));
+
+  if (shouldUseGroqFastPath) {
+    triedGroqFastPath = true;
+    const groqAttempt = await runOpenAiProviderFallback('groq');
+    if (groqAttempt.ok) return groqAttempt.result;
+  }
+
+  if (!apiKey && (groqKey || bazaarlinkKey || nvidiaKey) && !deps?.aiClient) {
     let lastFallbackStatus: number | undefined;
+    if (groqKey && !triedGroqFastPath) {
+      triedGroqFastPath = true;
+      const grAttempt = await runOpenAiProviderFallback('groq');
+      if (grAttempt.ok) return grAttempt.result;
+      lastFallbackStatus = grAttempt.status;
+    }
     if (bazaarlinkKey) {
       const blAttempt = await runOpenAiProviderFallback('bazaarlink');
       if (blAttempt.ok) return blAttempt.result;
@@ -1252,9 +1294,11 @@ export async function runAssistant(
       status: lastFallbackStatus === 401 || lastFallbackStatus === 403 ? 403 : 502,
       json: {
         ok: false,
-        error: bazaarlinkKey
-          ? 'تعذر الوصول للمحرك البديل (BazaarLink / NVIDIA) حالياً، تحقق من صلاحية مفتاح الخادم.'
-          : 'تعذر الوصول لنموذج NVIDIA NIM حالياً، تحقق من صلاحية NVIDIA_API_KEY.',
+        error: groqKey
+          ? 'تعذر الوصول لمحرك Groq AI أو المحركات البديلة حالياً، تحقق من صلاحية مفتاح الخادم.'
+          : bazaarlinkKey
+            ? 'تعذر الوصول للمحرك البديل (BazaarLink / NVIDIA) حالياً، تحقق من صلاحية مفتاح الخادم.'
+            : 'تعذر الوصول لنموذج NVIDIA NIM حالياً، تحقق من صلاحية NVIDIA_API_KEY.',
       },
     };
   }
@@ -1271,7 +1315,6 @@ export async function runAssistant(
     };
   };
   const requestedModel: AllowedChatModel = resolveChatModel(obj.model);
-  const strictModel = obj.strictModel === true;
   const primaryModel: AllowedChatModel =
     !strictModel &&
     requestedModel === CORE_GEMINI_MODEL &&
@@ -1586,6 +1629,11 @@ export async function runAssistant(
     }
   }
 
+  if (groqKey && !triedGroqFastPath && !deps?.aiClient) {
+    const grAttempt = await runOpenAiProviderFallback('groq');
+    if (grAttempt.ok) return grAttempt.result;
+  }
+
   if (bazaarlinkKey) {
     const blAttempt = await runOpenAiProviderFallback('bazaarlink');
     if (blAttempt.ok) return blAttempt.result;
@@ -1687,14 +1735,15 @@ export async function runFashionIntelligence(
   };
 }> {
   const apiKey = resolveGeminiApiKey();
+  const groqKey = resolveGroqApiKey();
   const bazaarlinkKey = resolveBazaarlinkApiKey();
   const nvidiaKey = resolveNvidiaApiKey();
-  if (!apiKey && !bazaarlinkKey && !nvidiaKey) {
+  if (!apiKey && !groqKey && !bazaarlinkKey && !nvidiaKey) {
     return {
       status: 503,
       json: {
         ok: false,
-        error: 'خدمة تحليل الموضة تحتاج ضبط GEMINI_API_KEY أو BAZAARLINK_API_KEY أو NVIDIA_API_KEY على الخادم.',
+        error: 'خدمة تحليل الموضة تحتاج ضبط GEMINI_API_KEY أو GROQ_API_KEY أو BAZAARLINK_API_KEY أو NVIDIA_API_KEY على الخادم.',
       },
     };
   }
@@ -1809,7 +1858,7 @@ ${cleanShopContext ? `<SHOP INVENTORY SNAPSHOT>\n${cleanShopContext}\n</SHOP INV
           if (isInvalidKeyError(describeAiError(err))) throw err;
         }
       }
-      if (!interaction && !bazaarlinkKey && !nvidiaKey && lastFashionErr) {
+      if (!interaction && !groqKey && !bazaarlinkKey && !nvidiaKey && lastFashionErr) {
         throw lastFashionErr;
       }
 
@@ -1851,26 +1900,36 @@ ${cleanShopContext ? `<SHOP INVENTORY SNAPSHOT>\n${cleanShopContext}\n</SHOP INV
     const fashionSystemPrompt =
       'You are an eyewear market intelligence analyst. Output ONLY a valid JSON object matching keys: topic, egyptMarketTrends (string[]), globalMarketTrends (string[]), topBrandsAnalysis (array of {brand, positioning, popularShapes, priceRangeNote, isVerifiedFact}), colorsAndMaterials (string[]), opticalVsSunTrends (string[]), localPricingTiers (string[]), stockRecommendations (string[]), factVsForecastNote (string).';
 
-    const fallbackFashionRes = bazaarlinkKey
-      ? await callBazaarlinkChatCompletion({
-          systemInstruction: fashionSystemPrompt,
-          userPrompt: prompt,
-          expectJson: true,
-          maxTokens: 2200,
-        })
-      : { ok: false as const, text: undefined, error: undefined };
+    let finalFashionRes: { ok: boolean; text?: string; error?: string } = {
+      ok: false,
+      text: undefined,
+      error: undefined,
+    };
 
-    const finalFashionRes =
-      fallbackFashionRes.ok && fallbackFashionRes.text
-        ? fallbackFashionRes
-        : nvidiaKey
-          ? await callNvidiaChatCompletion({
-              systemInstruction: fashionSystemPrompt,
-              userPrompt: prompt,
-              expectJson: true,
-              maxTokens: 2200,
-            })
-          : fallbackFashionRes;
+    if (groqKey) {
+      finalFashionRes = await callGroqChatCompletion({
+        systemInstruction: fashionSystemPrompt,
+        userPrompt: prompt,
+        expectJson: true,
+        maxTokens: 2200,
+      });
+    }
+    if ((!finalFashionRes.ok || !finalFashionRes.text) && bazaarlinkKey) {
+      finalFashionRes = await callBazaarlinkChatCompletion({
+        systemInstruction: fashionSystemPrompt,
+        userPrompt: prompt,
+        expectJson: true,
+        maxTokens: 2200,
+      });
+    }
+    if ((!finalFashionRes.ok || !finalFashionRes.text) && nvidiaKey) {
+      finalFashionRes = await callNvidiaChatCompletion({
+        systemInstruction: fashionSystemPrompt,
+        userPrompt: prompt,
+        expectJson: true,
+        maxTokens: 2200,
+      });
+    }
 
     const fallbackText = finalFashionRes.ok ? finalFashionRes.text : undefined;
     if (!fallbackText) {
@@ -1946,7 +2005,8 @@ export async function transcribeAssistantAudio(
   rateKey: string,
 ): Promise<AssistantTranscribeResult> {
   const apiKey = resolveGeminiApiKey();
-  if (!apiKey) {
+  const groqKey = resolveGroqApiKey();
+  if (!apiKey && !groqKey) {
     return {
       status: 503,
       json: { ok: false, error: 'خدمة المساعد الذكي غير مفعّلة على الخادم حالياً.' },
@@ -1970,6 +2030,42 @@ export async function transcribeAssistantAudio(
   const mimeType = normalizeAudioMimeType(obj.mimeType);
   const promptText =
     'Transcribe accurately in original language (Egyptian Arabic, Arabic, English, or mixed). Keep numbers, phone numbers, prices, and optical terms (SPH, CYL, AXIS, ADD, IPD, B.N., PH.G, Blue Cut) exact. Return ONLY the transcript.';
+
+  if (groqKey) {
+    const groqSttRes = await transcribeAudioWithGroq({
+      audioBase64: cleanBase64,
+      mimeType,
+      prompt: 'Mido Optics, SPH, CYL, AXIS, ADD, IPD, B.N., PH.G, Blue Cut, عميل, نظارة, عدسات, كشف',
+      language: obj.language,
+    });
+    if (groqSttRes.ok && groqSttRes.transcript) {
+      return { status: 200, json: { ok: true, transcript: groqSttRes.transcript } };
+    }
+    if (!apiKey) {
+      if (groqSttRes.status === 401 || groqSttRes.status === 403) {
+        return {
+          status: 403,
+          json: { ok: false, error: 'مفتاح Groq غير صالح أو لا يملك الصلاحية المطلوبة.' },
+        };
+      }
+      if (groqSttRes.status === 429) {
+        return {
+          status: 429,
+          json: { ok: false, error: 'خدمة الصوت وصلت للحد المسموح حالياً، جرّب بعد شوية.' },
+        };
+      }
+      if (groqSttRes.status === 422) {
+        return {
+          status: 422,
+          json: { ok: false, error: 'ما قدرتش أسمع الكلام بوضوح، جرّب تتكلم أقرب للمايك.' },
+        };
+      }
+      return {
+        status: 502,
+        json: { ok: false, error: 'تعذر تحويل الصوت لنص حالياً، جرّب تاني.' },
+      };
+    }
+  }
 
   const audioAi = getV1BetaAiClient(apiKey);
   const standardAi = getStandardAiClient(apiKey);

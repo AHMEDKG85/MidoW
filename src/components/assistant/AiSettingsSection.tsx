@@ -502,8 +502,8 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({
           </div>
           <p className="text-[11px] leading-relaxed opacity-90">
             {isEn
-              ? 'API keys are never entered or exposed in the browser. Configure GEMINI_API_KEY (primary), BAZAARLINK_API_KEY / NVIDIA_API_KEY (text fallback), TAVILY_API_KEY (web search cards), and PEXELS_API_KEY (eyewear photo gallery) in your server environment variables.'
-              : 'لا يتم إدخال أو تخزين أي مفاتيح API داخل المتصفح مطلقاً. يتم ضبط GEMINI_API_KEY (أساسي)، وBAZAARLINK_API_KEY / NVIDIA_API_KEY (بدائل المحادثة)، وTAVILY_API_KEY (لبحث الويب المتقدم)، وPEXELS_API_KEY (لمعرض صور النظارات) في إعدادات متغيرات البيئة على الخادم.'}
+              ? 'API keys are never entered or exposed in the browser. Configure GEMINI_API_KEY (primary), GROQ_API_KEY (ultra-fast chat & Whisper STT), BAZAARLINK_API_KEY / NVIDIA_API_KEY (text fallback), TAVILY_API_KEY (web search cards), and PEXELS_API_KEY (eyewear photo gallery) in your server environment variables.'
+              : 'لا يتم إدخال أو تخزين أي مفاتيح API داخل المتصفح مطلقاً. يتم ضبط GEMINI_API_KEY (أساسي)، وGROQ_API_KEY (للرد السريع وتفريغ الصوت)، وBAZAARLINK_API_KEY / NVIDIA_API_KEY (بدائل المحادثة)، وTAVILY_API_KEY (لبحث الويب المتقدم)، وPEXELS_API_KEY (لمعرض صور النظارات) في إعدادات متغيرات البيئة على الخادم.'}
           </p>
         </div>
       </div>

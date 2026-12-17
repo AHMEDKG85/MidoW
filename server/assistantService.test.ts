@@ -3,12 +3,17 @@ import { test } from 'node:test';
 import {
   CORE_GEMINI_MODEL,
   DEFAULT_BAZAARLINK_MODEL,
+  DEFAULT_GROQ_MODEL,
+  DEFAULT_GROQ_STT_MODEL,
   getAiEventLogs,
   getAiServicesStatus,
   isUnsafePublicUrlHostname,
   recordAiEvent,
   resolveBazaarlinkApiKey,
   resolveBazaarlinkModel,
+  resolveGroqApiKey,
+  resolveGroqModel,
+  resolveGroqSttModel,
   validateExternalHttpUrl,
 } from './aiProviders.ts';
 import {
@@ -284,6 +289,7 @@ test('assistant: بدون مفتاح يرجّع 503 برسالة واضحة', as
     e: process.env.NVIDIA_API_KEY,
     f: process.env.NVAPI_KEY,
     g: process.env.BAZAARLINK_API_KEY,
+    h: process.env.GROQ_API_KEY,
   };
   delete process.env.GEMINI_API_KEY;
   delete process.env.GOOGLE_API_KEY;
@@ -292,6 +298,7 @@ test('assistant: بدون مفتاح يرجّع 503 برسالة واضحة', as
   delete process.env.NVIDIA_API_KEY;
   delete process.env.NVAPI_KEY;
   delete process.env.BAZAARLINK_API_KEY;
+  delete process.env.GROQ_API_KEY;
   const r = await runAssistant({ messages: [{ role: 'user', text: 'hi' }] }, 't1');
   assert.equal(r.status, 503);
   assert.match(r.json.error ?? '', /المساعد الذكي/);
@@ -302,6 +309,7 @@ test('assistant: بدون مفتاح يرجّع 503 برسالة واضحة', as
   if (saved.e) process.env.NVIDIA_API_KEY = saved.e;
   if (saved.f) process.env.NVAPI_KEY = saved.f;
   if (saved.g) process.env.BAZAARLINK_API_KEY = saved.g;
+  if (saved.h) process.env.GROQ_API_KEY = saved.h;
 });
 
 test('assistant: رسائل غير صالحة ترجع 400', async () => {
@@ -337,11 +345,13 @@ test('assistant: التحقق من مدخلات تحويل الصوت والنط
     b: process.env.GOOGLE_API_KEY,
     c: process.env.API_KEY,
     d: process.env.GOOGLE_GENERATIVE_AI_API_KEY,
+    e: process.env.GROQ_API_KEY,
   };
   delete process.env.GEMINI_API_KEY;
   delete process.env.GOOGLE_API_KEY;
   delete process.env.API_KEY;
   delete process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+  delete process.env.GROQ_API_KEY;
 
   const missingKeyAudio = await transcribeAssistantAudio({ audioBase64: 'AAAA' }, 'voice-1');
   assert.equal(missingKeyAudio.status, 503);
@@ -361,6 +371,7 @@ test('assistant: التحقق من مدخلات تحويل الصوت والنط
   if (saved.b) process.env.GOOGLE_API_KEY = saved.b;
   if (saved.c) process.env.API_KEY = saved.c;
   if (saved.d) process.env.GOOGLE_GENERATIVE_AI_API_KEY = saved.d;
+  if (saved.e) process.env.GROQ_API_KEY = saved.e;
 });
 
 test('assistant: يفرض بوابة التأكيد على تعديل الهاتف وإضافة منتج للمخزون', () => {
@@ -862,6 +873,145 @@ test('assistant: يمرّر توجيه الإيجاز في speedMode fast لتق
 
   assert.equal(res.status, 200);
   assert.match(capturedSystem, /Speed mode:/);
+});
+
+test('assistant: يدعم Groq AI للمحادثة السريعة وتفريغ الصوت Whisper مع إخفاء gsk_ في السجلات', async () => {
+  const saved = {
+    gemini: process.env.GEMINI_API_KEY,
+    google: process.env.GOOGLE_API_KEY,
+    api: process.env.API_KEY,
+    gen: process.env.GOOGLE_GENERATIVE_AI_API_KEY,
+    groqKey: process.env.GROQ_API_KEY,
+    groqModel: process.env.GROQ_MODEL,
+    groqSttModel: process.env.GROQ_STT_MODEL,
+  };
+  const originalFetch = globalThis.fetch;
+
+  try {
+    delete process.env.GEMINI_API_KEY;
+    delete process.env.GOOGLE_API_KEY;
+    delete process.env.API_KEY;
+    delete process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+    delete process.env.GROQ_MODEL;
+    delete process.env.GROQ_STT_MODEL;
+
+    process.env.GROQ_API_KEY = 'gsk_testplaceholderkey987654321';
+    assert.equal(resolveGroqApiKey(), 'gsk_testplaceholderkey987654321');
+    assert.equal(resolveGroqModel(), DEFAULT_GROQ_MODEL);
+    assert.equal(resolveGroqSttModel(), DEFAULT_GROQ_STT_MODEL);
+    assert.equal(DEFAULT_GROQ_MODEL, 'llama-3.3-70b-versatile');
+    assert.equal(DEFAULT_GROQ_STT_MODEL, 'whisper-large-v3-turbo');
+
+    const status = getAiServicesStatus('groq-status-test');
+    const groqCard = status.providers.find((p) => p.id === 'groq');
+    assert.ok(groqCard);
+    assert.equal(groqCard.configured, true);
+    assert.equal(groqCard.status, 'ready');
+    assert.equal(groqCard.activeModel, 'llama-3.3-70b-versatile');
+
+    recordAiEvent('error', 'core', 'Groq failure with gsk_secretplaceholder1234567890abcd');
+    const logs = getAiEventLogs(5);
+    assert.equal(logs[0]?.message.includes('gsk_secretplaceholder1234567890abcd'), false);
+    assert.match(logs[0]?.message ?? '', /\[redacted-key\]/);
+
+    // 1. Test streaming SSE Groq chat
+    let capturedChatUrl = '';
+    let capturedChatAuth = '';
+    let capturedChatModel = '';
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      capturedChatUrl = String(input);
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      capturedChatAuth = headers.Authorization || '';
+      const parsedBody = JSON.parse(String(init?.body || '{}')) as { model?: string; stream?: boolean };
+      capturedChatModel = parsedBody.model || '';
+      assert.equal(parsedBody.stream, true);
+
+      const encoder = new TextEncoder();
+      const sseChunks = [
+        'data: {"choices":[{"delta":{"content":"{\\"reply\\":\\"رد سريع "}}]}\n\n',
+        'data: {"choices":[{"delta":{"content":"من Groq!\\",\\"whatsappDrafts\\":[],\\"suggestedActions\\":[]}"}}]}\n\n',
+        'data: [DONE]\n\n',
+      ];
+      const stream = new ReadableStream({
+        start(controller) {
+          for (const c of sseChunks) controller.enqueue(encoder.encode(c));
+          controller.close();
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream' },
+      });
+    }) as typeof fetch;
+
+    const streamEvents: AssistantStreamEvent[] = [];
+    const chatRes = await runAssistantStream(
+      {
+        messages: [{ role: 'user', text: 'ازيك' }],
+        speedMode: 'fast',
+        allowWebSearch: false,
+      },
+      'groq-stream-user',
+      (ev) => streamEvents.push(ev),
+    );
+    assert.equal(chatRes.status, 200);
+    assert.equal(chatRes.json.ok, true);
+    assert.equal(chatRes.json.modelUsed, 'groq:llama-3.3-70b-versatile');
+    assert.equal(chatRes.json.reply, 'رد سريع من Groq!');
+    assert.equal(capturedChatUrl, 'https://api.groq.com/openai/v1/chat/completions');
+    assert.equal(capturedChatAuth, 'Bearer gsk_testplaceholderkey987654321');
+    assert.equal(capturedChatModel, 'llama-3.3-70b-versatile');
+    const streamedDelta = streamEvents
+      .filter((e): e is Extract<AssistantStreamEvent, { type: 'delta' }> => e.type === 'delta')
+      .map((e) => e.text)
+      .join('');
+    assert.equal(streamedDelta, 'رد سريع من Groq!');
+
+    // 2. Test Groq Whisper audio transcription
+    let capturedSttUrl = '';
+    let capturedSttAuth = '';
+    let capturedFormModel = '';
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      capturedSttUrl = String(input);
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      capturedSttAuth = headers.Authorization || '';
+      const form = init?.body as FormData;
+      assert.ok(form instanceof FormData);
+      capturedFormModel = String(form.get('model') || '');
+      assert.ok(form.get('file'));
+      return new Response(
+        JSON.stringify({ text: 'عميل أحمد عاوز عدسات بلوكت -1.50' }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }) as typeof fetch;
+
+    const sttRes = await transcribeAssistantAudio(
+      { audioBase64: 'UklGRiQAAABXQVZFZm10IBAAAAABAAEA', mimeType: 'audio/webm' },
+      'groq-stt-user',
+    );
+    assert.equal(sttRes.status, 200);
+    assert.equal(sttRes.json.ok, true);
+    assert.equal(sttRes.json.transcript, 'عميل أحمد عاوز عدسات بلوكت -1.50');
+    assert.equal(capturedSttUrl, 'https://api.groq.com/openai/v1/audio/transcriptions');
+    assert.equal(capturedSttAuth, 'Bearer gsk_testplaceholderkey987654321');
+    assert.equal(capturedFormModel, 'whisper-large-v3-turbo');
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (saved.gemini !== undefined) process.env.GEMINI_API_KEY = saved.gemini;
+    else delete process.env.GEMINI_API_KEY;
+    if (saved.google !== undefined) process.env.GOOGLE_API_KEY = saved.google;
+    else delete process.env.GOOGLE_API_KEY;
+    if (saved.api !== undefined) process.env.API_KEY = saved.api;
+    else delete process.env.API_KEY;
+    if (saved.gen !== undefined) process.env.GOOGLE_GENERATIVE_AI_API_KEY = saved.gen;
+    else delete process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+    if (saved.groqKey !== undefined) process.env.GROQ_API_KEY = saved.groqKey;
+    else delete process.env.GROQ_API_KEY;
+    if (saved.groqModel !== undefined) process.env.GROQ_MODEL = saved.groqModel;
+    else delete process.env.GROQ_MODEL;
+    if (saved.groqSttModel !== undefined) process.env.GROQ_STT_MODEL = saved.groqSttModel;
+    else delete process.env.GROQ_STT_MODEL;
+  }
 });
 
 

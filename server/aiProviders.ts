@@ -8,6 +8,8 @@ export const TRANSCRIBE_GEMINI_MODEL = 'gemini-3.5-transcribe';
 export const TTS_GEMINI_MODEL = 'gemini-3.8-flash-lite-tts';
 export const DEFAULT_NVIDIA_MODEL = 'meta/llama-3.3-70b-instruct';
 export const DEFAULT_BAZAARLINK_MODEL = 'qwen/qwen3.7-flash:free';
+export const DEFAULT_GROQ_MODEL = 'llama-3.3-70b-versatile';
+export const DEFAULT_GROQ_STT_MODEL = 'whisper-large-v3-turbo';
 
 export const ALLOWED_CHAT_MODELS = [
   'gemini-4-hydrogen',
@@ -89,6 +91,7 @@ export interface ProviderHealthStatus {
   id:
     | 'gemini_core'
     | 'gemini_live'
+    | 'groq'
     | 'bazaarlink'
     | 'nvidia_nim'
     | 'tavily_search'
@@ -156,6 +159,18 @@ export function resolveBazaarlinkModel(): string {
   return String(process.env.BAZAARLINK_MODEL || '').trim() || DEFAULT_BAZAARLINK_MODEL;
 }
 
+export function resolveGroqApiKey(): string {
+  return String(process.env.GROQ_API_KEY || '').trim();
+}
+
+export function resolveGroqModel(): string {
+  return String(process.env.GROQ_MODEL || '').trim() || DEFAULT_GROQ_MODEL;
+}
+
+export function resolveGroqSttModel(): string {
+  return String(process.env.GROQ_STT_MODEL || '').trim() || DEFAULT_GROQ_STT_MODEL;
+}
+
 export function resolveChatModel(preferred?: unknown): AllowedChatModel {
   const pref = typeof preferred === 'string' ? preferred.trim() : '';
   if ((ALLOWED_CHAT_MODELS as readonly string[]).includes(pref)) {
@@ -220,6 +235,7 @@ export function recordAiEvent(
     .replace(/tvly-[0-9A-Za-z_-]{12,}/gi, '[redacted-key]')
     .replace(/nvapi-[0-9A-Za-z_-]{12,}/gi, '[redacted-key]')
     .replace(/sk-bl-[0-9A-Za-z_-]{12,}/gi, '[redacted-key]')
+    .replace(/gsk_[0-9A-Za-z_-]{12,}/gi, '[redacted-key]')
     .replace(/Bearer\s+[0-9A-Za-z._-]+/gi, 'Bearer [redacted]')
     .trim()
     .slice(0, 320);
@@ -837,6 +853,8 @@ async function callOpenAiCompatibleChatCompletion(params: {
   userPrompt: string;
   expectJson?: boolean;
   maxTokens?: number;
+  timeoutMs?: number;
+  onDelta?: (deltaText: string) => void;
 }): Promise<{
   ok: boolean;
   text?: string;
@@ -844,7 +862,7 @@ async function callOpenAiCompatibleChatCompletion(params: {
   status?: number;
   error?: string;
 }> {
-  const { providerName, endpointUrl, apiKey, missingKeyError, modelUsed } = params;
+  const { providerName, endpointUrl, apiKey, missingKeyError, modelUsed, onDelta } = params;
   if (!apiKey) {
     return {
       ok: false,
@@ -854,15 +872,15 @@ async function callOpenAiCompatibleChatCompletion(params: {
     };
   }
 
-  const runRequest = async (useJsonFormat: boolean) => {
+  const runRequest = async (useJsonFormat: boolean, allowStream: boolean) => {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 15_000);
+    const timer = setTimeout(() => controller.abort(), params.timeoutMs ?? 15_000);
     try {
       const response = await fetch(endpointUrl, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Accept: 'application/json',
+          Accept: allowStream ? 'text/event-stream, application/json' : 'application/json',
           Authorization: `Bearer ${apiKey}`,
         },
         body: JSON.stringify({
@@ -874,9 +892,66 @@ async function callOpenAiCompatibleChatCompletion(params: {
           temperature: 0.25,
           max_tokens: params.maxTokens ?? 1800,
           ...(useJsonFormat ? { response_format: { type: 'json_object' } } : {}),
+          ...(allowStream ? { stream: true } : {}),
         }),
         signal: controller.signal,
       });
+
+      const contentType = (response.headers.get('content-type') || '').toLowerCase();
+      if (response.ok && allowStream && contentType.includes('text/event-stream') && response.body) {
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder('utf-8');
+        let buffer = '';
+        let fullText = '';
+
+        const consumeLine = (line: string) => {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith('data:')) return;
+          const payloadStr = trimmed.slice(5).trim();
+          if (!payloadStr || payloadStr === '[DONE]') return;
+          try {
+            const parsed = JSON.parse(payloadStr) as {
+              choices?: Array<{ delta?: { content?: string }; message?: { content?: string } }>;
+            };
+            const piece =
+              parsed?.choices?.[0]?.delta?.content ??
+              parsed?.choices?.[0]?.message?.content ??
+              '';
+            if (piece) {
+              fullText += piece;
+              onDelta?.(piece);
+            }
+          } catch {
+            // ignore partial/malformed SSE chunk
+          }
+        };
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let newlineIdx = buffer.indexOf('\n');
+          while (newlineIdx !== -1) {
+            const line = buffer.slice(0, newlineIdx);
+            buffer = buffer.slice(newlineIdx + 1);
+            consumeLine(line);
+            newlineIdx = buffer.indexOf('\n');
+          }
+        }
+        buffer += decoder.decode();
+        if (buffer.trim()) consumeLine(buffer);
+
+        const cleanStreamText = fullText.trim();
+        if (!cleanStreamText) {
+          return {
+            ok: false,
+            modelUsed,
+            status: 502,
+            error: `Empty ${providerName} response.`,
+          };
+        }
+        return { ok: true, text: cleanStreamText, modelUsed };
+      }
 
       const payload = (await response.json().catch(() => ({}))) as {
         choices?: Array<{ message?: { content?: string } }>;
@@ -903,6 +978,9 @@ async function callOpenAiCompatibleChatCompletion(params: {
           error: `Empty ${providerName} response.`,
         };
       }
+      if (allowStream && onDelta) {
+        onDelta(text);
+      }
       return { ok: true, text, modelUsed };
     } catch (err) {
       return {
@@ -916,14 +994,135 @@ async function callOpenAiCompatibleChatCompletion(params: {
     }
   };
 
-  let res = await runRequest(Boolean(params.expectJson));
+  let res = await runRequest(Boolean(params.expectJson), Boolean(onDelta));
   if (!res.ok && params.expectJson && res.status === 400) {
-    res = await runRequest(false);
+    res = await runRequest(false, Boolean(onDelta));
   }
   if (!res.ok) {
     recordAiEvent('error', 'core', `${providerName} (${modelUsed}) error: ${res.error || 'unknown'}`);
   }
   return res;
+}
+
+export async function callGroqChatCompletion(params: {
+  systemInstruction: string;
+  userPrompt: string;
+  expectJson?: boolean;
+  maxTokens?: number;
+  onDelta?: (deltaText: string) => void;
+}): Promise<{
+  ok: boolean;
+  text?: string;
+  modelUsed: string;
+  status?: number;
+  error?: string;
+}> {
+  return callOpenAiCompatibleChatCompletion({
+    providerName: 'Groq AI',
+    endpointUrl: 'https://api.groq.com/openai/v1/chat/completions',
+    apiKey: resolveGroqApiKey(),
+    missingKeyError: 'GROQ_API_KEY is not configured.',
+    modelUsed: resolveGroqModel(),
+    timeoutMs: 12_000,
+    ...params,
+  });
+}
+
+function extensionForAudioMime(mimeType: string): string {
+  const lower = mimeType.toLowerCase();
+  if (lower.includes('mp4') || lower.includes('m4a')) return 'm4a';
+  if (lower.includes('mpeg') || lower.includes('mp3')) return 'mp3';
+  if (lower.includes('wav')) return 'wav';
+  if (lower.includes('ogg')) return 'ogg';
+  if (lower.includes('aac')) return 'aac';
+  if (lower.includes('flac')) return 'flac';
+  return 'webm';
+}
+
+export async function transcribeAudioWithGroq(params: {
+  audioBase64: string;
+  mimeType: string;
+  prompt?: string;
+  language?: unknown;
+}): Promise<{
+  ok: boolean;
+  transcript?: string;
+  modelUsed: string;
+  status?: number;
+  error?: string;
+}> {
+  const apiKey = resolveGroqApiKey();
+  const modelUsed = resolveGroqSttModel();
+  if (!apiKey) {
+    return {
+      ok: false,
+      modelUsed,
+      status: 503,
+      error: 'GROQ_API_KEY is not configured.',
+    };
+  }
+
+  const ext = extensionForAudioMime(params.mimeType);
+  const audioBuffer = Buffer.from(params.audioBase64, 'base64');
+  const form = new FormData();
+  form.append('file', new Blob([audioBuffer], { type: params.mimeType || 'audio/webm' }), `voice.${ext}`);
+  form.append('model', modelUsed);
+  form.append('response_format', 'json');
+  if (params.prompt) {
+    form.append('prompt', params.prompt.slice(0, 400));
+  }
+  if (params.language === 'ar' || params.language === 'en') {
+    form.append('language', params.language);
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12_000);
+  try {
+    const response = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: form,
+      signal: controller.signal,
+    });
+    const payload = (await response.json().catch(() => ({}))) as {
+      text?: string;
+      error?: { message?: string };
+      detail?: string;
+    };
+    if (!response.ok) {
+      const errMsg = payload?.error?.message || payload?.detail || `Groq Whisper HTTP ${response.status}`;
+      recordAiEvent('error', 'live', `Groq Whisper (${modelUsed}) error: ${errMsg}`);
+      return {
+        ok: false,
+        modelUsed,
+        status: response.status,
+        error: errMsg,
+      };
+    }
+    const transcript = String(payload?.text || '').trim();
+    if (!transcript) {
+      return {
+        ok: false,
+        modelUsed,
+        status: 422,
+        error: 'Empty Groq transcript.',
+      };
+    }
+    return { ok: true, transcript, modelUsed };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    recordAiEvent('error', 'live', `Groq Whisper (${modelUsed}) error: ${msg}`);
+    return {
+      ok: false,
+      modelUsed,
+      status: 502,
+      error: msg,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function callNvidiaChatCompletion(params: {
@@ -982,26 +1181,24 @@ export function getAiServicesStatus(rateKey = 'admin'): {
   providers: ProviderHealthStatus[];
 } {
   const hasGemini = Boolean(resolveGeminiApiKey());
+  const hasGroq = Boolean(resolveGroqApiKey());
   const hasBazaarlink = Boolean(resolveBazaarlinkApiKey());
   const hasNvidia = Boolean(resolveNvidiaApiKey());
   const hasTavily = Boolean(resolveTavilyApiKey());
   const hasPexels = Boolean(resolvePexelsApiKey());
   const activeChatModel = resolveChatModel();
+  const groqModel = resolveGroqModel();
+  const groqSttModel = resolveGroqSttModel();
   const bazaarlinkModel = resolveBazaarlinkModel();
   const nvidiaModel = resolveNvidiaModel();
-  const hasTextFallback = hasBazaarlink || hasNvidia;
-  const fallbackNamesAr =
-    hasBazaarlink && hasNvidia
-      ? 'BazaarLink AI / NVIDIA NIM'
-      : hasBazaarlink
-        ? 'BazaarLink AI'
-        : 'NVIDIA NIM';
-  const fallbackNamesEn =
-    hasBazaarlink && hasNvidia
-      ? 'BazaarLink AI / NVIDIA NIM'
-      : hasBazaarlink
-        ? 'BazaarLink AI'
-        : 'NVIDIA NIM';
+  const hasTextFallback = hasGroq || hasBazaarlink || hasNvidia;
+  const fallbackNamesList = [
+    ...(hasGroq ? ['Groq AI'] : []),
+    ...(hasBazaarlink ? ['BazaarLink AI'] : []),
+    ...(hasNvidia ? ['NVIDIA NIM'] : []),
+  ];
+  const fallbackNamesAr = fallbackNamesList.join(' / ');
+  const fallbackNamesEn = fallbackNamesList.join(' / ');
 
   const providers: ProviderHealthStatus[] = [
     {
@@ -1014,12 +1211,12 @@ export function getAiServicesStatus(rateKey = 'admin'): {
       detailAr: hasGemini
         ? `مفعّل ويعمل بالنموذج ${activeChatModel}`
         : hasTextFallback
-          ? `غير مضبوط؛ يعمل المساعد نصياً عبر بديل ${fallbackNamesAr} لحين إضافة GEMINI_API_KEY.`
+          ? `غير مضبوط؛ يعمل المساعد نصياً عبر ${fallbackNamesAr} لحين إضافة GEMINI_API_KEY.`
           : 'أضف GEMINI_API_KEY على الخادم لتفعيل المساعد.',
       detailEn: hasGemini
         ? `Active with ${activeChatModel}`
         : hasTextFallback
-          ? `Not set; text chat is using ${fallbackNamesEn} fallback until GEMINI_API_KEY is added.`
+          ? `Not set; text chat is using ${fallbackNamesEn} until GEMINI_API_KEY is added.`
           : 'Configure GEMINI_API_KEY on server secrets.',
     },
     {
@@ -1035,6 +1232,20 @@ export function getAiServicesStatus(rateKey = 'admin'): {
       detailEn: hasGemini
         ? `Two-way audio ready (${LIVE_VOICE_GEMINI_MODEL})`
         : 'Requires GEMINI_API_KEY on server.',
+    },
+    {
+      id: 'groq',
+      labelAr: 'السرعة الفائقة (Groq + Whisper)',
+      labelEn: 'Ultra-Fast AI (Groq + Whisper)',
+      configured: hasGroq,
+      activeModel: groqModel,
+      status: hasGroq ? 'ready' : 'unconfigured',
+      detailAr: hasGroq
+        ? `مفعّل للرد الفوري (${groqModel}) وتفريغ الصوت (${groqSttModel})`
+        : 'اختياري: أضف GROQ_API_KEY في متغيرات الخادم لتسريع الردود وتفريغ الصوت.',
+      detailEn: hasGroq
+        ? `Active for ultra-fast replies (${groqModel}) & Whisper STT (${groqSttModel})`
+        : 'Optional: add GROQ_API_KEY on server for ultra-fast replies & STT.',
     },
     {
       id: 'bazaarlink',
@@ -1209,7 +1420,38 @@ export async function runAiConnectionTests(): Promise<{
     }
   }
 
-  // 2. Test BazaarLink AI (if configured)
+  // 2. Test Groq AI (if configured)
+  const tGroq = Date.now();
+  if (resolveGroqApiKey()) {
+    const grRes = await callGroqChatCompletion({
+      systemInstruction: 'Reply with OK only.',
+      userPrompt: 'OK',
+      expectJson: false,
+      maxTokens: 12,
+    });
+    const latencyMs = Date.now() - tGroq;
+    results.push({
+      id: 'groq',
+      ok: grRes.ok,
+      latencyMs,
+      messageAr: grRes.ok
+        ? `متصل بنجاح (${grRes.modelUsed}) — ${latencyMs}ms`
+        : grRes.error || 'فشل الاتصال بـ Groq AI',
+      messageEn: grRes.ok
+        ? `Connected (${grRes.modelUsed}) in ${latencyMs}ms`
+        : grRes.error || 'Groq AI failed',
+    });
+  } else {
+    results.push({
+      id: 'groq',
+      ok: false,
+      latencyMs: 0,
+      messageAr: 'غير مفعّل (GROQ_API_KEY اختياري غير موجود).',
+      messageEn: 'Not configured (optional GROQ_API_KEY missing).',
+    });
+  }
+
+  // 3. Test BazaarLink AI (if configured)
   const tBazaarlink = Date.now();
   if (resolveBazaarlinkApiKey()) {
     const blRes = await callBazaarlinkChatCompletion({
