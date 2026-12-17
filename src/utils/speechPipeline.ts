@@ -1,6 +1,6 @@
 /**
  * Pure speech text cleaning, sentence/clause chunking, incremental streaming prefix extraction,
- * and low-latency Web Audio PCM16 streaming playback for Mido AI TTS.
+ * client-side LRU audio caching, concurrent prefetching, and low-latency Web Audio PCM16 playback.
  */
 
 export const MAX_TTS_SPEECH_CHARS = 1400;
@@ -21,8 +21,8 @@ const SENTENCE_END_REGEX = /([.!؟?\n]+|،(?=\s+)|,(?=\s+))/g;
 
 /**
  * Splits clean spoken text into low-latency chunks:
- * - First chunk is kept compact (`firstChunkMaxChars`) so TTS starts playing in <500ms.
- * - Subsequent chunks balance natural phrasing with minimal round-trips.
+ * - First chunk is compact (`firstChunkMaxChars`) so TTS starts playing immediately.
+ * - Subsequent chunks are larger (`nextChunkMaxChars`) and prefetched concurrently to eliminate gaps.
  */
 export function splitSpeechChunks(
   raw: string,
@@ -31,8 +31,8 @@ export function splitSpeechChunks(
   const clean = cleanTextForSpeech(raw);
   if (!clean) return [];
 
-  const firstMax = Math.max(40, opts.firstChunkMaxChars ?? 125);
-  const nextMax = Math.max(80, opts.nextChunkMaxChars ?? 260);
+  const firstMax = Math.max(36, opts.firstChunkMaxChars ?? 75);
+  const nextMax = Math.max(80, opts.nextChunkMaxChars ?? 320);
 
   if (clean.length <= firstMax) return [clean];
 
@@ -101,14 +101,13 @@ export function splitSpeechChunks(
 export function extractSpeakableSentencePrefix(
   buffer: string,
   emittedUpTo: number,
-  minChunkChars = 24,
-  maxChunkChars = 140,
+  minChunkChars = 20,
+  maxChunkChars = 130,
 ): { chunk: string; nextOffset: number } | null {
   if (!buffer || emittedUpTo >= buffer.length) return null;
   const slice = buffer.slice(emittedUpTo);
   if (slice.length < minChunkChars) return null;
 
-  // Prefer natural sentence/clause endings once we have enough words
   const boundaryRe = /([.!؟?\n]+|،\s+|,\s+)/g;
   let match: RegExpExecArray | null;
   while ((match = boundaryRe.exec(slice)) !== null) {
@@ -124,7 +123,6 @@ export function extractSpeakableSentencePrefix(
     }
   }
 
-  // If the AI is producing a very long clause without punctuation, flush at word boundary
   if (slice.length >= maxChunkChars) {
     let cut = slice.lastIndexOf(' ', maxChunkChars);
     if (cut < minChunkChars) cut = maxChunkChars;
@@ -154,6 +152,52 @@ export function decodeBase64Pcm16ToFloat32(base64: string): Float32Array {
   return float32;
 }
 
+export type CachedTtsAudio =
+  | { kind: 'pcm'; chunks: string[]; mimeType: string }
+  | { kind: 'wav'; data: string; mimeType: string };
+
+const MAX_CLIENT_TTS_CACHE = 60;
+const MAX_CACHED_AUDIO_CHARS = 1_600_000;
+const clientTtsCache = new Map<string, CachedTtsAudio>();
+
+export function buildTtsClientCacheKey(voiceName: string, cleanText: string): string {
+  return `${voiceName.trim() || 'default'}|${cleanText}`;
+}
+
+export function getClientCachedTts(cacheKey: string): CachedTtsAudio | null {
+  const hit = clientTtsCache.get(cacheKey);
+  if (!hit) return null;
+  clientTtsCache.delete(cacheKey);
+  clientTtsCache.set(cacheKey, hit);
+  return hit;
+}
+
+export function setClientCachedTts(cacheKey: string, entry: CachedTtsAudio): void {
+  const size =
+    entry.kind === 'wav'
+      ? entry.data.length
+      : entry.chunks.reduce((sum, c) => sum + c.length, 0);
+  if (!size || size > MAX_CACHED_AUDIO_CHARS) return;
+  if (clientTtsCache.has(cacheKey)) {
+    clientTtsCache.delete(cacheKey);
+  } else if (clientTtsCache.size >= MAX_CLIENT_TTS_CACHE) {
+    const oldest = clientTtsCache.keys().next().value;
+    if (oldest !== undefined) clientTtsCache.delete(oldest);
+  }
+  clientTtsCache.set(cacheKey, entry);
+}
+
+export function clearClientTtsCache(): void {
+  clientTtsCache.clear();
+}
+
+export function getClientTtsCacheStats(): { size: number; keys: string[] } {
+  return {
+    size: clientTtsCache.size,
+    keys: Array.from(clientTtsCache.keys()),
+  };
+}
+
 export interface StreamingSpeechPlayCallbacks {
   getAuthHeaders: () => Promise<Record<string, string>>;
   voiceName: string;
@@ -161,23 +205,34 @@ export interface StreamingSpeechPlayCallbacks {
   onError?: (err: Error) => void;
 }
 
+interface QueuedSpeechSegment {
+  text: string;
+  cacheKey: string;
+  opts: StreamingSpeechPlayCallbacks & { allowBrowserFallback?: boolean };
+  prefetchPromise?: Promise<CachedTtsAudio | null>;
+}
+
+const PREFETCH_WINDOW = 2;
+
 /**
- * Progressive streaming speech synthesizer & Web Audio queue.
- * Plays 24kHz raw PCM chunks as they arrive over NDJSON streaming TTS,
- * supports pre-queuing multiple sentences while chat text is still streaming,
- * and falls back cleanly to browser SpeechSynthesis when needed.
+ * Progressive streaming speech synthesizer & Web Audio queue:
+ * - Warmup on user click eliminates AudioContext resume latency.
+ * - Client-side LRU audio cache enables instant 0ms replays.
+ * - Concurrent background prefetching downloads upcoming chunks while chunk 1 plays.
+ * - Sample-accurate onended drain removes inter-chunk polling gaps.
  */
 export class StreamingSpeechController {
   private audioCtx: AudioContext | null = null;
   private activeNodes = new Set<AudioBufferSourceNode>();
   private activeAudioEl: HTMLAudioElement | null = null;
   private nextPlaybackTime = 0;
-  private abortController: AbortController | null = null;
+  private abortControllers = new Set<AbortController>();
   private disposed = false;
   private startedPlayback = false;
-  private queue: Array<() => Promise<void>> = [];
+  private queue: QueuedSpeechSegment[] = [];
   private processing = false;
   private idleResolvers: Array<() => void> = [];
+  private drainWaiters: Array<() => void> = [];
 
   private ensureAudioContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -192,6 +247,21 @@ export class StreamingSpeechController {
       void this.audioCtx.resume().catch(() => {});
     }
     return this.audioCtx;
+  }
+
+  /**
+   * Call synchronously inside click/submit handlers so Web Audio unlocks before network requests finish.
+   */
+  public warmup(): void {
+    if (this.disposed) return;
+    this.ensureAudioContext();
+  }
+
+  private resolveDrainWaitersIfEmpty(): void {
+    if (this.activeNodes.size === 0 && this.drainWaiters.length > 0) {
+      const waiters = this.drainWaiters.splice(0, this.drainWaiters.length);
+      for (const resolve of waiters) resolve();
+    }
   }
 
   private enqueuePcmChunk(base64Pcm: string, onStart?: () => void): void {
@@ -210,7 +280,7 @@ export class StreamingSpeechController {
     src.connect(ctx.destination);
 
     const now = ctx.currentTime;
-    const startAt = Math.max(now + 0.012, this.nextPlaybackTime);
+    const startAt = Math.max(now + 0.008, this.nextPlaybackTime);
     this.nextPlaybackTime = startAt + buffer.duration;
 
     this.activeNodes.add(src);
@@ -221,6 +291,7 @@ export class StreamingSpeechController {
 
     src.onended = () => {
       this.activeNodes.delete(src);
+      this.resolveDrainWaitersIfEmpty();
     };
 
     src.start(startAt);
@@ -231,16 +302,20 @@ export class StreamingSpeechController {
     const ctx = this.audioCtx;
     if (!ctx || this.activeNodes.size === 0) return;
     const remainingMs = Math.max(0, (this.nextPlaybackTime - ctx.currentTime) * 1000);
-    if (remainingMs <= 10) return;
+    if (remainingMs <= 8) return;
     await new Promise<void>((resolve) => {
-      const timer = window.setTimeout(resolve, remainingMs + 40);
-      const check = window.setInterval(() => {
-        if (this.disposed || this.activeNodes.size === 0) {
-          window.clearTimeout(timer);
-          window.clearInterval(check);
-          resolve();
-        }
-      }, 60);
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(safetyTimer);
+        resolve();
+      };
+      const safetyTimer = window.setTimeout(done, remainingMs + 100);
+      this.drainWaiters.push(done);
+      if (this.disposed || this.activeNodes.size === 0) {
+        done();
+      }
     });
   }
 
@@ -299,19 +374,47 @@ export class StreamingSpeechController {
     });
   }
 
-  private async runTtsChunk(
-    text: string,
-    opts: StreamingSpeechPlayCallbacks & { allowBrowserFallback?: boolean },
+  private async playCachedEntry(
+    entry: CachedTtsAudio,
+    opts: StreamingSpeechPlayCallbacks,
+    waitForDrain: boolean,
   ): Promise<void> {
-    const clean = cleanTextForSpeech(text);
-    if (!clean || this.disposed) return;
+    if (this.disposed) return;
+    if (entry.kind === 'pcm') {
+      for (const chunk of entry.chunks) {
+        if (this.disposed) return;
+        this.enqueuePcmChunk(chunk, opts.onAudioStart);
+      }
+      if (waitForDrain) {
+        await this.waitForScheduledAudioDrain();
+      }
+      return;
+    }
+    await this.playWavAudio(entry.data, entry.mimeType, opts.onAudioStart);
+  }
+
+  private async fetchTtsSegment(
+    seg: QueuedSpeechSegment,
+    onPcmDelta?: (pcmBase64: string) => void,
+  ): Promise<CachedTtsAudio | null> {
+    const cached = getClientCachedTts(seg.cacheKey);
+    if (cached) {
+      if (onPcmDelta && cached.kind === 'pcm') {
+        for (const chunk of cached.chunks) {
+          if (this.disposed) return null;
+          onPcmDelta(chunk);
+        }
+      }
+      return cached;
+    }
+    if (this.disposed) return null;
 
     const controller = new AbortController();
-    this.abortController = controller;
+    this.abortControllers.add(controller);
 
     try {
-      const headers = await opts.getAuthHeaders();
-      if (this.disposed) return;
+      const headers = await seg.opts.getAuthHeaders();
+      if (this.disposed) return null;
 
       const res = await fetch('/api/assistant/tts', {
         method: 'POST',
@@ -321,8 +424,8 @@ export class StreamingSpeechController {
         },
         signal: controller.signal,
         body: JSON.stringify({
-          text: clean,
-          voiceName: opts.voiceName,
+          text: seg.text,
+          voiceName: seg.opts.voiceName,
           stream: true,
         }),
       });
@@ -337,10 +440,11 @@ export class StreamingSpeechController {
         const reader = res.body.getReader();
         const decoder = new TextDecoder('utf-8');
         let lineBuf = '';
-        let receivedAudio = false;
+        const pcmChunks: string[] = [];
+        let wavEntry: CachedTtsAudio | null = null;
         let streamError = '';
 
-        const handleLine = async (line: string) => {
+        const handleLine = (line: string) => {
           const trimmed = line.trim();
           if (!trimmed) return;
           try {
@@ -351,11 +455,14 @@ export class StreamingSpeechController {
               error?: string;
             };
             if (evt.type === 'audio' && evt.data) {
-              receivedAudio = true;
-              this.enqueuePcmChunk(evt.data, opts.onAudioStart);
+              pcmChunks.push(evt.data);
+              onPcmDelta?.(evt.data);
             } else if (evt.type === 'wav' && evt.data) {
-              receivedAudio = true;
-              await this.playWavAudio(evt.data, evt.mimeType || 'audio/wav', opts.onAudioStart);
+              wavEntry = {
+                kind: 'wav',
+                data: evt.data,
+                mimeType: evt.mimeType || 'audio/wav',
+              };
             } else if (evt.type === 'error' && evt.error) {
               streamError = evt.error;
             }
@@ -368,7 +475,7 @@ export class StreamingSpeechController {
           const { value, done } = await reader.read();
           if (this.disposed) {
             await reader.cancel().catch(() => {});
-            return;
+            return null;
           }
           if (value) {
             lineBuf += decoder.decode(value, { stream: !done });
@@ -376,22 +483,31 @@ export class StreamingSpeechController {
             while (nlIdx !== -1) {
               const line = lineBuf.slice(0, nlIdx);
               lineBuf = lineBuf.slice(nlIdx + 1);
-              await handleLine(line);
+              handleLine(line);
               nlIdx = lineBuf.indexOf('\n');
             }
           }
           if (done) {
             lineBuf += decoder.decode();
-            if (lineBuf.trim()) await handleLine(lineBuf);
+            if (lineBuf.trim()) handleLine(lineBuf);
             break;
           }
         }
 
-        if (!receivedAudio) {
-          throw new Error(streamError || 'تعذر توليد الصوت حالياً.');
+        if (pcmChunks.length > 0) {
+          const entry: CachedTtsAudio = {
+            kind: 'pcm',
+            chunks: pcmChunks,
+            mimeType: 'audio/l16;rate=24000',
+          };
+          setClientCachedTts(seg.cacheKey, entry);
+          return entry;
         }
-        await this.waitForScheduledAudioDrain();
-        return;
+        if (wavEntry) {
+          setClientCachedTts(seg.cacheKey, wavEntry);
+          return wavEntry;
+        }
+        throw new Error(streamError || 'تعذر توليد الصوت حالياً.');
       }
 
       const data = (await res.json().catch(() => null)) as {
@@ -404,17 +520,68 @@ export class StreamingSpeechController {
       if (!data?.ok || !data.audioBase64) {
         throw new Error(data?.error || 'تعذر تشغيل الصوت حالياً.');
       }
-      await this.playWavAudio(data.audioBase64, data.mimeType || 'audio/wav', opts.onAudioStart);
+      const entry: CachedTtsAudio = {
+        kind: 'wav',
+        data: data.audioBase64,
+        mimeType: data.mimeType || 'audio/wav',
+      };
+      setClientCachedTts(seg.cacheKey, entry);
+      return entry;
+    } finally {
+      this.abortControllers.delete(controller);
+    }
+  }
+
+  private scheduleUpcomingPrefetches(): void {
+    if (this.disposed) return;
+    const limit = Math.min(PREFETCH_WINDOW, this.queue.length);
+    for (let i = 0; i < limit; i++) {
+      const seg = this.queue[i];
+      if (!seg.prefetchPromise) {
+        // Keep promise rejection handled until drainQueue awaits this segment
+        seg.prefetchPromise = this.fetchTtsSegment(seg);
+        void seg.prefetchPromise.catch(() => {});
+      }
+    }
+  }
+
+  private async runSegment(seg: QueuedSpeechSegment, isLastQueued: boolean): Promise<void> {
+    if (this.disposed) return;
+    try {
+      const cached = getClientCachedTts(seg.cacheKey);
+      if (cached) {
+        await this.playCachedEntry(cached, seg.opts, isLastQueued);
+        return;
+      }
+
+      if (seg.prefetchPromise) {
+        const prefetched = await seg.prefetchPromise;
+        if (!prefetched || this.disposed) return;
+        await this.playCachedEntry(prefetched, seg.opts, isLastQueued);
+        return;
+      }
+
+      // First un-prefetched chunk: stream PCM chunks directly into Web Audio for minimum TTFA
+      let streamedPcmInline = false;
+      const result = await this.fetchTtsSegment(seg, (pcmChunk) => {
+        streamedPcmInline = true;
+        this.enqueuePcmChunk(pcmChunk, seg.opts.onAudioStart);
+      });
+      if (!result || this.disposed) return;
+
+      if (result.kind === 'wav') {
+        await this.playWavAudio(result.data, result.mimeType, seg.opts.onAudioStart);
+      } else if (!streamedPcmInline) {
+        await this.playCachedEntry(result, seg.opts, isLastQueued);
+      } else if (isLastQueued) {
+        await this.waitForScheduledAudioDrain();
+      }
     } catch (err) {
       if ((err as Error).name === 'AbortError' || this.disposed) return;
-      if (opts.allowBrowserFallback) {
-        await this.playBrowserFallback(clean, opts.onAudioStart);
+      if (seg.opts.allowBrowserFallback) {
+        await this.playBrowserFallback(seg.text, seg.opts.onAudioStart);
       } else {
         throw err;
-      }
-    } finally {
-      if (this.abortController === controller) {
-        this.abortController = null;
       }
     }
   }
@@ -425,8 +592,14 @@ export class StreamingSpeechController {
   ): void {
     const clean = cleanTextForSpeech(text);
     if (!clean || this.disposed) return;
-    this.queue.push(() => this.runTtsChunk(clean, opts));
-    if (!this.processing) {
+    this.queue.push({
+      text: clean,
+      cacheKey: buildTtsClientCacheKey(opts.voiceName, clean),
+      opts,
+    });
+    if (this.processing) {
+      this.scheduleUpcomingPrefetches();
+    } else {
       void this.drainQueue(opts.onError);
     }
   }
@@ -436,12 +609,18 @@ export class StreamingSpeechController {
     this.processing = true;
     try {
       while (this.queue.length > 0 && !this.disposed) {
-        const task = this.queue.shift()!;
+        const seg = this.queue.shift()!;
+        // Immediately begin background prefetching for the next queued chunks in parallel
+        this.scheduleUpcomingPrefetches();
+        const hasMoreQueued = this.queue.length > 0;
         try {
-          await task();
+          await this.runSegment(seg, !hasMoreQueued);
         } catch (err) {
           onError?.(err instanceof Error ? err : new Error(String(err)));
         }
+      }
+      if (!this.disposed) {
+        await this.waitForScheduledAudioDrain();
       }
     } finally {
       this.processing = false;
@@ -462,8 +641,10 @@ export class StreamingSpeechController {
   public stop(): void {
     this.disposed = true;
     this.queue = [];
-    this.abortController?.abort();
-    this.abortController = null;
+    for (const ctrl of Array.from(this.abortControllers)) {
+      ctrl.abort();
+    }
+    this.abortControllers.clear();
     if (this.activeAudioEl) {
       try {
         this.activeAudioEl.pause();
@@ -481,6 +662,8 @@ export class StreamingSpeechController {
       }
       this.activeNodes.delete(node);
     }
+    const drainers = this.drainWaiters.splice(0, this.drainWaiters.length);
+    for (const resolve of drainers) resolve();
     if (this.audioCtx) {
       this.nextPlaybackTime = this.audioCtx.currentTime;
       void this.audioCtx.close().catch(() => {});

@@ -270,13 +270,13 @@ export function buildAssistantContext(
   }
 
   const isFastFocused = hasQuery && !isBroadOrAnalysis && extras.speedMode !== 'balanced';
-  const activeLimit = extras.compact ? 14 : isFastFocused ? 12 : MAX_ACTIVE_ORDERS;
-  const deliveredLimit = extras.compact ? 4 : isFastFocused ? 4 : MAX_DELIVERED_ORDERS;
-  const repairLimit = extras.compact ? 8 : isFastFocused ? 6 : MAX_REPAIRS;
-  const lowStockLimit = extras.compact ? 6 : isFastFocused ? 6 : MAX_LOW_STOCK;
-  const variantLimit = extras.compact ? 8 : isFastFocused ? 8 : MAX_VARIANTS;
-  const movementLimit = extras.compact ? 5 : isFastFocused ? 5 : MAX_MOVEMENTS;
-  const priceLimit = extras.compact ? 10 : isFastFocused ? 10 : MAX_PRICES;
+  const activeLimit = extras.compact ? 12 : isFastFocused ? 8 : MAX_ACTIVE_ORDERS;
+  const deliveredLimit = extras.compact ? 3 : isFastFocused ? 2 : MAX_DELIVERED_ORDERS;
+  const repairLimit = extras.compact ? 6 : isFastFocused ? 4 : MAX_REPAIRS;
+  const lowStockLimit = extras.compact ? 5 : isFastFocused ? 4 : MAX_LOW_STOCK;
+  const variantLimit = extras.compact ? 6 : isFastFocused ? 5 : MAX_VARIANTS;
+  const movementLimit = extras.compact ? 4 : isFastFocused ? 3 : MAX_MOVEMENTS;
+  const priceLimit = extras.compact ? 8 : isFastFocused ? 6 : MAX_PRICES;
 
   lines.push(
     '',
@@ -315,24 +315,32 @@ export function buildAssistantContext(
   }
 
   if (deliveredOrders.length > 0) {
-    lines.push('', 'أحدث الطلبات المُسلّمة ([id] الاسم | التاريخ | الكلي/المدفوع | الإطار / العدسة):');
-    const recentDelivered = [...deliveredOrders]
-      .sort((a, b) => {
-        if (queryTokens.length > 0) {
-          const codeA = deriveTrackingCode(a);
-          const codeB = deriveTrackingCode(b);
-          const sA = scoreMatch(`${a.id} ${codeA} ${a.name} ${a.frame} ${a.lens}`, queryTokens);
-          const sB = scoreMatch(`${b.id} ${codeB} ${b.name} ${b.frame} ${b.lens}`, queryTokens);
-          if (sA !== sB) return sB - sA;
-        }
-        return (b.date || '').localeCompare(a.date || '');
-      })
-      .slice(0, deliveredLimit);
-    for (const c of recentDelivered) {
+    const scoredDelivered = deliveredOrders.map((c) => {
       const code = deriveTrackingCode(c);
-      lines.push(
-        `- [id:${c.id}] ${code ? `#${code} ` : ''}${c.name} | ${(c.date || '').slice(0, 10) || '-'} | ${c.total}/${c.paid} | ${[c.frame, c.lens].filter(Boolean).join(' / ') || '-'}`,
-      );
+      return {
+        c,
+        score:
+          queryTokens.length > 0
+            ? scoreMatch(`${c.id} ${code} ${c.name} ${c.frame} ${c.lens}`, queryTokens)
+            : 0,
+      };
+    });
+    const hasMatchedDelivered = scoredDelivered.some((item) => item.score > 0);
+    if (!isFastFocused || hasMatchedDelivered) {
+      lines.push('', 'أحدث الطلبات المُسلّمة ([id] الاسم | التاريخ | الكلي/المدفوع | الإطار / العدسة):');
+      const recentDelivered = scoredDelivered
+        .sort((a, b) => {
+          if (a.score !== b.score) return b.score - a.score;
+          return (b.c.date || '').localeCompare(a.c.date || '');
+        })
+        .slice(0, deliveredLimit)
+        .map((item) => item.c);
+      for (const c of recentDelivered) {
+        const code = deriveTrackingCode(c);
+        lines.push(
+          `- [id:${c.id}] ${code ? `#${code} ` : ''}${c.name} | ${(c.date || '').slice(0, 10) || '-'} | ${c.total}/${c.paid} | ${[c.frame, c.lens].filter(Boolean).join(' / ') || '-'}`,
+        );
+      }
     }
   }
 

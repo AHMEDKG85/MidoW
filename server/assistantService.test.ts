@@ -780,12 +780,19 @@ test('assistant: speedMode يوسّع المسار السريع في الوضع 
   );
 });
 
-test('assistant: synthesizeAssistantSpeechStream يبث مقاطع الصوت PCM16 ثم يختم بـ done', async () => {
+test('assistant: synthesizeAssistantSpeechStream يبث مقاطع الصوت PCM16 ثم يختم بـ done بدون معلمات زائدة', async () => {
   const events: TtsStreamEvent[] = [];
+  let capturedParams: Record<string, unknown> | null = null;
   const fakeAudioClient = {
     interactions: {
       create: async (params: Record<string, unknown>) => {
+        capturedParams = params;
         assert.equal(params.stream, true);
+        assert.equal(typeof params.input, 'string');
+        assert.deepEqual(
+          (params.generation_config as { speech_config?: unknown } | undefined)?.speech_config,
+          [{ voice: 'Aoede' }],
+        );
         async function* gen() {
           yield {
             event_type: 'step.delta',
@@ -811,6 +818,7 @@ test('assistant: synthesizeAssistantSpeechStream يبث مقاطع الصوت PC
 
   assert.equal(res.status, 200);
   assert.equal(res.ok, true);
+  assert.ok(capturedParams);
   assert.equal(events.length, 3);
   assert.deepEqual(events[0], { type: 'audio', data: 'AAAA', mimeType: 'audio/l16;rate=24000' });
   assert.deepEqual(events[1], { type: 'audio', data: 'BBBB', mimeType: 'audio/l16;rate=24000' });
@@ -827,4 +835,33 @@ test('assistant: synthesizeAssistantSpeechStream يبث مقاطع الصوت PC
   assert.equal(badRes.ok, false);
   assert.equal(badEvents[0]?.type, 'error');
 });
+
+test('assistant: يمرّر توجيه الإيجاز في speedMode fast لتقليل زمن التوليد والنطق', async () => {
+  let capturedSystem = '';
+  const fakeFastClient = {
+    interactions: {
+      create: async (params: Record<string, unknown>) => {
+        capturedSystem = String(params.system_instruction || '');
+        return {
+          status: 'completed',
+          output_text: '{"reply":"متبقي 800 ج.م.","whatsappDrafts":[],"suggestedActions":[]}',
+        };
+      },
+    },
+  };
+
+  const res = await runAssistant(
+    {
+      messages: [{ role: 'user', text: 'باقي على أحمد كام؟' }],
+      speedMode: 'fast',
+      allowWebSearch: false,
+    },
+    'speed-hint-test-user',
+    { aiClient: fakeFastClient },
+  );
+
+  assert.equal(res.status, 200);
+  assert.match(capturedSystem, /Speed mode:/);
+});
+
 

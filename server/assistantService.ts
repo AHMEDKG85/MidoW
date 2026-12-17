@@ -195,10 +195,9 @@ interface TtsCacheEntry {
   audioBase64: string;
   mimeType: string;
 }
-const MAX_TTS_CACHE = 40;
-const TTS_CACHE_TTL_MS = 15 * 60_000;
+const MAX_TTS_CACHE = 80;
+const TTS_CACHE_TTL_MS = 20 * 60_000;
 const ttsAudioCache = new Map<string, TtsCacheEntry>();
-let ttsLanguageConfigRejected = false;
 
 export const MUTATION_ACTION_TYPES = new Set<AssistantActionType>([
   'create_customer',
@@ -1183,9 +1182,13 @@ export async function runAssistant(
       : preferredLang === 'en'
         ? '\nUser preference: Prefer English replies unless asked in Arabic.'
         : '';
+  const speedHint =
+    speedMode === 'fast'
+      ? '\nSpeed mode: Keep "reply" crisp and direct (1-3 short sentences or tight bullets unless full detail is requested); omit filler.'
+      : '';
 
   const systemInstruction = sanitizeUtf16Text(
-    `${SYSTEM_PROMPT}${langHint}${context ? `\n\n<SHOP DATA>\n${context}\n</SHOP DATA>` : ''}${tavilyContextBlock}`,
+    `${SYSTEM_PROMPT}${langHint}${speedHint}${context ? `\n\n<SHOP DATA>\n${context}\n</SHOP DATA>` : ''}${tavilyContextBlock}`,
   );
 
   const inputText = buildInteractionInput(messages, memory);
@@ -1966,7 +1969,7 @@ export async function transcribeAssistantAudio(
 
   const mimeType = normalizeAudioMimeType(obj.mimeType);
   const promptText =
-    'Transcribe this speech accurately in its original language (Egyptian Arabic, Arabic, English, or mixed Arabic and English). Keep numbers, phone numbers, prices, and optical terms (SPH, CYL, AXIS, ADD, IPD, B.N., PH.G, Blue Cut, Photochromic) accurate. Return ONLY the exact spoken transcript with no quotes or commentary.';
+    'Transcribe accurately in original language (Egyptian Arabic, Arabic, English, or mixed). Keep numbers, phone numbers, prices, and optical terms (SPH, CYL, AXIS, ADD, IPD, B.N., PH.G, Blue Cut) exact. Return ONLY the transcript.';
 
   const audioAi = getV1BetaAiClient(apiKey);
   const standardAi = getStandardAiClient(apiKey);
@@ -1997,12 +2000,12 @@ export async function transcribeAssistantAudio(
 
   try {
     const fallback = await standardAi.interactions.create({
-      model: CORE_GEMINI_MODEL,
+      model: FALLBACK_CHAT_GEMINI_MODEL,
       input: [
         { type: 'audio', data: cleanBase64, mime_type: mimeType },
         { type: 'text', text: promptText },
       ],
-      generation_config: { thinking_level: 'low' },
+      generation_config: { thinking_level: 'minimal' },
       store: false,
     });
     const transcript = (fallback.output_text ?? '').trim();
@@ -2054,12 +2057,16 @@ function getCachedTtsEntry(cacheKey: string): TtsCacheEntry | null {
     ttsAudioCache.delete(cacheKey);
     return null;
   }
+  ttsAudioCache.delete(cacheKey);
+  ttsAudioCache.set(cacheKey, cached);
   return cached;
 }
 
 function setCachedTtsEntry(cacheKey: string, audioBase64: string, mimeType: string): void {
   if (!audioBase64) return;
-  if (ttsAudioCache.size >= MAX_TTS_CACHE) {
+  if (ttsAudioCache.has(cacheKey)) {
+    ttsAudioCache.delete(cacheKey);
+  } else if (ttsAudioCache.size >= MAX_TTS_CACHE) {
     const firstKey = ttsAudioCache.keys().next().value;
     if (firstKey !== undefined) ttsAudioCache.delete(firstKey);
   }
@@ -2112,7 +2119,6 @@ export async function synthesizeAssistantSpeechStream(
     return { status: 429, ok: false };
   }
 
-  const hasArabic = /[\u0600-\u06FF]/.test(cleanText);
   const voice = resolveVoiceName(obj.voiceName ?? obj.voice);
   const cacheKey = `${voice}|${cleanText}`;
   const cached = !deps?.audioAiClient ? getCachedTtsEntry(cacheKey) : null;
@@ -2126,32 +2132,19 @@ export async function synthesizeAssistantSpeechStream(
     return { status: 200, ok: true };
   }
 
-  const style = hasArabic
-    ? 'Clear, concise, friendly Egyptian Arabic optical shop advisor'
-    : 'Clear, concise, friendly professional optical shop advisor';
   const audioAi = (deps?.audioAiClient ?? getV1BetaAiClient(apiKey)) as {
     interactions: {
       create: (params: Record<string, unknown>) => Promise<unknown>;
     };
   };
 
-  const runTtsStream = (withLanguage: boolean) =>
+  const runTtsStream = () =>
     audioAi.interactions.create({
       model: TTS_GEMINI_MODEL,
-      input: [
-        {
-          type: 'text',
-          text: cleanText,
-          annotations: [{ type: 'speech_metadata', style }],
-        },
-      ],
+      input: cleanText,
       response_format: { type: 'audio' },
       generation_config: {
-        speech_config: [
-          withLanguage
-            ? { language: hasArabic ? 'ar-EG' : 'en-US', voice }
-            : { voice },
-        ],
+        speech_config: [{ voice }],
       },
       stream: true,
       store: false,
@@ -2230,20 +2223,8 @@ export async function synthesizeAssistantSpeechStream(
   };
 
   try {
-    let produced = false;
-    try {
-      const streamRes = await runTtsStream(!ttsLanguageConfigRejected);
-      produced = await consumeStreamResult(streamRes);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (!ttsLanguageConfigRejected && /400|INVALID_ARGUMENT|language/i.test(msg)) {
-        if (!deps?.audioAiClient) ttsLanguageConfigRejected = true;
-        const retryRes = await runTtsStream(false);
-        produced = await consumeStreamResult(retryRes);
-      } else {
-        throw err;
-      }
-    }
+    const streamRes = await runTtsStream();
+    const produced = await consumeStreamResult(streamRes);
 
     if (!produced) {
       emit({ type: 'error', status: 502, error: 'تعذر توليد الصوت حالياً.' });
@@ -2288,7 +2269,6 @@ export async function synthesizeAssistantSpeech(
     return { status: 429, json: { ok: false, error: 'طلبات صوت كتير في وقت قصير، استنى دقيقة.' } };
   }
 
-  const hasArabic = /[\u0600-\u06FF]/.test(cleanText);
   const voice = resolveVoiceName(obj.voiceName ?? obj.voice);
   const cacheKey = `${voice}|${cleanText}`;
   const cached = getCachedTtsEntry(cacheKey);
@@ -2299,45 +2279,18 @@ export async function synthesizeAssistantSpeech(
     };
   }
 
-  const style = hasArabic
-    ? 'Clear, concise, friendly Egyptian Arabic optical shop advisor'
-    : 'Clear, concise, friendly professional optical shop advisor';
   const audioAi = getV1BetaAiClient(apiKey);
 
-  const runTts = (withLanguage: boolean) =>
-    audioAi.interactions.create({
+  try {
+    const interaction = await audioAi.interactions.create({
       model: TTS_GEMINI_MODEL,
-      input: [
-        {
-          type: 'text',
-          text: cleanText,
-          annotations: [{ type: 'speech_metadata', style }],
-        },
-      ],
+      input: cleanText,
       response_format: { type: 'audio' },
       generation_config: {
-        speech_config: [
-          withLanguage
-            ? { language: hasArabic ? 'ar-EG' : 'en-US', voice }
-            : { voice },
-        ],
+        speech_config: [{ voice }],
       },
       store: false,
     });
-
-  try {
-    let interaction;
-    try {
-      interaction = await runTts(!ttsLanguageConfigRejected);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (!ttsLanguageConfigRejected && /400|INVALID_ARGUMENT|language/i.test(msg)) {
-        ttsLanguageConfigRejected = true;
-        interaction = await runTts(false);
-      } else {
-        throw err;
-      }
-    }
     const audio = interaction.output_audio;
     if (!audio?.data) {
       return { status: 502, json: { ok: false, error: 'تعذر توليد الصوت حالياً.' } };

@@ -997,6 +997,8 @@ async function startServer() {
       Boolean(req.body && typeof req.body === 'object' && (req.body as Record<string, unknown>).stream === true);
 
     if (wantsStream) {
+      req.socket?.setNoDelay?.(true);
+      res.socket?.setNoDelay?.(true);
       res.status(200);
       res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
       res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -1057,6 +1059,8 @@ async function startServer() {
       Boolean(req.body && typeof req.body === 'object' && (req.body as Record<string, unknown>).stream === true);
 
     if (wantsStream) {
+      req.socket?.setNoDelay?.(true);
+      res.socket?.setNoDelay?.(true);
       res.status(200);
       res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
       res.setHeader('Cache-Control', 'no-cache, no-transform');

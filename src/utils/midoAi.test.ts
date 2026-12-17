@@ -530,3 +530,50 @@ test('assistantStorage & assistantContext: يحفظ speedMode ويضغط الس�
   assert.equal(balancedCtx.includes('عميل رقم 23 |'), true);
 });
 
+test('midoAiTools: يجيب على بحث العميل والمخزون والعدسات والفاتورة محلياً في 0ms بدون استدعاء الخادم', () => {
+  const custSearch = tryInstantLocalAssistantCommand('ابحث عن العميل أحمد', {
+    customers: SAMPLE_CUSTOMERS,
+    repairs: SAMPLE_REPAIRS,
+    variants: SAMPLE_VARIANTS,
+  });
+  assert.ok(custSearch);
+  assert.equal(custSearch.action.type, 'search_customers');
+  assert.match(custSearch.reply, /أحمد حسن/);
+
+  const invSearch = tryInstantLocalAssistantCommand('ابحث في المخزون عن Ray-Ban', {
+    customers: SAMPLE_CUSTOMERS,
+    repairs: SAMPLE_REPAIRS,
+    variants: SAMPLE_VARIANTS,
+  });
+  assert.ok(invSearch);
+  assert.equal(invSearch.action.type, 'search_inventory');
+  assert.match(invSearch.reply, /Clubmaster/);
+
+  const lensSearch = tryInstantLocalAssistantCommand('عندنا عدسات -1.25؟', {
+    customers: SAMPLE_CUSTOMERS,
+    repairs: SAMPLE_REPAIRS,
+    variants: SAMPLE_VARIANTS,
+    lensInventory: SAMPLE_LENS_INVENTORY,
+  });
+  assert.ok(lensSearch);
+  assert.equal(lensSearch.action.type, 'search_lenses');
+  assert.match(lensSearch.reply, /1\.25/);
+
+  const invLookup = tryInstantLocalAssistantCommand('فاتورة العميل سارة', {
+    customers: SAMPLE_CUSTOMERS,
+    repairs: SAMPLE_REPAIRS,
+    variants: SAMPLE_VARIANTS,
+  });
+  assert.ok(invLookup);
+  assert.equal(invLookup.action.type, 'lookup_invoice');
+  assert.match(invLookup.reply, /سارة محمود/);
+
+  const analyticalQuery = tryInstantLocalAssistantCommand('ابحث عن العميل أحمد وحلل مشترياته', {
+    customers: SAMPLE_CUSTOMERS,
+    repairs: SAMPLE_REPAIRS,
+    variants: SAMPLE_VARIANTS,
+  });
+  assert.equal(analyticalQuery, null);
+});
+
+

@@ -970,7 +970,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
         const q = (action.payload?.query || '').trim();
         setActiveTab('search');
         if (q) {
-          const idToken = await auth.currentUser?.getIdToken().catch(() => undefined);
+          const idToken = await getFastIdToken();
           const res = await fetch('/api/assistant/search', {
             method: 'POST',
             headers: {
@@ -994,7 +994,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
       case 'search_images': {
         const q = (action.payload?.query || 'Ray-Ban sunglasses').trim();
         setActiveTab('gallery');
-        const idToken = await auth.currentUser?.getIdToken().catch(() => undefined);
+        const idToken = await getFastIdToken();
         const res = await fetch('/api/assistant/images', {
           method: 'POST',
           headers: {
@@ -1015,7 +1015,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
       case 'fashion_intelligence': {
         setActiveTab('fashion_bi');
         const q = (action.payload?.query || 'اتجاهات نظارات 2026 في مصر والعالم').trim();
-        const idToken = await auth.currentUser?.getIdToken().catch(() => undefined);
+        const idToken = await getFastIdToken();
         const contextStr = buildAssistantContext(shopName, customers, repairs, {
           priceItems,
           variants,
@@ -1285,10 +1285,11 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
     setLiveOutputText(cleanText.slice(0, 220));
 
     const ctrl = new StreamingSpeechController();
+    ctrl.warmup();
     speechControllerRef.current = ctrl;
     const chunks = splitSpeechChunks(cleanText, {
-      firstChunkMaxChars: 110,
-      nextChunkMaxChars: 240,
+      firstChunkMaxChars: 65,
+      nextChunkMaxChars: 320,
     });
 
     try {
@@ -1348,7 +1349,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
             });
 
             const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-            const idToken = await auth.currentUser?.getIdToken().catch(() => undefined);
+            const idToken = await getFastIdToken();
             if (idToken) headers.Authorization = `Bearer ${idToken}`;
 
             const res = await fetch('/api/assistant/transcribe', {
@@ -1439,7 +1440,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
       try {
         const d = liveDataRef.current;
         const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-        const idToken = await auth.currentUser?.getIdToken().catch(() => undefined);
+        const idToken = await getFastIdToken();
         if (idToken) headers.Authorization = `Bearer ${idToken}`;
 
         const contextSnapshot = buildAssistantContext(d.shopName, d.customers, d.repairs, {
@@ -1744,10 +1745,11 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
     stopActiveSpeech();
     setLoadingSpeechMsgKey(msgKey);
     const ctrl = new StreamingSpeechController();
+    ctrl.warmup();
     speechControllerRef.current = ctrl;
     const chunks = splitSpeechChunks(cleanText, {
-      firstChunkMaxChars: 115,
-      nextChunkMaxChars: 250,
+      firstChunkMaxChars: 65,
+      nextChunkMaxChars: 340,
     });
     let encounteredError = false;
     try {
@@ -1822,7 +1824,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
     const apiPayload = buildAssistantChatPayload(
       nextMessages,
       olderMemory,
-      Math.min(6, MAX_API_RECENT_MESSAGES),
+      Math.min(prefs.speedMode === 'balanced' ? 6 : 4, MAX_API_RECENT_MESSAGES),
     );
     const pendingImg = attachedImage;
     setAttachedImage(null);
@@ -1908,11 +1910,28 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
       ? new StreamingSpeechController()
       : null;
     if (earlySpeechCtrl) {
+      earlySpeechCtrl.warmup();
       speechControllerRef.current = earlySpeechCtrl;
     }
     let streamTextAcc = '';
     let speechFlushedUpTo = 0;
     let earlySpeechSegmentCount = 0;
+    let pendingUiStreamText = '';
+    let uiFlushRafId: number | null = null;
+    const flushPendingUiText = () => {
+      uiFlushRafId = null;
+      if (!pendingUiStreamText) return;
+      const chunkToFlush = pendingUiStreamText;
+      pendingUiStreamText = '';
+      setStreamingReply((prev) => prev + chunkToFlush);
+    };
+    const cancelUiFlush = () => {
+      if (uiFlushRafId !== null && typeof window !== 'undefined') {
+        window.cancelAnimationFrame(uiFlushRafId);
+      }
+      uiFlushRafId = null;
+      pendingUiStreamText = '';
+    };
 
     try {
       const headers: Record<string, string> = {
@@ -1987,7 +2006,14 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
               payload?: ChatResponsePayload;
             };
             if (evt.type === 'delta' && evt.text) {
-              setStreamingReply((prev) => prev + evt.text);
+              pendingUiStreamText += evt.text;
+              if (uiFlushRafId === null) {
+                if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+                  uiFlushRafId = window.requestAnimationFrame(flushPendingUiText);
+                } else {
+                  flushPendingUiText();
+                }
+              }
               if (earlySpeechCtrl && speechControllerRef.current === earlySpeechCtrl) {
                 streamTextAcc += evt.text;
                 let extracted = extractSpeakableSentencePrefix(streamTextAcc, speechFlushedUpTo);
@@ -2072,6 +2098,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
         setGalleryImages(data.images);
       }
 
+      cancelUiFlush();
       setStreamingReply('');
       updateActiveThread((prev) => ({
         ...prev,
@@ -2137,6 +2164,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
       setError(err instanceof Error ? err.message : 'حصل خطأ غير متوقع.');
       return null;
     } finally {
+      cancelUiFlush();
       sendingLockRef.current = false;
       setStreamingReply('');
       setLoading(false);
@@ -2173,7 +2201,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
     try {
       const audioBase64 = await blobToBase64(blob);
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      const idToken = await auth.currentUser?.getIdToken();
+      const idToken = await getFastIdToken();
       if (idToken) headers.Authorization = `Bearer ${idToken}`;
 
       const res = await fetch('/api/assistant/transcribe', {
@@ -2248,7 +2276,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
         }
       };
 
-      recorder.start(250);
+      recorder.start(100);
       setRecording(true);
       setRecordingSeconds(0);
       recordTimerRef.current = window.setInterval(() => {

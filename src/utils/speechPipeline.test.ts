@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  buildTtsClientCacheKey,
   cleanTextForSpeech,
+  clearClientTtsCache,
   decodeBase64Pcm16ToFloat32,
   extractSpeakableSentencePrefix,
+  getClientCachedTts,
+  getClientTtsCacheStats,
+  setClientCachedTts,
   splitSpeechChunks,
+  StreamingSpeechController,
 } from './speechPipeline.ts';
 
 test('speechPipeline: ينظف النص من الروابط والماركداون والإيموجي لتسريع النطق', () => {
@@ -56,3 +62,104 @@ test('speechPipeline: يفك تشفير PCM16 24kHz إلى Float32 بدقة', ()
   assert.ok(Math.abs(decoded[1] - 0.5) < 0.001);
   assert.ok(Math.abs(decoded[2] + 0.5) < 0.001);
 });
+
+test('speechPipeline: الكاش المحلي للعميل يمنع إعادة التحميل والمقاطع تُجلب بالتوازي', async () => {
+  clearClientTtsCache();
+  const key = buildTtsClientCacheKey('Aoede', 'أهلاً بك يا فندم');
+  setClientCachedTts(key, { kind: 'pcm', chunks: ['AAAA'], mimeType: 'audio/l16;rate=24000' });
+  assert.equal(getClientTtsCacheStats().size, 1);
+  assert.equal(getClientCachedTts(key)?.kind, 'pcm');
+  clearClientTtsCache();
+
+  const origWindow = (globalThis as { window?: unknown }).window;
+  const origFetch = globalThis.fetch;
+
+  class MockAudioContext {
+    state = 'running';
+    currentTime = 0;
+    destination = {};
+    async resume() {}
+    async close() {}
+    createBuffer(_ch: number, len: number, _sr: number) {
+      return {
+        duration: 0.05,
+        getChannelData: () => new Float32Array(len),
+      };
+    }
+    createBufferSource() {
+      const node: {
+        buffer: unknown;
+        connect: () => void;
+        onended: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+      } = {
+        buffer: null,
+        connect: () => {},
+        onended: null,
+        start: () => {
+          setTimeout(() => {
+            node.onended?.();
+          }, 15);
+        },
+        stop: () => {},
+      };
+      return node;
+    }
+  }
+
+  const pcmBase64 = Buffer.from(new Int16Array([1000, -1000]).buffer).toString('base64');
+  const fetchedTexts: string[] = [];
+
+  (globalThis as { window?: unknown }).window = {
+    AudioContext: MockAudioContext,
+    setTimeout: globalThis.setTimeout,
+    clearTimeout: globalThis.clearTimeout,
+  };
+
+  globalThis.fetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+    const parsed = JSON.parse(String(init?.body || '{}')) as { text?: string };
+    fetchedTexts.push(parsed.text || '');
+    const line = `${JSON.stringify({ type: 'audio', data: pcmBase64, mimeType: 'audio/l16;rate=24000' })}\n${JSON.stringify({ type: 'done' })}\n`;
+    return new Response(line, {
+      status: 200,
+      headers: { 'Content-Type': 'application/x-ndjson; charset=utf-8' },
+    });
+  }) as typeof fetch;
+
+  try {
+    const ctrl1 = new StreamingSpeechController();
+    ctrl1.warmup();
+    let startedCount = 0;
+    const opts = {
+      getAuthHeaders: async () => ({ 'Content-Type': 'application/json' }),
+      voiceName: 'Aoede',
+      onAudioStart: () => {
+        startedCount += 1;
+      },
+    };
+    ctrl1.enqueueSegment('أول جملة سريعة جداً.', opts);
+    ctrl1.enqueueSegment('تاني جملة بتتحمل في الخلفية فوراً.', opts);
+    await ctrl1.waitUntilIdle();
+
+    assert.equal(startedCount, 1);
+    assert.deepEqual(fetchedTexts, ['أول جملة سريعة جداً.', 'تاني جملة بتتحمل في الخلفية فوراً.']);
+
+    // Replay same first sentence with a new controller -> 0 network fetches via LRU cache
+    const countBeforeReplay = fetchedTexts.length;
+    const ctrl2 = new StreamingSpeechController();
+    ctrl2.warmup();
+    ctrl2.enqueueSegment('أول جملة سريعة جداً.', opts);
+    await ctrl2.waitUntilIdle();
+    assert.equal(fetchedTexts.length, countBeforeReplay);
+  } finally {
+    clearClientTtsCache();
+    globalThis.fetch = origFetch;
+    if (origWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = origWindow;
+    }
+  }
+});
+

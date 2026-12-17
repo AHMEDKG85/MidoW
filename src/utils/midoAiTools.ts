@@ -665,5 +665,153 @@ export function tryInstantLocalAssistantCommand(
     }
   }
 
+  // Zero-latency local parameterized searches (skip LLM round-trip for straightforward lookups)
+  const customerSearchMatch =
+    /^(?:ابحث|دور|بحث|هات|وريني|اعرض)\s+(?:عن\s+)?(?:العميل|الزبون|عميل|زبون)\s+(.+)$/.exec(
+      normalized,
+    ) ||
+    /^(?:بيانات|رقم|تليفون|موبايل|حالة|طلب)\s+(?:العميل|الزبون)\s+(.+)$/.exec(normalized) ||
+    /^(?:search|find|lookup)\s+(?:for\s+)?(?:customer|client)\s+(.+)$/i.exec(normalized);
+  if (customerSearchMatch?.[1]) {
+    const query = customerSearchMatch[1].trim();
+    if (query.length >= 2) {
+      const res = executeMidoReadTool({
+        operation: 'search_customers',
+        query,
+        customers: data.customers,
+        repairs: data.repairs,
+        variants: data.variants,
+        movements: data.movements,
+        lensInventory: data.lensInventory,
+      });
+      return {
+        reply: res.summaryText,
+        readResult: {
+          matchedRecordId: res.matchedRecordId,
+          summaryText: res.summaryText,
+        },
+        action: {
+          type: 'search_customers',
+          autoExecute: true,
+          label: `بحث عن العميل: ${query}`,
+          recordId: res.matchedRecordId || '',
+          targetPage: '',
+          nextStage: 0,
+          payload: { query },
+        },
+      };
+    }
+  }
+
+  const inventorySearchMatch =
+    /^(?:ابحث|دور|بحث)\s+(?:في\s+)?(?:المخزون|المخزن)\s+(?:عن\s+)?(.+)$/.exec(normalized) ||
+    /^(?:عندنا|هل\s+يوجد|متاح|متوفر)\s+(?:شمبر|إطار|اطار|موديل)\s+(.+)$/.exec(normalized) ||
+    /^(?:search|find)\s+(?:inventory|stock)\s+(?:for\s+)?(.+)$/i.exec(normalized);
+  if (inventorySearchMatch?.[1]) {
+    const query = inventorySearchMatch[1].trim();
+    if (query.length >= 2) {
+      const res = executeMidoReadTool({
+        operation: 'search_inventory',
+        query,
+        customers: data.customers,
+        repairs: data.repairs,
+        variants: data.variants,
+        movements: data.movements,
+        lensInventory: data.lensInventory,
+      });
+      return {
+        reply: res.summaryText,
+        readResult: {
+          matchedRecordId: res.matchedRecordId,
+          summaryText: res.summaryText,
+        },
+        action: {
+          type: 'search_inventory',
+          autoExecute: true,
+          label: `بحث في المخزون: ${query}`,
+          recordId: '',
+          targetPage: '',
+          nextStage: 0,
+          payload: { query },
+        },
+      };
+    }
+  }
+
+  const lensSearchMatch =
+    /^(?:ابحث|دور|بحث|شوف)\s+(?:عن\s+|في\s+)?(?:عدسة|عدسات|مقاس)\s+(.+)$/.exec(normalized) ||
+    /^(?:عندنا|هل\s+متاح|متاح|متوفر)\s+(?:عدسة|عدسات)\s+(.+)$/.exec(normalized) ||
+    /^(?:search|find)\s+lenses?\s+(?:for\s+)?(.+)$/i.exec(normalized);
+  if (
+    lensSearchMatch?.[1] &&
+    data.lensInventory &&
+    Object.keys(data.lensInventory.sheets || {}).length > 0
+  ) {
+    const query = lensSearchMatch[1].trim();
+    if (query.length >= 2) {
+      const res = executeMidoReadTool({
+        operation: 'search_lenses',
+        query,
+        customers: data.customers,
+        repairs: data.repairs,
+        variants: data.variants,
+        movements: data.movements,
+        lensInventory: data.lensInventory,
+      });
+      return {
+        reply: res.summaryText,
+        readResult: {
+          matchedRecordId: res.matchedRecordId,
+          summaryText: res.summaryText,
+        },
+        action: {
+          type: 'search_lenses',
+          autoExecute: true,
+          label: `فحص عدسات: ${query}`,
+          recordId: '',
+          targetPage: '',
+          nextStage: 0,
+          payload: { query },
+        },
+      };
+    }
+  }
+
+  const invoiceLookupMatch =
+    /^(?:فاتورة|تفاصيل\s+فاتورة|ابحث\s+عن\s+فاتورة)\s+(?:العميل\s+)?(.+)$/.exec(normalized) ||
+    /^(?:lookup\s+invoice|find\s+invoice)\s+(?:for\s+)?(.+)$/i.exec(normalized);
+  if (invoiceLookupMatch?.[1]) {
+    const query = invoiceLookupMatch[1].trim();
+    if (query.length >= 2) {
+      const res = executeMidoReadTool({
+        operation: 'lookup_invoice',
+        query,
+        customers: data.customers,
+        repairs: data.repairs,
+        variants: data.variants,
+        movements: data.movements,
+        lensInventory: data.lensInventory,
+      });
+      if (res.ok) {
+        return {
+          reply: res.summaryText,
+          readResult: {
+            matchedRecordId: res.matchedRecordId,
+            summaryText: res.summaryText,
+          },
+          action: {
+            type: 'lookup_invoice',
+            autoExecute: true,
+            label: `تفاصيل الفاتورة: ${query}`,
+            recordId: res.matchedRecordId || '',
+            targetPage: '',
+            nextStage: 0,
+            payload: { query },
+          },
+        };
+      }
+    }
+  }
+
   return null;
 }
