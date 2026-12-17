@@ -744,6 +744,10 @@ test('audit sessions track counts, compute variances, apply corrections without 
   assert.equal(variances.shortageCount, 1);
   assert.equal(variances.surplusCount, 1);
   assert.equal(variances.variancesCount, 2);
+  assert.deepEqual(
+    variances.rows.map((r) => `${r.cyl}|${r.sph}`),
+    ['0.25|1.00', '0.25|1.50', '0.50|1.25'],
+  );
 
   // Finalize & apply variances as correction
   const finalized = finalizeAndApplyAudit(state, auditId, true, now + 5000);

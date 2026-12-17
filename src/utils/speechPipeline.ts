@@ -101,8 +101,8 @@ export function splitSpeechChunks(
 export function extractSpeakableSentencePrefix(
   buffer: string,
   emittedUpTo: number,
-  minChunkChars = 20,
-  maxChunkChars = 130,
+  minChunkChars = 16,
+  maxChunkChars = 110,
 ): { chunk: string; nextOffset: number } | null {
   if (!buffer || emittedUpTo >= buffer.length) return null;
   const slice = buffer.slice(emittedUpTo);
@@ -228,7 +228,7 @@ interface QueuedSpeechSegment {
   prefetchPromise?: Promise<CachedTtsAudio | null>;
 }
 
-const PREFETCH_WINDOW = 2;
+const PREFETCH_WINDOW = 3;
 
 export class AudioAutoplayBlockedError extends Error {
   constructor(message = 'المتصفح منع تشغيل الصوت تلقائياً — اضغط لتفعيل الصوت.') {
@@ -374,7 +374,7 @@ export class StreamingSpeechController {
     src.connect(ctx.destination);
 
     const now = ctx.currentTime;
-    const startAt = Math.max(now + 0.008, this.nextPlaybackTime);
+    const startAt = Math.max(now + 0.004, this.nextPlaybackTime);
     this.nextPlaybackTime = startAt + buffer.duration;
 
     this.activeNodes.add(src);
@@ -528,7 +528,7 @@ export class StreamingSpeechController {
             src.buffer = decoded;
             src.connect(ctx.destination);
             const now = ctx.currentTime;
-            const startAt = Math.max(now + 0.008, this.nextPlaybackTime);
+            const startAt = Math.max(now + 0.004, this.nextPlaybackTime);
             this.nextPlaybackTime = startAt + decoded.duration;
             this.activeNodes.add(src);
             if (!this.startedPlayback) {

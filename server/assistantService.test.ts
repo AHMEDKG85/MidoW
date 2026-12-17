@@ -1253,6 +1253,94 @@ test('assistant: runAssistantStream يبث status عند التفكير والا
   assert.ok(statusEvents.some((e) => e.phase === 'fallback' && e.detail === 'gemini-3.5-flash-lite'));
 });
 
+test('assistant: الصوت يبدأ بـ Gemini ويستخدم Gemini Flash السريع قبل أي بديل خارجي', async () => {
+  const savedGroq = process.env.GROQ_API_KEY;
+  const originalFetch = globalThis.fetch;
+  let groqFetchCalled = false;
+  const calledModels: string[] = [];
+
+  try {
+    process.env.GROQ_API_KEY = 'gsk_testshouldnotrunwhen_gemini_succeeds';
+    globalThis.fetch = (async () => {
+      groqFetchCalled = true;
+      return new Response(JSON.stringify({ text: 'from-groq' }), { status: 200 });
+    }) as typeof fetch;
+
+    const fakeAudioAi = {
+      interactions: {
+        create: async (params: Record<string, unknown>) => {
+          calledModels.push(String(params.model || ''));
+          throw new Error('temporary transcribe failure');
+        },
+      },
+    };
+    const fakeStandardAi = {
+      interactions: {
+        create: async (params: Record<string, unknown>) => {
+          calledModels.push(String(params.model || ''));
+          assert.equal(params.model, 'gemini-3.5-flash-lite');
+          assert.deepEqual(params.generation_config, { thinking_level: 'minimal' });
+          return { output_text: 'احجز نظارة للعميل طارق' };
+        },
+      },
+    };
+
+    const res = await transcribeAssistantAudio(
+      { audioBase64: 'UklGRiQAAABXQVZFZm10IBAAAAABAAEA', mimeType: 'audio/webm' },
+      'gemini-voice-priority-user',
+      { audioAiClient: fakeAudioAi, aiClient: fakeStandardAi },
+    );
+
+    assert.equal(res.status, 200);
+    assert.equal(res.json.ok, true);
+    assert.equal(res.json.transcript, 'احجز نظارة للعميل طارق');
+    assert.deepEqual(calledModels, ['gemini-3.5-transcribe', 'gemini-3.5-flash-lite']);
+    assert.equal(groqFetchCalled, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (savedGroq !== undefined) process.env.GROQ_API_KEY = savedGroq;
+    else delete process.env.GROQ_API_KEY;
+  }
+});
+
+test('assistant: synthesizeAssistantSpeechStream ينتقل تلقائياً إلى gemini-3.8-flash-tts عند تعثر lite-tts', async () => {
+  const modelsTried: string[] = [];
+  const events: TtsStreamEvent[] = [];
+  const fakeAudioClient = {
+    interactions: {
+      create: async (params: Record<string, unknown>) => {
+        const model = String(params.model || '');
+        modelsTried.push(model);
+        if (model === 'gemini-3.8-flash-lite-tts') {
+          throw new Error('503 Service Unavailable');
+        }
+        async function* gen() {
+          yield {
+            event_type: 'step.delta',
+            delta: { type: 'audio', data: 'CCCC', mime_type: 'audio/l16;rate=24000' },
+          };
+          yield { event_type: 'interaction.completed', interaction: { status: 'completed' } };
+        }
+        return gen();
+      },
+    },
+  };
+
+  const res = await synthesizeAssistantSpeechStream(
+    { text: 'اختبار التحويل لنموذج فلاش الصوتي.', voiceName: 'Kore' },
+    'tts-flash-fallback-user',
+    (evt) => events.push(evt),
+    { audioAiClient: fakeAudioClient },
+  );
+
+  assert.equal(res.status, 200);
+  assert.equal(res.ok, true);
+  assert.deepEqual(modelsTried, ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts']);
+  assert.deepEqual(events[0], { type: 'audio', data: 'CCCC', mimeType: 'audio/l16;rate=24000' });
+  assert.deepEqual(events[1], { type: 'done' });
+});
+
+
 
 
 

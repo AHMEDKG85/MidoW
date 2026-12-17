@@ -623,13 +623,26 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
     return headers;
   }, [getFastIdToken]);
 
-  const stopActiveSpeech = () => {
+  const stopActiveSpeech = (disposeAudioContext = false) => {
     if (speechControllerRef.current) {
-      speechControllerRef.current.stop();
-      speechControllerRef.current = null;
+      if (disposeAudioContext) {
+        speechControllerRef.current.stop();
+        speechControllerRef.current = null;
+      } else {
+        speechControllerRef.current.clearPlayback();
+      }
     }
     if (liveTurnSpeechRef.current) {
-      liveTurnSpeechRef.current.clearPlayback();
+      if (disposeAudioContext) {
+        liveTurnSpeechRef.current.stop();
+        liveTurnSpeechRef.current = null;
+      } else {
+        liveTurnSpeechRef.current.clearPlayback();
+      }
+    }
+    if (disposeAudioContext && prewarmedSpeechRef.current) {
+      prewarmedSpeechRef.current.stop();
+      prewarmedSpeechRef.current = null;
     }
     setSpeakingMsgKey(null);
     setLoadingSpeechMsgKey(null);
@@ -711,7 +724,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
         }
       }
       cleanupRecorderResources();
-      stopActiveSpeech();
+      stopActiveSpeech(true);
       liveManualCloseRef.current = true;
       stopLiveResources(true);
     };
@@ -1296,8 +1309,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
     const cleanText = cleanTextForSpeech(text);
     if (!cleanText || liveManualCloseRef.current) return;
     if (speechControllerRef.current && speechControllerRef.current !== liveTurnSpeechRef.current) {
-      speechControllerRef.current.stop();
-      speechControllerRef.current = null;
+      speechControllerRef.current.clearPlayback();
     }
     setLiveState('speaking');
     setLiveOutputText(cleanText.slice(0, 220));
@@ -1311,10 +1323,13 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
       ctrl.clearPlayback();
     }
     speechControllerRef.current = ctrl;
-    const chunks = splitSpeechChunks(cleanText, {
-      firstChunkMaxChars: 65,
-      nextChunkMaxChars: 320,
-    });
+    const chunks =
+      cleanText.length <= 220
+        ? [cleanText]
+        : splitSpeechChunks(cleanText, {
+            firstChunkMaxChars: 95,
+            nextChunkMaxChars: 360,
+          });
 
     try {
       for (const chunk of chunks) {
@@ -1353,7 +1368,14 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
   const sendRef = useRef<
     (
       raw: string,
-      opts?: { fromVoice?: boolean; isRetry?: boolean; skipAutoSpeak?: boolean },
+      opts?: {
+        fromVoice?: boolean;
+        isRetry?: boolean;
+        skipAutoSpeak?: boolean;
+        useLiveSpeechController?: boolean;
+        awaitAutoSpeak?: boolean;
+        onReplyReady?: (replyText: string) => void;
+      },
     ) => Promise<string | null>
   >(async () => null);
 
@@ -1431,14 +1453,30 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
               { id: createAssistantMessageId(), role: 'user', text: transcript, atMs: Date.now() },
             ]);
 
+            let recordedAssistantTurn = false;
             const replyText = await sendRef.current(transcript, {
               fromVoice: true,
-              skipAutoSpeak: true,
+              useLiveSpeechController: true,
+              awaitAutoSpeak: true,
+              onReplyReady: (text) => {
+                if (liveManualCloseRef.current || recordedAssistantTurn) return;
+                recordedAssistantTurn = true;
+                setLiveInputText('');
+                setLiveRecentTurns((prev) => [
+                  ...prev.slice(-8),
+                  {
+                    id: createAssistantMessageId(),
+                    role: 'assistant',
+                    text,
+                    atMs: Date.now(),
+                  },
+                ]);
+              },
             });
             setLiveInputText('');
 
             if (liveManualCloseRef.current) return;
-            if (replyText) {
+            if (replyText && !recordedAssistantTurn) {
               setLiveRecentTurns((prev) => [
                 ...prev.slice(-8),
                 {
@@ -1448,7 +1486,6 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
                   atMs: Date.now(),
                 },
               ]);
-              await speakLiveTurnReply(replyText);
             }
           } catch (err) {
             if (!liveManualCloseRef.current) {
@@ -1499,44 +1536,13 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
           orderFeedbacks: d.orderFeedbacks,
           lensInventory: d.lensInventory,
           compact: true,
+          speedMode: 'fast',
         });
 
         const memorySummary = d.activeThread.messages
           .slice(-6)
           .map((m) => `${m.role === 'user' ? 'User' : 'AI'}: ${m.text.slice(0, 180)}`)
           .join('\n');
-
-        const ticketRes = await fetch('/api/assistant/live-ticket', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({
-            voiceName: d.prefs.voiceName,
-            language: d.prefs.language,
-            allowWebSearch: d.prefs.allowWebSearch,
-            context: contextSnapshot,
-            memory: memorySummary,
-          }),
-        });
-        const ticketData = (await ticketRes.json().catch(() => null)) as {
-          ok?: boolean;
-          mode?: 'websocket' | 'turn_based';
-          ticket?: string;
-          error?: string;
-        } | null;
-
-        if (ticketRes.status === 501 || (ticketRes.ok && ticketData?.mode === 'turn_based')) {
-          prewarmedLiveAudioRef.current?.stop();
-          prewarmedLiveAudioRef.current = null;
-          await startHandsFreeLiveSession();
-          return;
-        }
-
-        if (!ticketRes.ok || !ticketData?.ok || !ticketData.ticket) {
-          throw new Error(ticketData?.error || 'تعذر الحصول على تصريح الاتصال الصوتي.');
-        }
-
-        liveModeRef.current = 'websocket';
-        setLiveMode('websocket');
 
         const audioSession = prewarmedLiveAudioRef.current ?? new LiveVoiceAudioSession();
         prewarmedLiveAudioRef.current = null;
@@ -1560,11 +1566,47 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
             setLiveError(err.message || 'المتصفح حظر الصوت التلقائي — اضغط تفعيل السماعة.');
           }
         };
-        await audioSession.startCapture();
+
+        // Run live-ticket fetch & microphone capture startup concurrently to slash Live Voice startup delay
+        const ticketPromise = fetch('/api/assistant/live-ticket', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            voiceName: d.prefs.voiceName,
+            language: d.prefs.language,
+            allowWebSearch: d.prefs.allowWebSearch,
+            context: contextSnapshot,
+            memory: memorySummary,
+          }),
+        });
+        const capturePromise = audioSession.startCapture();
+
+        const [ticketRes] = await Promise.all([ticketPromise, capturePromise]);
+        const ticketData = (await ticketRes.json().catch(() => null)) as {
+          ok?: boolean;
+          mode?: 'websocket' | 'turn_based';
+          ticket?: string;
+          error?: string;
+        } | null;
+
+        if (ticketRes.status === 501 || (ticketRes.ok && ticketData?.mode === 'turn_based')) {
+          audioSession.stop();
+          await startHandsFreeLiveSession();
+          return;
+        }
+
+        if (!ticketRes.ok || !ticketData?.ok || !ticketData.ticket) {
+          audioSession.stop();
+          throw new Error(ticketData?.error || 'تعذر الحصول على تصريح الاتصال الصوتي.');
+        }
+
         if (liveManualCloseRef.current) {
           audioSession.stop();
           return;
         }
+
+        liveModeRef.current = 'websocket';
+        setLiveMode('websocket');
         liveAudioSessionRef.current = audioSession;
 
         let wsReadyReceived = false;
@@ -1777,7 +1819,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
     liveManualCloseRef.current = true;
     prewarmedLiveAudioRef.current?.stop();
     prewarmedLiveAudioRef.current = null;
-    stopActiveSpeech();
+    stopActiveSpeech(true);
     stopLiveResources(true);
   };
 
@@ -1830,13 +1872,16 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
     stopActiveSpeech();
     setBlockedSpeech(null);
     setLoadingSpeechMsgKey(msgKey);
-    const ctrl = new StreamingSpeechController();
+    const ctrl = speechControllerRef.current ?? new StreamingSpeechController();
     ctrl.warmup();
     speechControllerRef.current = ctrl;
-    const chunks = splitSpeechChunks(cleanText, {
-      firstChunkMaxChars: 65,
-      nextChunkMaxChars: 340,
-    });
+    const chunks =
+      cleanText.length <= 220
+        ? [cleanText]
+        : splitSpeechChunks(cleanText, {
+            firstChunkMaxChars: 95,
+            nextChunkMaxChars: 360,
+          });
     let encounteredError = false;
     try {
       for (const chunk of chunks) {
@@ -1864,7 +1909,6 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
       await ctrl.waitUntilIdle();
     } finally {
       if (speechControllerRef.current === ctrl) {
-        speechControllerRef.current = null;
         setLoadingSpeechMsgKey(null);
         setSpeakingMsgKey(null);
       } else if (encounteredError) {
@@ -1886,7 +1930,14 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
 
   const send = async (
     raw: string,
-    opts: { fromVoice?: boolean; isRetry?: boolean; skipAutoSpeak?: boolean } = {},
+    opts: {
+      fromVoice?: boolean;
+      isRetry?: boolean;
+      skipAutoSpeak?: boolean;
+      useLiveSpeechController?: boolean;
+      awaitAutoSpeak?: boolean;
+      onReplyReady?: (replyText: string) => void;
+    } = {},
   ): Promise<string | null> => {
     const text = raw.trim();
     if (!text && !attachedImage) return null;
@@ -1997,8 +2048,21 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
           requestClose();
           onAddRepair();
         }
-        if (!opts.skipAutoSpeak && (opts.fromVoice || prefs.autoSpeakReplies) && liveState === 'idle') {
-          void speakAssistantReply(`msg:${assistantMsgId}`, instant.reply);
+        opts.onReplyReady?.(instant.reply);
+        const wantsInstantSpeak =
+          !opts.skipAutoSpeak &&
+          Boolean(opts.useLiveSpeechController || ((opts.fromVoice || prefs.autoSpeakReplies) && liveState === 'idle'));
+        if (wantsInstantSpeak) {
+          if (opts.useLiveSpeechController) {
+            if (opts.awaitAutoSpeak) {
+              await speakLiveTurnReply(instant.reply);
+            } else {
+              void speakLiveTurnReply(instant.reply);
+            }
+          } else {
+            const p = speakAssistantReply(`msg:${assistantMsgId}`, instant.reply);
+            if (opts.awaitAutoSpeak) await p;
+          }
         }
         sendingLockRef.current = false;
         return instant.reply;
@@ -2013,16 +2077,29 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
     const assistantMsgId = createAssistantMessageId();
     const msgSpeechKey = `msg:${assistantMsgId}`;
     const wantsAutoSpeak =
-      !opts.skipAutoSpeak && (opts.fromVoice || prefs.autoSpeakReplies) && liveState === 'idle';
+      !opts.skipAutoSpeak &&
+      Boolean(opts.useLiveSpeechController || ((opts.fromVoice || prefs.autoSpeakReplies) && liveState === 'idle'));
     let earlySpeechCtrl: StreamingSpeechController | null = null;
     if (wantsAutoSpeak) {
-      earlySpeechCtrl = prewarmedSpeechRef.current ?? new StreamingSpeechController();
-      prewarmedSpeechRef.current = null;
-      earlySpeechCtrl.warmup();
+      if (opts.useLiveSpeechController) {
+        if (!liveTurnSpeechRef.current) {
+          liveTurnSpeechRef.current = new StreamingSpeechController();
+        }
+        liveTurnSpeechRef.current.clearPlayback();
+        liveTurnSpeechRef.current.warmup();
+        earlySpeechCtrl = liveTurnSpeechRef.current;
+      } else {
+        earlySpeechCtrl =
+          prewarmedSpeechRef.current ??
+          speechControllerRef.current ??
+          new StreamingSpeechController();
+        prewarmedSpeechRef.current = null;
+        earlySpeechCtrl.clearPlayback();
+        earlySpeechCtrl.warmup();
+      }
       speechControllerRef.current = earlySpeechCtrl;
     } else if (prewarmedSpeechRef.current) {
-      prewarmedSpeechRef.current.stop();
-      prewarmedSpeechRef.current = null;
+      prewarmedSpeechRef.current.clearPlayback();
     }
     let streamTextAcc = '';
     let speechFlushedUpTo = 0;
@@ -2150,11 +2227,21 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
                       if (speechControllerRef.current === earlySpeechCtrl) {
                         setLoadingSpeechMsgKey(null);
                         setSpeakingMsgKey(msgSpeechKey);
+                        if (opts.useLiveSpeechController && !liveManualCloseRef.current) {
+                          setLiveState('speaking');
+                          setLiveSpeakerBlocked(false);
+                        }
                       }
                     },
                     onError: (err) => {
                       if (err instanceof AudioAutoplayBlockedError || /autoplay|notallowed|منع تشغيل/i.test(err.message)) {
-                        setBlockedSpeech({ msgKey: msgSpeechKey, text: data?.reply || streamTextAcc });
+                        if (opts.useLiveSpeechController && !liveManualCloseRef.current) {
+                          setLiveSpeakerBlocked(true);
+                        } else {
+                          setBlockedSpeech({ msgKey: msgSpeechKey, text: data?.reply || streamTextAcc });
+                        }
+                      } else if (opts.useLiveSpeechController && !liveManualCloseRef.current) {
+                        setLiveError(err.message || 'تعذر تشغيل الرد الصوتي.');
                       } else {
                         onToast(err.message || 'تعذر تشغيل الرد الصوتي.');
                       }
@@ -2248,13 +2335,25 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
         }
       }
 
+      opts.onReplyReady?.(data.reply);
+
       if (wantsAutoSpeak && gen === requestGenRef.current) {
         if (earlySpeechCtrl && earlySpeechSegmentCount > 0 && speechControllerRef.current === earlySpeechCtrl) {
+          if (opts.useLiveSpeechController && !liveManualCloseRef.current) {
+            setLiveState('speaking');
+            setLiveOutputText(cleanTextForSpeech(data.reply).slice(0, 220));
+          }
           const remainingTail = data.reply.slice(speechFlushedUpTo);
-          for (const tailChunk of splitSpeechChunks(remainingTail, {
-            firstChunkMaxChars: 140,
-            nextChunkMaxChars: 250,
-          })) {
+          const cleanTail = cleanTextForSpeech(remainingTail);
+          const tailChunks = !cleanTail
+            ? []
+            : cleanTail.length <= 220
+              ? [cleanTail]
+              : splitSpeechChunks(cleanTail, {
+                  firstChunkMaxChars: 140,
+                  nextChunkMaxChars: 300,
+                });
+          for (const tailChunk of tailChunks) {
             earlySpeechCtrl.enqueueSegment(tailChunk, {
               getAuthHeaders: getTtsAuthHeaders,
               voiceName: prefs.voiceName,
@@ -2263,34 +2362,61 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
                 if (speechControllerRef.current === earlySpeechCtrl) {
                   setLoadingSpeechMsgKey(null);
                   setSpeakingMsgKey(msgSpeechKey);
+                  if (opts.useLiveSpeechController && !liveManualCloseRef.current) {
+                    setLiveState('speaking');
+                    setLiveSpeakerBlocked(false);
+                  }
                 }
               },
               onError: (err) => {
                 if (err instanceof AudioAutoplayBlockedError || /autoplay|notallowed|منع تشغيل/i.test(err.message)) {
-                  setBlockedSpeech({ msgKey: msgSpeechKey, text: data?.reply || '' });
+                  if (opts.useLiveSpeechController && !liveManualCloseRef.current) {
+                    setLiveSpeakerBlocked(true);
+                  } else {
+                    setBlockedSpeech({ msgKey: msgSpeechKey, text: data?.reply || '' });
+                  }
+                } else if (opts.useLiveSpeechController && !liveManualCloseRef.current) {
+                  setLiveError(err.message || 'تعذر تشغيل الرد الصوتي.');
                 } else {
                   onToast(err.message || 'تعذر تشغيل الرد الصوتي.');
                 }
               },
             });
           }
-          void earlySpeechCtrl.waitUntilIdle().finally(() => {
+          const idlePromise = earlySpeechCtrl.waitUntilIdle().finally(() => {
             if (speechControllerRef.current === earlySpeechCtrl) {
-              speechControllerRef.current = null;
               setLoadingSpeechMsgKey(null);
               setSpeakingMsgKey(null);
+              if (opts.useLiveSpeechController) {
+                setLiveOutputText('');
+              }
             }
           });
+          if (opts.awaitAutoSpeak) {
+            await idlePromise;
+          } else {
+            void idlePromise;
+          }
+        } else if (opts.useLiveSpeechController) {
+          if (opts.awaitAutoSpeak) {
+            await speakLiveTurnReply(data.reply);
+          } else {
+            void speakLiveTurnReply(data.reply);
+          }
         } else {
-          void speakAssistantReply(msgSpeechKey, data.reply);
+          const fallbackSpeakPromise = speakAssistantReply(msgSpeechKey, data.reply);
+          if (opts.awaitAutoSpeak) {
+            await fallbackSpeakPromise;
+          } else {
+            void fallbackSpeakPromise;
+          }
         }
       }
       return data.reply;
     } catch (err) {
       if (earlySpeechCtrl) {
-        earlySpeechCtrl.stop();
+        earlySpeechCtrl.clearPlayback();
         if (speechControllerRef.current === earlySpeechCtrl) {
-          speechControllerRef.current = null;
           setSpeakingMsgKey(null);
           setLoadingSpeechMsgKey(null);
         }
@@ -2440,8 +2566,11 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
     recordCancelledRef.current = cancel;
     if (!cancel) {
       stopActiveSpeech();
-      prewarmedSpeechRef.current?.stop();
-      const warm = new StreamingSpeechController();
+      const warm =
+        prewarmedSpeechRef.current ??
+        speechControllerRef.current ??
+        new StreamingSpeechController();
+      warm.clearPlayback();
       warm.warmup();
       prewarmedSpeechRef.current = warm;
     }

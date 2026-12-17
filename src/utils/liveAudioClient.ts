@@ -138,13 +138,14 @@ export class LiveVoiceAudioSession {
     if (this.inputCtx.state === 'suspended') await this.inputCtx.resume().catch(() => {});
     if (this.outputCtx.state === 'suspended') await this.outputCtx.resume().catch(() => {});
 
+    const captureSampleRate = this.inputCtx.sampleRate || 16000;
+    const captureBufferSize = captureSampleRate >= 32000 ? 2048 : 1024;
     this.sourceNode = this.inputCtx.createMediaStreamSource(this.stream);
-    this.processorNode = this.inputCtx.createScriptProcessor(2048, 1, 1);
+    this.processorNode = this.inputCtx.createScriptProcessor(captureBufferSize, 1, 1);
     // Route through zero-gain node so ScriptProcessor runs without local speaker feedback
     this.silentGainNode = this.inputCtx.createGain();
     this.silentGainNode.gain.value = 0;
 
-    const captureSampleRate = this.inputCtx.sampleRate || 16000;
     this.processorNode.onaudioprocess = (event) => {
       if (this.disposed || this.muted) return;
       const rawData = event.inputBuffer.getChannelData(0);
@@ -224,7 +225,7 @@ export class LiveVoiceAudioSession {
     src.connect(this.outputCtx.destination);
 
     const now = this.outputCtx.currentTime;
-    const startAt = Math.max(now + 0.015, this.nextPlaybackTime);
+    const startAt = Math.max(now + 0.008, this.nextPlaybackTime);
     this.nextPlaybackTime = startAt + buffer.duration;
 
     this.activePlaybackNodes.add(src);

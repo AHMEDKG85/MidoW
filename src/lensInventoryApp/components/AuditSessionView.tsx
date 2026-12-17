@@ -444,8 +444,8 @@ export function AuditSessionView({
               <table className="w-full text-right border-collapse text-sm">
                 <thead>
                   <tr className="bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300">
-                    <th scope="col" className="px-4 py-3 font-mono">SPH</th>
                     <th scope="col" className="px-4 py-3 font-mono">CYL</th>
+                    <th scope="col" className="px-4 py-3 font-mono">SPH</th>
                     <th scope="col" className="px-4 py-3">رصيد النظام</th>
                     <th scope="col" className="px-4 py-3">الجرد الفعلي</th>
                     <th scope="col" className="px-4 py-3">الفرق</th>
@@ -468,10 +468,10 @@ export function AuditSessionView({
                       return (
                         <tr key={row.key} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
                           <td className="px-4 py-2.5 font-mono font-semibold" dir="ltr">
-                            {row.sph}
+                            {row.cyl}
                           </td>
                           <td className="px-4 py-2.5 font-mono font-semibold" dir="ltr">
-                            {row.cyl}
+                            {row.sph}
                           </td>
                           <td className="px-4 py-2.5 font-mono tabular-nums text-slate-700 dark:text-slate-300">
                             {row.systemQty}

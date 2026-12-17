@@ -6,6 +6,7 @@ export const FALLBACK_CHAT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 export const LIVE_VOICE_GEMINI_MODEL = 'gemini-4-live';
 export const TRANSCRIBE_GEMINI_MODEL = 'gemini-3.5-transcribe';
 export const TTS_GEMINI_MODEL = 'gemini-3.8-flash-lite-tts';
+export const TTS_FLASH_GEMINI_MODEL = 'gemini-3.8-flash-tts';
 export const DEFAULT_NVIDIA_MODEL = 'meta/llama-3.3-70b-instruct';
 export const DEFAULT_BAZAARLINK_MODEL = 'qwen/qwen3.7-flash:free';
 export const DEFAULT_GROQ_MODEL = 'llama-3.3-70b-versatile';
@@ -124,6 +125,8 @@ let cachedStandardAiKey = '';
 let cachedStandardAi: GoogleGenAI | null = null;
 let cachedV1BetaAiKey = '';
 let cachedV1BetaAi: GoogleGenAI | null = null;
+let cachedFastAudioAiKey = '';
+let cachedFastAudioAi: GoogleGenAI | null = null;
 
 export function resolveGeminiApiKey(): string {
   return String(
@@ -222,6 +225,23 @@ export function getV1BetaAiClient(apiKey: string): GoogleGenAI {
     },
   });
   return cachedV1BetaAi;
+}
+
+export function getFastAudioAiClient(apiKey: string): GoogleGenAI {
+  if (cachedFastAudioAi && cachedFastAudioAiKey === apiKey) {
+    return cachedFastAudioAi;
+  }
+  cachedFastAudioAiKey = apiKey;
+  cachedFastAudioAi = new GoogleGenAI({
+    apiKey,
+    apiVersion: 'v1beta',
+    httpOptions: {
+      timeout: 9_000,
+      retryOptions: { attempts: 1 },
+      headers: { 'User-Agent': 'aistudio-build' },
+    },
+  });
+  return cachedFastAudioAi;
 }
 
 export function recordAiEvent(
@@ -1265,31 +1285,31 @@ export function getAiServicesStatus(rateKey = 'admin'): {
     },
     {
       id: 'gemini_live',
-      labelAr: 'الصوت المباشر (Gemini Live)',
-      labelEn: 'Live Voice (Gemini Live)',
+      labelAr: 'الصوت المباشر (Gemini Live + Flash Voice)',
+      labelEn: 'Live & Flash Voice (Gemini)',
       configured: hasGemini,
       activeModel: LIVE_VOICE_GEMINI_MODEL,
       status: hasGemini ? 'ready' : 'unconfigured',
       detailAr: hasGemini
-        ? `مفعّل ثنائي الاتجاه (${LIVE_VOICE_GEMINI_MODEL})`
+        ? `مفعّل للاتصال المباشر والاستماع والنطق الفوري (${LIVE_VOICE_GEMINI_MODEL} + ${TTS_GEMINI_MODEL})`
         : 'يعتمد على GEMINI_API_KEY على الخادم.',
       detailEn: hasGemini
-        ? `Two-way audio ready (${LIVE_VOICE_GEMINI_MODEL})`
+        ? `Primary voice ready (${LIVE_VOICE_GEMINI_MODEL} + ${TTS_GEMINI_MODEL})`
         : 'Requires GEMINI_API_KEY on server.',
     },
     {
       id: 'groq',
-      labelAr: 'السرعة الفائقة (Groq + Whisper)',
-      labelEn: 'Ultra-Fast AI (Groq + Whisper)',
+      labelAr: 'البديل السريع (Groq + Whisper)',
+      labelEn: 'Fast Fallback (Groq + Whisper)',
       configured: hasGroq,
       activeModel: groqModel,
       status: hasGroq ? 'ready' : 'unconfigured',
       detailAr: hasGroq
-        ? `مفعّل للرد الفوري (${groqModel}) وتفريغ الصوت (${groqSttModel})`
-        : 'اختياري: أضف GROQ_API_KEY في متغيرات الخادم لتسريع الردود وتفريغ الصوت.',
+        ? `مفعّل كبديل نصي سريع (${groqModel}) واحتياطي لتفريغ الصوت (${groqSttModel})`
+        : 'اختياري: أضف GROQ_API_KEY في متغيرات الخادم كبديل احتياطي للردود والصوت.',
       detailEn: hasGroq
-        ? `Active for ultra-fast replies (${groqModel}) & Whisper STT (${groqSttModel})`
-        : 'Optional: add GROQ_API_KEY on server for ultra-fast replies & STT.',
+        ? `Active fallback for fast chat (${groqModel}) & backup Whisper STT (${groqSttModel})`
+        : 'Optional: add GROQ_API_KEY on server for fallback chat & backup STT.',
     },
     {
       id: 'bazaarlink',

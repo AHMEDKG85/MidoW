@@ -138,8 +138,12 @@ export function computeAuditVariances(
   }
 
   rows.sort((a, b) => {
+    const cylDiff = powerOrder(a.cyl) - powerOrder(b.cyl);
+    if (cylDiff !== 0) return cylDiff;
+    const cylTextDiff = a.cyl.localeCompare(b.cyl);
+    if (cylTextDiff !== 0) return cylTextDiff;
     const sphDiff = powerOrder(a.sph) - powerOrder(b.sph);
-    return sphDiff !== 0 ? sphDiff : powerOrder(a.cyl) - powerOrder(b.cyl);
+    return sphDiff !== 0 ? sphDiff : a.sph.localeCompare(b.sph);
   });
 
   return {

@@ -8,6 +8,7 @@ import {
   consumeAiQuota,
   CORE_GEMINI_MODEL,
   FALLBACK_CHAT_GEMINI_MODEL,
+  getFastAudioAiClient,
   getStandardAiClient,
   getV1BetaAiClient,
   type ProductImageCard,
@@ -22,6 +23,7 @@ import {
   searchWebWithTavily,
   transcribeAudioWithGroq,
   TRANSCRIBE_GEMINI_MODEL,
+  TTS_FLASH_GEMINI_MODEL,
   TTS_GEMINI_MODEL,
   validateExternalHttpUrl,
   type WebSearchResultCard,
@@ -2087,13 +2089,28 @@ export interface AssistantTranscribeResult {
   };
 }
 
+export interface TranscribeDeps {
+  audioAiClient?: {
+    interactions: {
+      create: (params: Record<string, unknown>) => Promise<unknown>;
+    };
+  };
+  aiClient?: {
+    interactions: {
+      create: (params: Record<string, unknown>) => Promise<unknown>;
+    };
+  };
+}
+
 export async function transcribeAssistantAudio(
   body: unknown,
   rateKey: string,
+  deps?: TranscribeDeps,
 ): Promise<AssistantTranscribeResult> {
   const apiKey = resolveGeminiApiKey();
   const groqKey = resolveGroqApiKey();
-  if (!apiKey && !groqKey) {
+  const hasGeminiAccess = Boolean(apiKey || deps?.audioAiClient || deps?.aiClient);
+  if (!hasGeminiAccess && !groqKey) {
     return {
       status: 503,
       json: { ok: false, error: 'خدمة المساعد الذكي غير مفعّلة على الخادم حالياً.' },
@@ -2116,9 +2133,87 @@ export async function transcribeAssistantAudio(
 
   const mimeType = normalizeAudioMimeType(obj.mimeType);
   const promptText =
-    'Transcribe accurately in original language (Egyptian Arabic, Arabic, English, or mixed). Keep numbers, phone numbers, prices, and optical terms (SPH, CYL, AXIS, ADD, IPD, B.N., PH.G, Blue Cut) exact. Return ONLY the transcript.';
+    'Transcribe verbatim in original language (Arabic, English, numbers, optical terms SPH, CYL, AXIS, ADD, IPD). Return ONLY the transcript.';
 
-  if (groqKey) {
+  let lastGeminiErrMsg = '';
+  let geminiProducedEmpty = false;
+
+  if (hasGeminiAccess) {
+    const audioAi = (deps?.audioAiClient ?? getFastAudioAiClient(apiKey)) as {
+      interactions: {
+        create: (params: Record<string, unknown>) => Promise<{ output_text?: string }>;
+      };
+    };
+    const standardAi = (deps?.aiClient ?? getStandardAiClient(apiKey)) as {
+      interactions: {
+        create: (params: Record<string, unknown>) => Promise<{ output_text?: string }>;
+      };
+    };
+
+    try {
+      const interaction = await audioAi.interactions.create({
+        model: TRANSCRIBE_GEMINI_MODEL,
+        input: [
+          { type: 'audio', data: cleanBase64, mime_type: mimeType },
+          { type: 'text', text: promptText },
+        ],
+        store: false,
+      });
+      const transcript = (interaction.output_text ?? '').trim();
+      if (transcript) {
+        return { status: 200, json: { ok: true, transcript } };
+      }
+      geminiProducedEmpty = true;
+    } catch (err) {
+      lastGeminiErrMsg = err instanceof Error ? err.message : String(err);
+      recordAiEvent('warn', 'live', `Gemini transcribe primary failed: ${lastGeminiErrMsg}`);
+      if (isInvalidKeyError(lastGeminiErrMsg) && !groqKey) {
+        return {
+          status: 403,
+          json: { ok: false, error: 'مفتاح المساعد غير صالح أو لا يملك الصلاحية المطلوبة.' },
+        };
+      }
+    }
+
+    const skipMoreGemini = isInvalidKeyError(lastGeminiErrMsg);
+    const geminiFlashModels: Array<{ model: AllowedChatModel; thinking: 'minimal' | 'low' }> = [
+      { model: FALLBACK_CHAT_GEMINI_MODEL, thinking: 'minimal' },
+      { model: CORE_GEMINI_MODEL, thinking: 'low' },
+    ];
+
+    for (const candidate of geminiFlashModels) {
+      if (skipMoreGemini) break;
+      try {
+        const res = await standardAi.interactions.create({
+          model: candidate.model,
+          input: [
+            { type: 'audio', data: cleanBase64, mime_type: mimeType },
+            { type: 'text', text: promptText },
+          ],
+          generation_config: { thinking_level: candidate.thinking },
+          store: false,
+        });
+        const transcript = (res.output_text ?? '').trim();
+        if (transcript) {
+          return { status: 200, json: { ok: true, transcript } };
+        }
+        geminiProducedEmpty = true;
+      } catch (err) {
+        lastGeminiErrMsg = err instanceof Error ? err.message : String(err);
+        recordAiEvent(
+          'warn',
+          'live',
+          `Gemini Flash transcribe (${candidate.model}) failed: ${lastGeminiErrMsg}`,
+        );
+        if (isInvalidKeyError(lastGeminiErrMsg)) {
+          break;
+        }
+      }
+    }
+  }
+
+  // Secondary fallback: Groq Whisper when Gemini key is absent or all Gemini audio models failed
+  if (groqKey && !deps?.audioAiClient && !deps?.aiClient) {
     const groqSttRes = await transcribeAudioWithGroq({
       audioBase64: cleanBase64,
       mimeType,
@@ -2128,7 +2223,7 @@ export async function transcribeAssistantAudio(
     if (groqSttRes.ok && groqSttRes.transcript) {
       return { status: 200, json: { ok: true, transcript: groqSttRes.transcript } };
     }
-    if (!apiKey) {
+    if (!hasGeminiAccess) {
       if (groqSttRes.status === 401 || groqSttRes.status === 403) {
         return {
           status: 403,
@@ -2154,62 +2249,29 @@ export async function transcribeAssistantAudio(
     }
   }
 
-  const audioAi = getV1BetaAiClient(apiKey);
-  const standardAi = getStandardAiClient(apiKey);
-
-  try {
-    const interaction = await audioAi.interactions.create({
-      model: TRANSCRIBE_GEMINI_MODEL,
-      input: [
-        { type: 'audio', data: cleanBase64, mime_type: mimeType },
-        { type: 'text', text: promptText },
-      ],
-      store: false,
-    });
-    const transcript = (interaction.output_text ?? '').trim();
-    if (transcript) {
-      return { status: 200, json: { ok: true, transcript } };
-    }
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    recordAiEvent('warn', 'live', `Transcribe primary failed: ${message}`);
-    if (isInvalidKeyError(message)) {
-      return {
-        status: 403,
-        json: { ok: false, error: 'مفتاح المساعد غير صالح أو لا يملك الصلاحية المطلوبة.' },
-      };
-    }
-  }
-
-  try {
-    const fallback = await standardAi.interactions.create({
-      model: FALLBACK_CHAT_GEMINI_MODEL,
-      input: [
-        { type: 'audio', data: cleanBase64, mime_type: mimeType },
-        { type: 'text', text: promptText },
-      ],
-      generation_config: { thinking_level: 'minimal' },
-      store: false,
-    });
-    const transcript = (fallback.output_text ?? '').trim();
-    if (!transcript) {
-      return { status: 422, json: { ok: false, error: 'ما قدرتش أسمع الكلام بوضوح، جرّب تتكلم أقرب للمايك.' } };
-    }
-    return { status: 200, json: { ok: true, transcript } };
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    recordAiEvent('error', 'live', `Transcribe fallback failed: ${message}`);
-    const quota = /429|quota|RESOURCE_EXHAUSTED|Rate limit/i.test(message);
+  if (lastGeminiErrMsg && isInvalidKeyError(lastGeminiErrMsg)) {
     return {
-      status: quota ? 429 : 502,
-      json: {
-        ok: false,
-        error: quota
-          ? 'خدمة الصوت وصلت للحد المسموح حالياً، جرّب بعد شوية.'
-          : 'تعذر تحويل الصوت لنص حالياً، جرّب تاني.',
-      },
+      status: 403,
+      json: { ok: false, error: 'مفتاح المساعد غير صالح أو لا يملك الصلاحية المطلوبة.' },
     };
   }
+  if (lastGeminiErrMsg && /429|quota|RESOURCE_EXHAUSTED|Rate limit/i.test(lastGeminiErrMsg)) {
+    return {
+      status: 429,
+      json: { ok: false, error: 'خدمة الصوت وصلت للحد المسموح حالياً، جرّب بعد شوية.' },
+    };
+  }
+  if (geminiProducedEmpty && !lastGeminiErrMsg) {
+    return {
+      status: 422,
+      json: { ok: false, error: 'ما قدرتش أسمع الكلام بوضوح، جرّب تتكلم أقرب للمايك.' },
+    };
+  }
+  recordAiEvent('error', 'live', `Transcribe failed: ${lastGeminiErrMsg || 'empty response'}`);
+  return {
+    status: 502,
+    json: { ok: false, error: 'تعذر تحويل الصوت لنص حالياً، جرّب تاني.' },
+  };
 }
 
 export interface AssistantTtsResult {
@@ -2315,15 +2377,15 @@ export async function synthesizeAssistantSpeechStream(
     return { status: 200, ok: true };
   }
 
-  const audioAi = (deps?.audioAiClient ?? getV1BetaAiClient(apiKey)) as {
+  const audioAi = (deps?.audioAiClient ?? getFastAudioAiClient(apiKey)) as {
     interactions: {
       create: (params: Record<string, unknown>) => Promise<unknown>;
     };
   };
 
-  const runTtsStream = () =>
+  const runTtsStream = (model: string = TTS_GEMINI_MODEL) =>
     audioAi.interactions.create({
-      model: TTS_GEMINI_MODEL,
+      model,
       input: cleanText,
       response_format: { type: 'audio' },
       generation_config: {
@@ -2333,9 +2395,9 @@ export async function synthesizeAssistantSpeechStream(
       store: false,
     });
 
-  const runTtsUnary = () =>
+  const runTtsUnary = (model: string = TTS_GEMINI_MODEL) =>
     audioAi.interactions.create({
-      model: TTS_GEMINI_MODEL,
+      model,
       input: cleanText,
       response_format: { type: 'audio' },
       generation_config: {
@@ -2424,31 +2486,49 @@ export async function synthesizeAssistantSpeechStream(
     return false;
   };
 
+  let lastErr: unknown = null;
   try {
-    const streamRes = await runTtsStream();
-    let produced = await consumeStreamResult(streamRes);
-
-    if (!produced && !deps?.audioAiClient) {
-      const unaryRes = await runTtsUnary();
-      produced = await consumeStreamResult(unaryRes);
+    const streamRes = await runTtsStream(TTS_GEMINI_MODEL);
+    if (await consumeStreamResult(streamRes)) {
+      return { status: 200, ok: true };
     }
-
-    if (!produced) {
-      emit({ type: 'error', status: 502, error: 'تعذر توليد الصوت حالياً.' });
-      return { status: 502, ok: false };
-    }
-    return { status: 200, ok: true };
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    recordAiEvent('error', 'live', `TTS stream failed: ${message}`);
-    const quota = /429|quota|RESOURCE_EXHAUSTED|Rate limit/i.test(message);
-    if (!quota && !isInvalidKeyError(message) && !deps?.audioAiClient) {
+    lastErr = err;
+    recordAiEvent(
+      'warn',
+      'live',
+      `TTS stream (${TTS_GEMINI_MODEL}) failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+
+  const firstMsg = lastErr instanceof Error ? lastErr.message : String(lastErr ?? '');
+  const firstQuota = /429|quota|RESOURCE_EXHAUSTED|Rate limit/i.test(firstMsg);
+  if (!firstQuota && !isInvalidKeyError(firstMsg)) {
+    try {
+      const flashStreamRes = await runTtsStream(TTS_FLASH_GEMINI_MODEL);
+      if (await consumeStreamResult(flashStreamRes)) {
+        return { status: 200, ok: true };
+      }
+    } catch (flashErr) {
+      lastErr = flashErr;
+      recordAiEvent(
+        'warn',
+        'live',
+        `TTS stream (${TTS_FLASH_GEMINI_MODEL}) fallback failed: ${
+          flashErr instanceof Error ? flashErr.message : String(flashErr)
+        }`,
+      );
+    }
+
+    const secondMsg = lastErr instanceof Error ? lastErr.message : String(lastErr ?? '');
+    if (!/429|quota|RESOURCE_EXHAUSTED|Rate limit/i.test(secondMsg) && !isInvalidKeyError(secondMsg) && !deps?.audioAiClient) {
       try {
-        const unaryRes = await runTtsUnary();
+        const unaryRes = await runTtsUnary(TTS_GEMINI_MODEL);
         if (await consumeStreamResult(unaryRes)) {
           return { status: 200, ok: true };
         }
       } catch (unaryErr) {
+        lastErr = unaryErr;
         recordAiEvent(
           'error',
           'live',
@@ -2456,16 +2536,19 @@ export async function synthesizeAssistantSpeechStream(
         );
       }
     }
-    const status = quota ? 429 : 502;
-    emit({
-      type: 'error',
-      status,
-      error: quota
-        ? 'خدمة الصوت وصلت للحد المسموح حالياً.'
-        : 'تعذر تشغيل الرد الصوتي حالياً.',
-    });
-    return { status, ok: false };
   }
+
+  const finalMsg = lastErr instanceof Error ? lastErr.message : String(lastErr ?? '');
+  const quota = /429|quota|RESOURCE_EXHAUSTED|Rate limit/i.test(finalMsg);
+  const status = quota ? 429 : 502;
+  emit({
+    type: 'error',
+    status,
+    error: quota
+      ? 'خدمة الصوت وصلت للحد المسموح حالياً.'
+      : 'تعذر تشغيل الرد الصوتي حالياً.',
+  });
+  return { status, ok: false };
 }
 
 export async function synthesizeAssistantSpeech(
@@ -2500,11 +2583,11 @@ export async function synthesizeAssistantSpeech(
     };
   }
 
-  const audioAi = getV1BetaAiClient(apiKey);
+  const audioAi = getFastAudioAiClient(apiKey);
 
-  const runUnaryTtsOnce = async () => {
+  const runUnaryTtsOnce = async (model: string = TTS_GEMINI_MODEL) => {
     const interaction = (await audioAi.interactions.create({
-      model: TTS_GEMINI_MODEL,
+      model,
       input: cleanText,
       response_format: { type: 'audio' },
       generation_config: {
@@ -2522,10 +2605,9 @@ export async function synthesizeAssistantSpeech(
   };
 
   try {
-    let audio = await runUnaryTtsOnce();
+    let audio = await runUnaryTtsOnce(TTS_GEMINI_MODEL);
     if (!audio?.data) {
-      await new Promise((r) => setTimeout(r, 300));
-      audio = await runUnaryTtsOnce();
+      audio = await runUnaryTtsOnce(TTS_FLASH_GEMINI_MODEL);
     }
     if (!audio?.data) {
       return { status: 502, json: { ok: false, error: 'تعذر توليد الصوت حالياً.' } };
@@ -2546,8 +2628,7 @@ export async function synthesizeAssistantSpeech(
     const firstQuota = /429|quota|RESOURCE_EXHAUSTED|Rate limit/i.test(firstMsg);
     if (!firstQuota && !isInvalidKeyError(firstMsg)) {
       try {
-        await new Promise((r) => setTimeout(r, 350));
-        const retryAudio = await runUnaryTtsOnce();
+        const retryAudio = await runUnaryTtsOnce(TTS_FLASH_GEMINI_MODEL);
         if (retryAudio?.data) {
           const mimeType = retryAudio.mime_type || 'audio/wav';
           setCachedTtsEntry(cacheKey, retryAudio.data, mimeType);
