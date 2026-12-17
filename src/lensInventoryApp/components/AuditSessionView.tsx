@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   ClipboardCheck,
@@ -67,6 +67,7 @@ export function AuditSessionView({
   const [cellError, setCellError] = useState('');
   const [confirmApply, setConfirmApply] = useState<'apply' | 'close-only' | null>(null);
   const [pendingSelectSheet, setPendingSelectSheet] = useState<SheetId | null>(null);
+  const inputRefs = useRef<Record<string, HTMLInputElement | null>>({});
 
   useEffect(() => {
     if (pendingSelectSheet) {
@@ -459,11 +460,12 @@ export function AuditSessionView({
                       </td>
                     </tr>
                   ) : (
-                    visibleRows.map((row) => {
+                    visibleRows.map((row, rowIndex) => {
                       const savedVal =
                         row.actualQty === null ? '' : String(row.actualQty);
                       const draftVal =
                         row.key in drafts ? drafts[row.key] : savedVal;
+                      const hasNextRow = rowIndex < visibleRows.length - 1;
 
                       return (
                         <tr key={row.key} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
@@ -483,8 +485,12 @@ export function AuditSessionView({
                               </span>
                             ) : (
                               <input
+                                ref={(el) => {
+                                  inputRefs.current[row.key] = el;
+                                }}
                                 type="text"
                                 inputMode="numeric"
+                                enterKeyHint={hasNextRow ? 'next' : 'done'}
                                 dir="ltr"
                                 aria-label={`الجرد الفعلي SPH ${row.sph} CYL ${row.cyl}`}
                                 value={draftVal}
@@ -499,7 +505,18 @@ export function AuditSessionView({
                                 }}
                                 onKeyDown={(e) => {
                                   if (e.key === 'Enter') {
-                                    e.currentTarget.blur();
+                                    e.preventDefault();
+                                    const nextRow = visibleRows[rowIndex + 1];
+                                    const nextInput = nextRow
+                                      ? inputRefs.current[nextRow.key]
+                                      : null;
+                                    if (nextInput) {
+                                      nextInput.focus();
+                                      nextInput.select();
+                                      nextInput.scrollIntoView({ block: 'nearest' });
+                                    } else {
+                                      e.currentTarget.blur();
+                                    }
                                   } else if (e.key === 'Escape') {
                                     setDrafts((prev) => {
                                       const next = { ...prev };
