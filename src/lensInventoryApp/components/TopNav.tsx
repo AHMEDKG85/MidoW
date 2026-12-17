@@ -3,16 +3,19 @@ import {
   AlertTriangle,
   BarChart3,
   ClipboardCheck,
+  Cloud,
+  CloudOff,
   Download,
   Glasses,
   Layers,
   PackageX,
   Plus,
   QrCode,
+  RefreshCw,
   Search,
 } from 'lucide-react';
 import { attachLens } from '../../components/lensEffect';
-import type { SheetId, TabId } from '../types/inventory';
+import type { SheetId, SyncStatus, TabId } from '../types/inventory';
 
 interface TopNavProps {
   activeTab: TabId;
@@ -22,6 +25,9 @@ interface TopNavProps {
   finishedCount: number;
   lowAlertCount: number;
   activeAuditCount?: number;
+  syncStatus?: SyncStatus;
+  isSignedIn?: boolean;
+  onSyncNow?: () => void;
 }
 
 export function TopNav({
@@ -32,6 +38,9 @@ export function TopNav({
   finishedCount,
   lowAlertCount,
   activeAuditCount = 0,
+  syncStatus = 'local',
+  isSignedIn = false,
+  onSyncNow,
 }: TopNavProps) {
   const staticItems: Array<{ id: TabId; label: string; icon: typeof Search; count?: number }> = [
     { id: 'fin', label: 'الخلصانة', icon: PackageX, count: finishedCount },
@@ -413,15 +422,86 @@ export function TopNav({
     };
   }, []);
 
+  const syncBadge = (() => {
+    if (!isSignedIn && syncStatus === 'local') {
+      return {
+        label: 'محلي فقط',
+        title: 'يعمل محلياً على هذا الجهاز — اضغط لعرض خيارات النسخ والمزامنة',
+        cls: 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700',
+        dotCls: 'bg-slate-400',
+        icon: 'off' as const,
+      };
+    }
+    if (syncStatus === 'syncing' || syncStatus === 'connecting') {
+      return {
+        label: syncStatus === 'connecting' ? 'جاري الاتصال...' : 'جاري المزامنة...',
+        title: 'جاري مزامنة مخزن العدسات بين جميع الأجهزة',
+        cls: 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800',
+        dotCls: 'bg-blue-500 animate-pulse',
+        icon: 'spin' as const,
+      };
+    }
+    if (syncStatus === 'offline' || syncStatus === 'pending') {
+      return {
+        label: syncStatus === 'pending' ? 'بانتظار المزامنة' : 'أوفلاين',
+        title: 'سيتم رفع التعديلات تلقائياً لجميع الأجهزة عند توفر الاتصال',
+        cls: 'bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800',
+        dotCls: 'bg-amber-500',
+        icon: 'off' as const,
+      };
+    }
+    if (syncStatus === 'error') {
+      return {
+        label: 'خطأ بالمزامنة',
+        title: 'تعذرت المزامنة السحابية — اضغط للمراجعة وإعادة المحاولة',
+        cls: 'bg-red-50 dark:bg-red-950/50 text-red-700 dark:text-red-300 border-red-200 dark:border-red-800',
+        dotCls: 'bg-red-500',
+        icon: 'off' as const,
+      };
+    }
+    return {
+      label: 'متزامن بين الأجهزة',
+      title: 'مخزن العدسات متزامن لحظياً على كل الأجهزة — اضغط للتحديث الآن',
+      cls: 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800',
+      dotCls: 'bg-emerald-500',
+      icon: 'cloud' as const,
+    };
+  })();
+
+  const handleSyncBadgeClick = () => {
+    if (isSignedIn && onSyncNow && syncStatus !== 'error') {
+      onSyncNow();
+      return;
+    }
+    onSelectTab('cloud');
+  };
+
   return (
     <header className="relative z-20 bg-white/80 dark:bg-slate-900/75 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80 print:hidden">
-      <div className="max-w-[1440px] mx-auto px-3 sm:px-6 pt-3 pb-2 flex items-center justify-center">
+      <div className="max-w-[1440px] mx-auto px-3 sm:px-6 pt-3 pb-2 flex items-center justify-between sm:justify-center sm:relative gap-2">
         <div className="flex items-center justify-center gap-2 shrink-0">
           <Glasses className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0" aria-hidden="true" />
           <span className="text-base sm:text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
             مخزن العدسات
           </span>
         </div>
+
+        <button
+          type="button"
+          onClick={handleSyncBadgeClick}
+          title={syncBadge.title}
+          aria-label={syncBadge.title}
+          className={`sm:absolute sm:left-6 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold transition-colors cursor-pointer shrink-0 ${syncBadge.cls}`}
+        >
+          {syncBadge.icon === 'spin' ? (
+            <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+          ) : syncBadge.icon === 'off' ? (
+            <CloudOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          ) : (
+            <Cloud className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          )}
+          <span className="whitespace-nowrap">{syncBadge.label}</span>
+        </button>
       </div>
 
       <div className="max-w-[1440px] mx-auto px-2 sm:px-6 pb-3 flex justify-center">

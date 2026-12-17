@@ -48,12 +48,15 @@ import {
   removeAxisValue,
   renameSheet,
   resolveBarcodeLookup,
+  resolveLensInventoryScopeId,
   sanitizeLowThresholds,
   searchLenses,
   serializeBackup,
   serializePendingSyncState,
   setAuditCellCount,
+  SHARED_LENS_INVENTORY_ID,
   shouldFlagRedirectSessionLost,
+  shouldPromptCloudConflict,
 } from './inventoryLogic';
 
 test('normalizePower handles Arabic numerals, decimal separators, and plano', () => {
@@ -844,6 +847,55 @@ test('applyPowerSign and getSignedLensPowers assign accurate signs without touch
     cyl: '-0.25',
   });
 });
+
+test('resolveLensInventoryScopeId maps all authorized users to unified shared inventory scope', () => {
+  assert.equal(resolveLensInventoryScopeId('uid-user-1'), SHARED_LENS_INVENTORY_ID);
+  assert.equal(resolveLensInventoryScopeId('uid-user-2'), SHARED_LENS_INVENTORY_ID);
+  assert.equal(resolveLensInventoryScopeId(null), SHARED_LENS_INVENTORY_ID);
+  assert.equal(SHARED_LENS_INVENTORY_ID, 'mido_shop_shared');
+});
+
+test('shouldPromptCloudConflict only prompts when pending offline edits exist with meaningful local data', () => {
+  const emptyLocal = createInitialInventory();
+  const meaningfulLocal = applyQuantityChange(emptyLocal, 'minus', '1.00', '0.25', '4', 1000).nextData;
+
+  assert.equal(
+    shouldPromptCloudConflict({
+      pendingSync: { pending: false, uid: null, updatedAt: 0, changesCount: 0 },
+      localData: meaningfulLocal,
+      cloudExists: true,
+    }),
+    false,
+  );
+
+  assert.equal(
+    shouldPromptCloudConflict({
+      pendingSync: { pending: true, uid: SHARED_LENS_INVENTORY_ID, updatedAt: 1000, changesCount: 2 },
+      localData: emptyLocal,
+      cloudExists: true,
+    }),
+    false,
+  );
+
+  assert.equal(
+    shouldPromptCloudConflict({
+      pendingSync: { pending: true, uid: SHARED_LENS_INVENTORY_ID, updatedAt: 1000, changesCount: 2 },
+      localData: meaningfulLocal,
+      cloudExists: false,
+    }),
+    false,
+  );
+
+  assert.equal(
+    shouldPromptCloudConflict({
+      pendingSync: { pending: true, uid: SHARED_LENS_INVENTORY_ID, updatedAt: 1000, changesCount: 2 },
+      localData: meaningfulLocal,
+      cloudExists: true,
+    }),
+    true,
+  );
+});
+
 
 
 

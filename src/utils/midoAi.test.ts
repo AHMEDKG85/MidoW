@@ -408,8 +408,12 @@ test('midoAiTools: ينفّذ أوامر التنقل والقراءة المب�
   assert.ok(navOrders);
   assert.equal(navOrders.directNavigatePage, 'orders');
 
+  const todayCustomers = [
+    { ...SAMPLE_CUSTOMERS[0], date: new Date().toISOString().slice(0, 10) },
+    ...SAMPLE_CUSTOMERS.slice(1),
+  ];
   const todayInvoices = tryInstantLocalAssistantCommand('فواتير النهاردة', {
-    customers: SAMPLE_CUSTOMERS,
+    customers: todayCustomers,
     repairs: SAMPLE_REPAIRS,
     variants: SAMPLE_VARIANTS,
   });

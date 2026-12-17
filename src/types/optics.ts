@@ -583,6 +583,7 @@ export interface EyeLensAvailability {
   cyl: string;
   sheetId?: string;
   sheetName?: string;
+  matchedCellKey?: string;
   qty: number;
   threshold: number;
   transposed?: boolean;

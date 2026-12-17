@@ -10,6 +10,7 @@ import {
   commitLensCellDeltasTx,
   LENS_INVENTORY_FIREBASE_CONFIG,
   lensAuth,
+  SHARED_LENS_INVENTORY_ID,
   signInToLensInventory,
   signOutLensInventory,
   subscribeToLensInventoryCloud,
@@ -104,11 +105,13 @@ function syncDeltasToLensAppStorage(
   deltas: Array<{ sheetId: string; sheetName: string; cellKey: string; delta: number }>,
   updatedSnapshot: LensInventorySnapshot,
   nowMs: number
-): void {
-  if (typeof window === 'undefined' || deltas.length === 0) return;
+): number {
+  if (typeof window === 'undefined' || deltas.length === 0) return nowMs;
   try {
     const raw = localStorage.getItem(LENS_APP_STORAGE_KEY);
     const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : null;
+    const prevTs = typeof parsed?._t === 'number' && Number.isFinite(parsed._t) ? parsed._t : 0;
+    const nextTs = Math.max(nowMs, prevTs + 1);
     const baseSheets: Record<
       string,
       { name: string; rows: string[]; cols: string[]; q: Record<string, number> }
@@ -214,15 +217,16 @@ function syncDeltasToLensAppStorage(
       ...(Array.isArray(parsed?.audits) && parsed.audits.length > 0
         ? { audits: parsed.audits }
         : {}),
-      _t: nowMs,
+      _t: nextTs,
     };
 
     localStorage.setItem(LENS_APP_STORAGE_KEY, JSON.stringify(nextAppData));
     window.dispatchEvent(
       new CustomEvent('mido-lens-app-external-sync', { detail: nextAppData })
     );
+    return nextTs;
   } catch {
-    // ignore storage/dispatch errors
+    return nowMs;
   }
 }
 
@@ -344,6 +348,21 @@ export function useLensInventory(shopUser: User | null = null) {
     };
   }, []);
 
+  const [reconnectTick, setReconnectTick] = useState(0);
+  const syncErrorRef = useRef(syncError);
+  syncErrorRef.current = syncError;
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleOnline = () => {
+      if (syncErrorRef.current) {
+        setReconnectTick((t) => t + 1);
+      }
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, []);
+
   const lensUserUid = lensUser?.uid || null;
   const lensUserAuthorized = isAuthorizedAdminUser(lensUser);
   useEffect(() => {
@@ -355,7 +374,7 @@ export function useLensInventory(shopUser: User | null = null) {
     setSyncError(null);
 
     const unsub = subscribeToLensInventoryCloud(
-      lensUserUid,
+      SHARED_LENS_INVENTORY_ID,
       (snapshot) => {
         inventoryRef.current = snapshot;
         setInventory(snapshot);
@@ -369,11 +388,12 @@ export function useLensInventory(shopUser: User | null = null) {
           return;
         }
         setSyncError(err.message || 'تعذر قراءة بيانات مخزن العدسات');
-      }
+      },
+      { legacyUserUid: lensUserUid },
     );
 
     return unsub;
-  }, [lensUserUid, lensUserAuthorized]);
+  }, [lensUserUid, lensUserAuthorized, reconnectTick]);
 
   // Subscribe to persistent shop Firestore lens ledgers, movements, and JSON-mode snapshot
   const shopUserUid = shopUser?.uid || null;
@@ -384,58 +404,62 @@ export function useLensInventory(shopUser: User | null = null) {
       setSyncError('تم تجاوز الحصة اليومية المجانية لقراءات Firestore مؤقتاً؛ يتم حفظ حركات العدسات محلياً.');
       return;
     }
-    const unsub = subscribeToLensOrdersFirestore(shopUserUid, {
-      onLedgers: (cloudLedgers) => {
-        const next: LensOrdersState = {
-          ...ordersStateRef.current,
-          ledgerByCustomerId: {
-            ...ordersStateRef.current.ledgerByCustomerId,
-            ...cloudLedgers,
-          },
-        };
-        ordersStateRef.current = next;
-        setOrdersState(next);
-        writeLensOrdersState(next);
-      },
-      onMovements: (cloudMovements) => {
-        const mergedMap = new Map<string, LensMovementRecord>();
-        for (const m of cloudMovements) mergedMap.set(m.id, m);
-        for (const m of ordersStateRef.current.movements || []) {
-          if (!mergedMap.has(m.id)) mergedMap.set(m.id, m);
-        }
-        const merged = Array.from(mergedMap.values()).sort(
-          (a, b) => b.createdAtMs - a.createdAtMs
-        );
-        const next: LensOrdersState = {
-          ...ordersStateRef.current,
-          movements: merged,
-        };
-        ordersStateRef.current = next;
-        setOrdersState(next);
-        writeLensOrdersState(next);
-      },
-      onSnapshotDoc: (cloudSnapshot) => {
-        const cur = inventoryRef.current;
-        if (cur && cur.source === 'cloud' && cur.sheetOrder.length > 0) return;
-        if (cloudSnapshot && cloudSnapshot.source === 'json') {
-          if (!cur || cloudSnapshot.updatedAt >= cur.updatedAt) {
-            inventoryRef.current = cloudSnapshot;
-            setInventory(cloudSnapshot);
-            writeCachedInventory(cloudSnapshot);
+    const unsub = subscribeToLensOrdersFirestore(
+      shopUserUid,
+      {
+        onLedgers: (cloudLedgers) => {
+          const next: LensOrdersState = {
+            ...ordersStateRef.current,
+            ledgerByCustomerId: {
+              ...ordersStateRef.current.ledgerByCustomerId,
+              ...cloudLedgers,
+            },
+          };
+          ordersStateRef.current = next;
+          setOrdersState(next);
+          writeLensOrdersState(next);
+        },
+        onMovements: (cloudMovements) => {
+          const mergedMap = new Map<string, LensMovementRecord>();
+          for (const m of cloudMovements) mergedMap.set(m.id, m);
+          for (const m of ordersStateRef.current.movements || []) {
+            if (!mergedMap.has(m.id)) mergedMap.set(m.id, m);
           }
-        }
+          const merged = Array.from(mergedMap.values()).sort(
+            (a, b) => b.createdAtMs - a.createdAtMs
+          );
+          const next: LensOrdersState = {
+            ...ordersStateRef.current,
+            movements: merged,
+          };
+          ordersStateRef.current = next;
+          setOrdersState(next);
+          writeLensOrdersState(next);
+        },
+        onSnapshotDoc: (cloudSnapshot) => {
+          const cur = inventoryRef.current;
+          if (cur && cur.source === 'cloud' && cur.sheetOrder.length > 0) return;
+          if (cloudSnapshot && cloudSnapshot.source === 'json') {
+            if (!cur || cloudSnapshot.updatedAt >= cur.updatedAt) {
+              inventoryRef.current = cloudSnapshot;
+              setInventory(cloudSnapshot);
+              writeCachedInventory(cloudSnapshot);
+            }
+          }
+        },
+        onError: (err) => {
+          if (isFirestoreQuotaError(err)) {
+            markFirestoreQuotaExceeded();
+            setSyncError('تم تجاوز الحصة اليومية المجانية لقراءات Firestore مؤقتاً؛ يتم حفظ حركات العدسات محلياً.');
+            return;
+          }
+          setSyncError(err.message || 'تعذر مزامنة سجل خصم العدسات');
+        },
       },
-      onError: (err) => {
-        if (isFirestoreQuotaError(err)) {
-          markFirestoreQuotaExceeded();
-          setSyncError('تم تجاوز الحصة اليومية المجانية لقراءات Firestore مؤقتاً؛ يتم حفظ حركات العدسات محلياً.');
-          return;
-        }
-        setSyncError(err.message || 'تعذر مزامنة سجل خصم العدسات');
-      },
-    });
+      { sharedScopeId: SHARED_LENS_INVENTORY_ID },
+    );
     return unsub;
-  }, [shopUserUid, shopUserAuthorized]);
+  }, [shopUserUid, shopUserAuthorized, reconnectTick]);
 
   const connectCloud = useCallback(async (): Promise<boolean> => {
     setConnecting(true);
@@ -467,8 +491,8 @@ export function useLensInventory(shopUser: User | null = null) {
     writeCachedInventory(parsed);
     setSyncError(null);
     const activeShopUser = shopUserRef.current;
-    if (activeShopUser && activeShopUser.emailVerified) {
-      void saveShopLensSnapshotToFirestore(activeShopUser.uid, parsed).catch(() => {});
+    if (isAuthorizedAdminUser(activeShopUser)) {
+      void saveShopLensSnapshotToFirestore(SHARED_LENS_INVENTORY_ID, parsed).catch(() => {});
     }
     return parsed;
   }, []);
@@ -478,8 +502,8 @@ export function useLensInventory(shopUser: User | null = null) {
     setInventory(null);
     writeCachedInventory(null);
     const activeShopUser = shopUserRef.current;
-    if (activeShopUser && activeShopUser.emailVerified) {
-      void clearShopLensSnapshotFromFirestore(activeShopUser.uid).catch(() => {});
+    if (isAuthorizedAdminUser(activeShopUser)) {
+      void clearShopLensSnapshotFromFirestore(SHARED_LENS_INVENTORY_ID).catch(() => {});
     }
   }, []);
 
@@ -498,7 +522,7 @@ export function useLensInventory(shopUser: User | null = null) {
         inventory: currentInv,
         previousLedgerEntry: previousLedger,
         strictStockCheck: true,
-        ownerId: shopUserRef.current?.uid,
+        ownerId: shopUserRef.current ? SHARED_LENS_INVENTORY_ID : undefined,
       });
     },
     []
@@ -520,6 +544,7 @@ export function useLensInventory(shopUser: User | null = null) {
         const currentOrders = ordersStateRef.current;
         const previousLedger = currentOrders.ledgerByCustomerId[customer.id] || null;
         const activeShopUser = shopUserRef.current;
+        const sharedOwnerId = activeShopUser ? SHARED_LENS_INVENTORY_ID : undefined;
         const nowMs = Date.now();
 
         const plan = evaluateAndPlanCustomerLensDeduction({
@@ -528,7 +553,7 @@ export function useLensInventory(shopUser: User | null = null) {
           previousLedgerEntry: previousLedger,
           strictStockCheck: options?.strictStockCheck ?? true,
           requirePreferredSheetMatch: options?.requirePreferredSheetMatch ?? false,
-          ownerId: activeShopUser?.uid,
+          ownerId: sharedOwnerId,
           nowMs,
         });
 
@@ -551,12 +576,11 @@ export function useLensInventory(shopUser: User | null = null) {
           const activeLensUser = lensUserRef.current;
           if (
             currentInv.source === 'cloud' &&
-            activeLensUser &&
-            activeLensUser.emailVerified &&
+            isAuthorizedAdminUser(activeLensUser) &&
             !isFirestoreQuotaCooldownActive()
           ) {
             try {
-              await commitLensCellDeltasTx(activeLensUser.uid, plan.netDeltas);
+              await commitLensCellDeltasTx(SHARED_LENS_INVENTORY_ID, plan.netDeltas);
             } catch (err) {
               if (isFirestoreQuotaError(err)) {
                 markFirestoreQuotaExceeded();
@@ -569,17 +593,20 @@ export function useLensInventory(shopUser: User | null = null) {
             }
           }
           updatedInv = applyLensCellDeltasToSnapshot(currentInv, plan.netDeltas, nowMs);
+          const syncedTs = syncDeltasToLensAppStorage(plan.netDeltas, updatedInv, nowMs);
+          if (syncedTs !== updatedInv.updatedAt) {
+            updatedInv = { ...updatedInv, updatedAt: syncedTs };
+          }
           inventoryRef.current = updatedInv;
           setInventory(updatedInv);
           writeCachedInventory(updatedInv);
-          syncDeltasToLensAppStorage(plan.netDeltas, updatedInv, nowMs);
         }
 
         const nextLedgerEntry: LensOrderLedgerEntry | null =
           plan.allocations.length > 0
             ? {
                 customerId: customer.id,
-                ownerId: activeShopUser?.uid,
+                ownerId: sharedOwnerId,
                 state: 'deducted',
                 allocations: plan.allocations,
                 deductedAtMs: previousLedger?.deductedAtMs || nowMs,
@@ -588,7 +615,7 @@ export function useLensInventory(shopUser: User | null = null) {
             : previousLedger
               ? {
                   customerId: customer.id,
-                  ownerId: activeShopUser?.uid,
+                  ownerId: sharedOwnerId,
                   state: 'restored',
                   allocations: [],
                   restoredAtMs: nowMs,
@@ -597,14 +624,13 @@ export function useLensInventory(shopUser: User | null = null) {
               : null;
 
         if (
-          activeShopUser &&
-          activeShopUser.emailVerified &&
+          isAuthorizedAdminUser(activeShopUser) &&
           nextLedgerEntry &&
           (plan.netDeltas.length > 0 || !previousLedger)
         ) {
           try {
             await commitLensLedgerAndMovementsTx({
-              ownerId: activeShopUser.uid,
+              ownerId: SHARED_LENS_INVENTORY_ID,
               ledgerEntry: nextLedgerEntry,
               movementRecords: plan.movementRecords,
               updatedSnapshot:
@@ -672,6 +698,7 @@ export function useLensInventory(shopUser: User | null = null) {
         const deltas = buildRestoreLensDeltas(prevLedger);
         const restoredCount = deltas.reduce((s, d) => s + d.delta, 0);
         const activeShopUser = shopUserRef.current;
+        const sharedOwnerId = activeShopUser ? SHARED_LENS_INVENTORY_ID : undefined;
         const nowMs = Date.now();
 
         const restoreMovements = buildRestoreLensMovementRecords({
@@ -679,7 +706,7 @@ export function useLensInventory(shopUser: User | null = null) {
           customerName,
           ledgerEntry: prevLedger,
           inventory: currentInv,
-          ownerId: activeShopUser?.uid,
+          ownerId: sharedOwnerId,
           reason,
           nowMs,
         });
@@ -689,12 +716,11 @@ export function useLensInventory(shopUser: User | null = null) {
           const activeLensUser = lensUserRef.current;
           if (
             currentInv.source === 'cloud' &&
-            activeLensUser &&
-            activeLensUser.emailVerified &&
+            isAuthorizedAdminUser(activeLensUser) &&
             !isFirestoreQuotaCooldownActive()
           ) {
             try {
-              await commitLensCellDeltasTx(activeLensUser.uid, deltas);
+              await commitLensCellDeltasTx(SHARED_LENS_INVENTORY_ID, deltas);
             } catch (err) {
               if (isFirestoreQuotaError(err)) {
                 markFirestoreQuotaExceeded();
@@ -707,19 +733,22 @@ export function useLensInventory(shopUser: User | null = null) {
             }
           }
           updatedInv = applyLensCellDeltasToSnapshot(currentInv, deltas, nowMs);
+          const syncedTs = syncDeltasToLensAppStorage(deltas, updatedInv, nowMs);
+          if (syncedTs !== updatedInv.updatedAt) {
+            updatedInv = { ...updatedInv, updatedAt: syncedTs };
+          }
           inventoryRef.current = updatedInv;
           setInventory(updatedInv);
           writeCachedInventory(updatedInv);
-          syncDeltasToLensAppStorage(deltas, updatedInv, nowMs);
         }
 
-        if (activeShopUser && activeShopUser.emailVerified && prevLedger) {
+        if (isAuthorizedAdminUser(activeShopUser) && prevLedger) {
           try {
             await commitLensLedgerAndMovementsTx({
-              ownerId: activeShopUser.uid,
+              ownerId: SHARED_LENS_INVENTORY_ID,
               ledgerEntry: {
                 customerId,
-                ownerId: activeShopUser.uid,
+                ownerId: SHARED_LENS_INVENTORY_ID,
                 state: 'restored',
                 allocations: [],
                 restoredAtMs: nowMs,

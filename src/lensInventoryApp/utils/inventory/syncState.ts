@@ -9,7 +9,7 @@ import type {
   SheetId,
 } from '../../types/inventory';
 import { MAX_AUDIT_SESSIONS } from './audit';
-import { finishedDocId, makeSafeId, MAX_SHEETS } from './constants';
+import { finishedDocId, makeSafeId, MAX_SHEETS, SHARED_LENS_INVENTORY_ID } from './constants';
 import { getOrderedSheetIds, isCoreSheetId, sanitizeLowThresholds } from './sheets';
 
 export const PENDING_SYNC_STORAGE_KEY = 'lens_pending_sync_v1';
@@ -19,6 +19,11 @@ export interface PendingSyncState {
   uid: string | null;
   updatedAt: number;
   changesCount: number;
+}
+
+export function resolveLensInventoryScopeId(uid?: string | null): string {
+  void uid;
+  return SHARED_LENS_INVENTORY_ID;
 }
 
 export function parsePendingSyncState(raw: string | null): PendingSyncState {
@@ -68,6 +73,16 @@ export function hasMeaningfulLocalInventory(data: InventoryData): boolean {
     if (Object.keys(sheet.q || {}).length > 0) return true;
   }
   return false;
+}
+
+export function shouldPromptCloudConflict(params: {
+  pendingSync: PendingSyncState;
+  localData: InventoryData;
+  cloudExists: boolean;
+}): boolean {
+  if (!params.cloudExists) return false;
+  if (!params.pendingSync.pending) return false;
+  return hasMeaningfulLocalInventory(params.localData);
 }
 
 /**

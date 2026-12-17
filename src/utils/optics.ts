@@ -1271,6 +1271,9 @@ export function doesSheetMatchPreferredLens(
   if (!prefKey || prefKey.length < 2) return false;
   const nameKey = normalizeLensCategoryMatchKey(sheetName);
   const idKey = normalizeLensCategoryMatchKey(sheetId);
+  if (prefKey === 'bn' && (idKey === 'mix' || nameKey === 'mix')) {
+    return true;
+  }
   if (nameKey && (nameKey.includes(prefKey) || (nameKey.length >= 2 && prefKey.includes(nameKey)))) {
     return true;
   }
@@ -1428,14 +1431,50 @@ export function summarizeLensInventory(snapshot: LensInventorySnapshot | null): 
   };
 }
 
+function buildCandidateCellKeys(
+  sphKey: string,
+  cylKey: string,
+  sphSign: '+' | '-' | '0' = '0',
+  cylSign: '+' | '-' | '0' = '0'
+): string[] {
+  const sphCandidates = [sphKey];
+  if (sphKey === 'plano') {
+    sphCandidates.push('0.00');
+  } else if (sphSign === '+' || sphSign === '-') {
+    sphCandidates.push(`${sphSign}${sphKey}`);
+  }
+
+  const cylCandidates = [cylKey];
+  if (cylKey === 'plano') {
+    cylCandidates.push('0.00');
+  } else if (cylSign === '+' || cylSign === '-') {
+    cylCandidates.push(`${cylSign}${cylKey}`);
+  }
+
+  const keys: string[] = [];
+  const seen = new Set<string>();
+  for (const s of sphCandidates) {
+    for (const c of cylCandidates) {
+      const k = `${s}|${c}`;
+      if (!seen.has(k)) {
+        seen.add(k);
+        keys.push(k);
+      }
+    }
+  }
+  return keys;
+}
+
 function lookupDirectInSnapshot(
   snapshot: LensInventorySnapshot,
   sphKey: string,
   cylKey: string,
   polarity: LensSheetPolarity,
-  preferredLensName = ''
-): { sheetId: string; sheetName: string; qty: number; threshold: number } | null {
-  const cellKey = `${sphKey}|${cylKey}`;
+  preferredLensName = '',
+  sphSign: '+' | '-' | '0' = '0',
+  cylSign: '+' | '-' | '0' = '0'
+): { sheetId: string; sheetName: string; matchedCellKey: string; qty: number; threshold: number } | null {
+  const candidateKeys = buildCandidateCellKeys(sphKey, cylKey, sphSign, cylSign);
   const orderedIds = snapshot.sheetOrder.filter((id) => id in snapshot.sheets);
 
   const matchingSheets = orderedIds.filter((id) => {
@@ -1446,13 +1485,27 @@ function lookupDirectInSnapshot(
   });
 
   const pickBestFromPool = (poolIds: string[]) => {
-    let best: { sheetId: string; sheetName: string; qty: number; threshold: number } | null = null;
+    let best: {
+      sheetId: string;
+      sheetName: string;
+      matchedCellKey: string;
+      qty: number;
+      threshold: number;
+    } | null = null;
     for (const id of poolIds) {
       const sheet = snapshot.sheets[id];
-      const qty = Math.floor(Number(sheet.q[cellKey]) || 0);
       const threshold = snapshot.lowThresholds[id] ?? 2;
-      if (qty > 0 && (!best || qty > best.qty)) {
-        best = { sheetId: id, sheetName: sheet.name, qty, threshold };
+      for (const candidateKey of candidateKeys) {
+        const qty = Math.floor(Number(sheet.q[candidateKey]) || 0);
+        if (qty > 0 && (!best || qty > best.qty)) {
+          best = {
+            sheetId: id,
+            sheetName: sheet.name,
+            matchedCellKey: candidateKey,
+            qty,
+            threshold,
+          };
+        }
       }
     }
     return best;
@@ -1529,7 +1582,9 @@ export function checkEyeLensAvailability(
     effectiveSph.magnitudeKey,
     effectiveCyl.magnitudeKey,
     polarity,
-    preferredLensName
+    preferredLensName,
+    effectiveSph.sign,
+    effectiveCyl.sign
   );
 
   if (directMatch) {
@@ -1541,6 +1596,7 @@ export function checkEyeLensAvailability(
       cyl: effectiveCyl.magnitudeKey,
       sheetId: directMatch.sheetId,
       sheetName: directMatch.sheetName,
+      matchedCellKey: directMatch.matchedCellKey,
       qty: directMatch.qty,
       threshold: directMatch.threshold,
       transposed: false,
@@ -1565,7 +1621,9 @@ export function checkEyeLensAvailability(
       tSphKey,
       tCylKey,
       tPolarity,
-      preferredLensName
+      preferredLensName,
+      tSphSign,
+      tCylSign
     );
 
     if (transposedMatch) {
@@ -1577,6 +1635,7 @@ export function checkEyeLensAvailability(
         cyl: tCylKey,
         sheetId: transposedMatch.sheetId,
         sheetName: transposedMatch.sheetName,
+        matchedCellKey: transposedMatch.matchedCellKey,
         qty: transposedMatch.qty,
         threshold: transposedMatch.threshold,
         transposed: true,

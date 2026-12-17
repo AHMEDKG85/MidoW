@@ -1744,43 +1744,43 @@
     },
     "/inv_lensLedgers/{customerId}": {
       "schema": { "$ref": "#/entities/InvLensLedger" },
-      "description": "Idempotent lens sale deduction ledgers per customer invoice."
+      "description": "Idempotent lens sale deduction ledgers per customer invoice (shared across authorized shop devices)."
     },
     "/inv_lensMovements/{movementId}": {
       "schema": { "$ref": "#/entities/InvLensMovement" },
-      "description": "Immutable lens stock movement audit records."
+      "description": "Immutable lens stock movement audit records (shared across authorized shop devices)."
     },
     "/inv_lensSnapshots/{userId}": {
       "schema": { "$ref": "#/entities/InvLensSnapshot" },
-      "description": "Persisted lens matrix snapshot per shop owner."
+      "description": "Persisted lens matrix snapshot keyed by mido_shop_shared (shared across shop devices) or owner UID."
     },
     "/inventories/{userId}": {
       "schema": { "$ref": "#/entities/LensInventoryRoot" },
-      "description": "Unified lens inventory metadata and sheet ordering per shop owner."
+      "description": "Unified lens inventory metadata and sheet ordering keyed by shared mido_shop_shared scope (or legacy owner UID)."
     },
     "/inventories/{userId}/sheets/{sheetId}": {
       "schema": { "$ref": "#/entities/LensInventorySheet" },
-      "description": "Lens power matrix sheets under a shop owner's inventory."
+      "description": "Lens power matrix sheets under the shared shop lens inventory."
     },
     "/inventories/{userId}/finished/{finishedId}": {
       "schema": { "$ref": "#/entities/LensInventoryFinished" },
-      "description": "Finished / zero-stock lens records under a shop owner's inventory."
+      "description": "Finished / zero-stock lens records under the shared shop lens inventory."
     },
     "/inventories/{userId}/sales/{saleId}": {
       "schema": { "$ref": "#/entities/LensInventorySale" },
-      "description": "Lens movement and sale logs under a shop owner's inventory."
+      "description": "Lens movement and sale logs under the shared shop lens inventory."
     },
     "/inventories/{userId}/barcodes/{barcodeId}": {
       "schema": { "$ref": "#/entities/LensInventoryBarcode" },
-      "description": "Linked barcode mappings under a shop owner's inventory."
+      "description": "Linked barcode mappings under the shared shop lens inventory."
     },
     "/inventories/{userId}/monthlySummaries/{summaryId}": {
       "schema": { "$ref": "#/entities/LensInventorySummary" },
-      "description": "Monthly aggregated lens sales summaries under a shop owner's inventory."
+      "description": "Monthly aggregated lens sales summaries under the shared shop lens inventory."
     },
     "/inventories/{userId}/audits/{auditId}": {
       "schema": { "$ref": "#/entities/LensInventoryAudit" },
-      "description": "Physical lens stock counting audit sessions under a shop owner's inventory."
+      "description": "Physical lens stock counting audit sessions under the shared shop lens inventory."
     }
   }
 }

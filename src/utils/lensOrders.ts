@@ -305,6 +305,7 @@ export function shouldSyncOrderLensDeductions(params: {
   isNewCustomer?: boolean;
   stageJustBecameReady?: boolean;
   hasExistingLensLedger: boolean;
+  orderLensInputsChanged?: boolean;
 }): boolean {
   const isReadyOrDelivered =
     normalizeCustomerStageValue(params.status) === ORDER_READY_STAGE ||
@@ -315,8 +316,39 @@ export function shouldSyncOrderLensDeductions(params: {
   return Boolean(
     params.hasExistingLensLedger ||
       params.stageJustBecameReady ||
-      params.isNewCustomer
+      params.isNewCustomer ||
+      params.orderLensInputsChanged
   );
+}
+
+function serializeTupleForLensDiff(tuple?: EyeTuple | null): string {
+  if (!tuple) return '|-|-';
+  const s = String(tuple[0] ?? '').trim() || '-';
+  const c = String(tuple[1] ?? '').trim() || '-';
+  return `${s}|${c}`;
+}
+
+export function didCustomerLensInputsChange(
+  prev: CustomerRecord | null | undefined,
+  next: CustomerRecord
+): boolean {
+  if (!prev) return false;
+  const prevReqs = extractCustomerLensRequirements(prev);
+  const nextReqs = extractCustomerLensRequirements(next);
+  if (prevReqs.length !== nextReqs.length) return true;
+  for (let i = 0; i < nextReqs.length; i += 1) {
+    const a = prevReqs[i];
+    const b = nextReqs[i];
+    if (
+      a.key !== b.key ||
+      a.preferredLensName !== b.preferredLensName ||
+      a.qty !== b.qty ||
+      serializeTupleForLensDiff(a.tuple) !== serializeTupleForLensDiff(b.tuple)
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function evaluateAndPlanCustomerLensDeduction(params: {
@@ -432,7 +464,7 @@ export function evaluateAndPlanCustomerLensDeduction(params: {
       availability.sheetId
     ) {
       const targetSheet = workingInventory.sheets[availability.sheetId];
-      const cellKey = `${availability.sph}|${availability.cyl}`;
+      const cellKey = availability.matchedCellKey || `${availability.sph}|${availability.cyl}`;
       const availQty = Math.floor(Number(targetSheet?.q[cellKey]) || 0);
       if (targetSheet && availQty > 0) {
         takenQty = Math.min(availQty, reqQty);

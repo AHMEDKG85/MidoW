@@ -4,6 +4,7 @@ import type { CustomerRecord, LensInventorySnapshot } from '../types/optics';
 import {
   applyLensCellDeltasToSnapshot,
   buildRestoreLensDeltas,
+  didCustomerLensInputsChange,
   evaluateAndPlanCustomerLensDeduction,
   formatMissingLensOrderSummary,
   getDeductedLensesCount,
@@ -395,5 +396,122 @@ test('hasActiveDeductedLenses and getDeductedLensesCount reflect active vs resto
   assert.equal(
     getDeductedLensesCount({ ...activeLedger, state: 'restored', allocations: [] }),
     0
+  );
+});
+
+test('B.N preferred lens deducts from core Mix sheet instead of custom any-polarity sheets', () => {
+  const snapshot = parseLensInventoryBackupJson(
+    JSON.stringify({
+      sheets: {
+        minus: { name: '(-) B-N', rows: ['plano', '1.00'], cols: ['plano', '0.50'], q: {} },
+        plus: { name: '(+) B-N', rows: ['plano', '1.00'], cols: ['plano', '0.50'], q: {} },
+        mix: {
+          name: 'Mix',
+          rows: ['plano', '1.00'],
+          cols: ['plano', '0.50'],
+          q: { '1.00|0.50': 4 },
+        },
+        photo: {
+          name: 'Photo',
+          rows: ['plano', '1.00'],
+          cols: ['plano', '0.50'],
+          q: { '1.00|0.50': 9 },
+        },
+      },
+      sheetOrder: ['minus', 'plus', 'mix', 'photo'],
+      lowThresholds: { minus: 2, plus: 2, mix: 2, photo: 2 },
+    })
+  );
+
+  const mixBnCustomer = makeCustomer({
+    id: 'cust_bn_mix',
+    lens: 'B.N',
+    r: ['+1.00', '-0.50', '90'],
+    l: ['-', '-', '-'],
+  });
+  const plan = evaluateAndPlanCustomerLensDeduction({
+    customer: mixBnCustomer,
+    inventory: snapshot,
+    strictStockCheck: false,
+    requirePreferredSheetMatch: true,
+  });
+  assert.equal(plan.deductedCount, 1);
+  assert.equal(plan.allocations[0]?.sheetId, 'mix');
+  assert.equal(plan.netDeltas[0]?.cellKey, '1.00|0.50');
+  assert.equal(plan.netDeltas[0]?.delta, -1);
+});
+
+test('evaluateAndPlanCustomerLensDeduction deducts exact matchedCellKey for signed and 0.00 fallback keys', () => {
+  const snapshot = parseLensInventoryBackupJson(
+    JSON.stringify({
+      sheets: {
+        custom_bn: {
+          name: 'B.N Stock',
+          rows: ['0.00', '-1.25'],
+          cols: ['0.00', '-0.50'],
+          q: { '-1.25|-0.50': 3, '0.00|0.00': 2 },
+        },
+      },
+      sheetOrder: ['custom_bn'],
+      lowThresholds: { custom_bn: 2 },
+    })
+  );
+
+  const customer = makeCustomer({
+    id: 'cust_signed_keys',
+    lens: 'B.N',
+    r: ['-1.25', '-0.50', '90'],
+    l: ['0.00', '0.00', '-'],
+  });
+  const plan = evaluateAndPlanCustomerLensDeduction({
+    customer,
+    inventory: snapshot,
+    strictStockCheck: false,
+    requirePreferredSheetMatch: true,
+  });
+  assert.equal(plan.deductedCount, 2);
+  assert.deepEqual(
+    plan.netDeltas.map((d) => [d.cellKey, d.delta]),
+    [
+      ['-1.25|-0.50', -1],
+      ['0.00|0.00', -1],
+    ]
+  );
+});
+
+test('didCustomerLensInputsChange and orderLensInputsChanged detect lens/Rx edits without affecting unrelated edits', () => {
+  const original = makeCustomer({
+    id: 'cust_edit_lens',
+    status: 4,
+    delivered: true,
+    lens: 'B.N',
+    r: ['-1.25', '-0.50', '90'],
+    l: ['-', '-', '-'],
+  });
+  const phoneOnlyEdit = { ...original, phone: '01099999999', paid: 900 };
+  const rxEdit = { ...original, r: ['-1.50', '-0.50', '90'] as [string, string, string] };
+  const lensEdit = { ...original, lens: 'Photo' };
+
+  assert.equal(didCustomerLensInputsChange(original, phoneOnlyEdit), false);
+  assert.equal(didCustomerLensInputsChange(original, rxEdit), true);
+  assert.equal(didCustomerLensInputsChange(original, lensEdit), true);
+
+  assert.equal(
+    shouldSyncOrderLensDeductions({
+      status: 4,
+      delivered: true,
+      hasExistingLensLedger: false,
+      orderLensInputsChanged: didCustomerLensInputsChange(original, phoneOnlyEdit),
+    }),
+    false
+  );
+  assert.equal(
+    shouldSyncOrderLensDeductions({
+      status: 4,
+      delivered: true,
+      hasExistingLensLedger: false,
+      orderLensInputsChanged: didCustomerLensInputsChange(original, rxEdit),
+    }),
+    true
   );
 });

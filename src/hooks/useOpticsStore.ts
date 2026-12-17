@@ -3804,17 +3804,28 @@ export function useOpticsStore() {
           })
         );
 
-        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-        if (auth.currentUser) {
-          try {
-            const idToken = await auth.currentUser.getIdToken();
-            if (idToken) {
-              headers.Authorization = `Bearer ${idToken}`;
-            }
-          } catch {
-            // Proceed without Bearer token in local dev mode
-          }
+        if (!auth.currentUser) {
+          const msg = 'يلزم تسجيل الدخول بحساب المتجر لمزامنة طلبات التتبع.';
+          setTrackingSyncStatus({ state: 'error', message: msg });
+          return { ok: false, syncedCount: 0, remoteOk: false, message: msg };
         }
+
+        let idToken = '';
+        try {
+          idToken = await auth.currentUser.getIdToken();
+        } catch {
+          idToken = '';
+        }
+        if (!idToken) {
+          const msg = 'يلزم تسجيل الدخول بحساب المتجر لمزامنة طلبات التتبع.';
+          setTrackingSyncStatus({ state: 'error', message: msg });
+          return { ok: false, syncedCount: 0, remoteOk: false, message: msg };
+        }
+
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        };
 
         const res = await fetch('/api/track/relay-sync', {
           method: 'POST',
@@ -3880,19 +3891,16 @@ export function useOpticsStore() {
 
   const deleteCustomerFromTrackingPortal = useCallback(
     async (customer: CustomerRecord | undefined) => {
-      if (!customer) return;
+      if (!customer || !auth.currentUser) return;
       const trackingCode = deriveTrackingCode(customer);
       const cleanPortalUrl = sanitizeTrackingPortalUrl(settings.trackingPortalUrl || '');
       try {
-        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-        if (auth.currentUser) {
-          try {
-            const idToken = await auth.currentUser.getIdToken();
-            if (idToken) headers.Authorization = `Bearer ${idToken}`;
-          } catch {
-            // ignore
-          }
-        }
+        const idToken = await auth.currentUser.getIdToken();
+        if (!idToken) return;
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        };
         await fetch('/api/track/relay-sync', {
           method: 'POST',
           headers,

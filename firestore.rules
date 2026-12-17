@@ -577,33 +577,33 @@ service cloud.firestore {
     }
 
     match /inv_lensLedgers/{customerId} {
-      allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid);
-      allow list: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid || resource.data.ownerId == 'mido_shop_shared');
+      allow list: if isShopAdmin() && (resource.data.ownerId == request.auth.uid || resource.data.ownerId == 'mido_shop_shared');
       allow delete: if false;
       allow create, update: if isShopAdmin()
         && isValidId(customerId) && customerId.size() <= 64
         && request.resource.data.keys().hasAll(['customerId', 'ownerId', 'state', 'allocations', 'updatedAtMs', 'createdAt', 'updatedAt'])
         && request.resource.data.keys().hasOnly(['customerId', 'ownerId', 'state', 'allocations', 'deductedAtMs', 'restoredAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'])
         && request.resource.data.customerId == customerId
-        && request.resource.data.ownerId == request.auth.uid
+        && (request.resource.data.ownerId == request.auth.uid || request.resource.data.ownerId == 'mido_shop_shared')
         && request.resource.data.state in ['deducted', 'restored']
         && request.resource.data.allocations is list && request.resource.data.allocations.size() <= 30
         && request.resource.data.updatedAtMs is number
         && request.resource.data.updatedAt == request.time
         && ((resource == null && request.resource.data.createdAt == request.time)
-          || (resource != null && resource.data.ownerId == request.auth.uid && request.resource.data.createdAt == resource.data.createdAt));
+          || (resource != null && (resource.data.ownerId == request.auth.uid || resource.data.ownerId == 'mido_shop_shared') && request.resource.data.createdAt == resource.data.createdAt));
     }
 
     match /inv_lensMovements/{movementId} {
-      allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid);
-      allow list: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
+      allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid || resource.data.ownerId == 'mido_shop_shared');
+      allow list: if isShopAdmin() && (resource.data.ownerId == request.auth.uid || resource.data.ownerId == 'mido_shop_shared');
       allow update, delete: if false;
       allow create: if isShopAdmin()
         && isValidId(movementId) && movementId.size() <= 96
         && request.resource.data.keys().hasAll(['id', 'ownerId', 'type', 'customerId', 'customerName', 'sheetId', 'sheetName', 'cellKey', 'qtyBefore', 'qtyAfter', 'delta', 'reason', 'createdAtMs', 'createdAt'])
         && request.resource.data.keys().hasOnly(['id', 'ownerId', 'type', 'customerId', 'customerName', 'sheetId', 'sheetName', 'cellKey', 'qtyBefore', 'qtyAfter', 'delta', 'reason', 'createdAtMs', 'createdAt'])
         && request.resource.data.id == movementId
-        && request.resource.data.ownerId == request.auth.uid
+        && (request.resource.data.ownerId == request.auth.uid || request.resource.data.ownerId == 'mido_shop_shared')
         && request.resource.data.type in ['sale_out', 'sale_restore']
         && request.resource.data.customerId is string && request.resource.data.customerId.size() >= 1 && request.resource.data.customerId.size() <= 64
         && request.resource.data.customerName is string && request.resource.data.customerName.size() <= 120
@@ -619,11 +619,11 @@ service cloud.firestore {
     }
 
     match /inv_lensSnapshots/{userId} {
-      allow get: if isShopAdmin() && userId == request.auth.uid;
-      allow delete: if isShopAdmin() && isValidId(userId) && userId == request.auth.uid && (resource == null || resource.data.ownerId == request.auth.uid);
+      allow get: if isShopAdmin() && isValidId(userId) && (userId == request.auth.uid || userId == 'mido_shop_shared');
+      allow delete: if isShopAdmin() && isValidId(userId) && (userId == request.auth.uid || userId == 'mido_shop_shared') && (resource == null || resource.data.ownerId == userId);
       allow list: if false;
       allow create, update: if isShopAdmin()
-        && isValidId(userId) && userId == request.auth.uid
+        && isValidId(userId) && (userId == request.auth.uid || userId == 'mido_shop_shared')
         && request.resource.data.keys().hasAll(['ownerId', 'sheets', 'sheetOrder', 'lowThresholds', 'updatedAtMs', 'source', 'createdAt', 'updatedAt'])
         && request.resource.data.keys().hasOnly(['ownerId', 'sheets', 'sheetOrder', 'lowThresholds', 'updatedAtMs', 'source', 'createdAt', 'updatedAt'])
         && request.resource.data.ownerId == userId
@@ -634,7 +634,13 @@ service cloud.firestore {
         && request.resource.data.source in ['cloud', 'json']
         && request.resource.data.updatedAt == request.time
         && ((resource == null && request.resource.data.createdAt == request.time)
-          || (resource != null && resource.data.ownerId == request.auth.uid && request.resource.data.createdAt == resource.data.createdAt));
+          || (resource != null && resource.data.ownerId == userId && request.resource.data.createdAt == resource.data.createdAt));
+    }
+
+    function canAccessInventoryScope(inventoryId) {
+      return isShopAdmin()
+        && isValidId(inventoryId)
+        && (inventoryId == request.auth.uid || inventoryId == 'mido_shop_shared');
     }
 
     function isValidLensInventoryRoot(data, userId) {
@@ -729,31 +735,26 @@ service cloud.firestore {
     }
 
     match /inventories/{userId} {
-      allow get: if isShopAdmin() && isValidId(userId) && userId == request.auth.uid;
+      allow get: if canAccessInventoryScope(userId);
       allow list, delete: if false;
-      allow create: if isShopAdmin()
-        && isValidId(userId) && userId == request.auth.uid
+      allow create: if canAccessInventoryScope(userId)
         && isValidLensInventoryRoot(request.resource.data, userId)
         && ('createdAt' in request.resource.data)
         && request.resource.data.createdAt == request.time;
-      allow update: if isShopAdmin()
-        && isValidId(userId) && userId == request.auth.uid
-        && (!('ownerId' in resource.data) || resource.data.ownerId == request.auth.uid)
+      allow update: if canAccessInventoryScope(userId)
+        && (!('ownerId' in resource.data) || resource.data.ownerId == userId)
         && isValidLensInventoryRoot(request.resource.data, userId)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['saleMode', 'lowThresholds', 'sheetOrder', 'updatedAt'])
         && (!('ownerId' in resource.data) || request.resource.data.ownerId == resource.data.ownerId)
         && (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt);
 
       match /sheets/{sheetId} {
-        allow get: if isShopAdmin()
-          && isValidId(userId) && userId == request.auth.uid
+        allow get: if canAccessInventoryScope(userId)
           && isValidId(sheetId) && sheetId.size() <= 64
-          && (resource == null || resource.data.ownerId == request.auth.uid);
-        allow list: if isShopAdmin()
-          && isValidId(userId) && userId == request.auth.uid
-          && resource.data.ownerId == request.auth.uid;
-        allow create: if isShopAdmin()
-          && isValidId(userId) && userId == request.auth.uid
+          && (resource == null || resource.data.ownerId == userId);
+        allow list: if canAccessInventoryScope(userId)
+          && resource.data.ownerId == userId;
+        allow create: if canAccessInventoryScope(userId)
           && isValidId(sheetId) && sheetId.size() <= 64
           && isValidLensSheet(request.resource.data, userId, sheetId)
           && ('sheetId' in request.resource.data)
@@ -761,44 +762,38 @@ service cloud.firestore {
           && ('createdAt' in request.resource.data)
           && request.resource.data.createdAt == request.time
           && existsAfter(/databases/$(database)/documents/inventories/$(userId))
-          && getAfter(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == request.auth.uid;
-        allow update: if isShopAdmin()
-          && isValidId(userId) && userId == request.auth.uid
+          && getAfter(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == userId;
+        allow update: if canAccessInventoryScope(userId)
           && isValidId(sheetId) && sheetId.size() <= 64
-          && (!('ownerId' in resource.data) || resource.data.ownerId == request.auth.uid)
+          && (!('ownerId' in resource.data) || resource.data.ownerId == userId)
           && isValidLensSheet(request.resource.data, userId, sheetId)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'rows', 'cols', 'quantities', 'updatedAt'])
           && (!('ownerId' in resource.data) || request.resource.data.ownerId == resource.data.ownerId)
           && (!('sheetId' in resource.data) || request.resource.data.sheetId == resource.data.sheetId)
           && (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt)
           && exists(/databases/$(database)/documents/inventories/$(userId))
-          && get(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == request.auth.uid;
-        allow delete: if isShopAdmin()
-          && isValidId(userId) && userId == request.auth.uid
+          && get(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == userId;
+        allow delete: if canAccessInventoryScope(userId)
           && isValidId(sheetId) && sheetId.size() <= 64
-          && (resource == null || resource.data.ownerId == request.auth.uid)
+          && (resource == null || resource.data.ownerId == userId)
           && exists(/databases/$(database)/documents/inventories/$(userId))
-          && get(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == request.auth.uid;
+          && get(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == userId;
       }
 
       match /finished/{finishedId} {
-        allow get: if isShopAdmin()
-          && isValidId(userId) && userId == request.auth.uid
+        allow get: if canAccessInventoryScope(userId)
           && isValidId(finishedId)
-          && (resource == null || resource.data.ownerId == request.auth.uid);
-        allow list: if isShopAdmin()
-          && isValidId(userId) && userId == request.auth.uid
-          && resource.data.ownerId == request.auth.uid;
-        allow create: if isShopAdmin()
-          && isValidId(userId) && userId == request.auth.uid
+          && (resource == null || resource.data.ownerId == userId);
+        allow list: if canAccessInventoryScope(userId)
+          && resource.data.ownerId == userId;
+        allow create: if canAccessInventoryScope(userId)
           && isValidId(finishedId)
           && isValidLensFinished(request.resource.data, userId)
           && existsAfter(/databases/$(database)/documents/inventories/$(userId))
-          && getAfter(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == request.auth.uid;
-        allow update: if isShopAdmin()
-          && isValidId(userId) && userId == request.auth.uid
+          && getAfter(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == userId;
+        allow update: if canAccessInventoryScope(userId)
           && isValidId(finishedId)
-          && resource.data.ownerId == request.auth.uid
+          && resource.data.ownerId == userId
           && isValidLensFinished(request.resource.data, userId)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['recordedAtMs', 'createdAt'])
           && request.resource.data.ownerId == resource.data.ownerId
@@ -806,118 +801,100 @@ service cloud.firestore {
           && request.resource.data.sph == resource.data.sph
           && request.resource.data.cyl == resource.data.cyl
           && exists(/databases/$(database)/documents/inventories/$(userId))
-          && get(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == request.auth.uid;
-        allow delete: if isShopAdmin()
-          && isValidId(userId) && userId == request.auth.uid
+          && get(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == userId;
+        allow delete: if canAccessInventoryScope(userId)
           && isValidId(finishedId)
-          && (resource == null || resource.data.ownerId == request.auth.uid)
+          && (resource == null || resource.data.ownerId == userId)
           && exists(/databases/$(database)/documents/inventories/$(userId))
-          && get(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == request.auth.uid;
+          && get(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == userId;
       }
 
       match /sales/{saleId} {
-        allow get: if isShopAdmin()
-          && isValidId(userId) && userId == request.auth.uid
+        allow get: if canAccessInventoryScope(userId)
           && isValidId(saleId)
-          && (resource == null || resource.data.ownerId == request.auth.uid);
-        allow list: if isShopAdmin()
-          && isValidId(userId) && userId == request.auth.uid
-          && resource.data.ownerId == request.auth.uid;
-        allow create: if isShopAdmin()
-          && isValidId(userId) && userId == request.auth.uid
+          && (resource == null || resource.data.ownerId == userId);
+        allow list: if canAccessInventoryScope(userId)
+          && resource.data.ownerId == userId;
+        allow create: if canAccessInventoryScope(userId)
           && isValidId(saleId)
           && isValidLensSale(request.resource.data, userId)
           && existsAfter(/databases/$(database)/documents/inventories/$(userId))
-          && getAfter(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == request.auth.uid;
+          && getAfter(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == userId;
         allow update: if false;
-        allow delete: if isShopAdmin()
-          && isValidId(userId) && userId == request.auth.uid
+        allow delete: if canAccessInventoryScope(userId)
           && isValidId(saleId)
-          && (resource == null || resource.data.ownerId == request.auth.uid)
+          && (resource == null || resource.data.ownerId == userId)
           && exists(/databases/$(database)/documents/inventories/$(userId))
-          && get(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == request.auth.uid;
+          && get(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == userId;
       }
 
       match /barcodes/{barcodeId} {
-        allow get: if isShopAdmin()
-          && isValidId(userId) && userId == request.auth.uid
+        allow get: if canAccessInventoryScope(userId)
           && isValidId(barcodeId)
-          && (resource == null || resource.data.ownerId == request.auth.uid);
-        allow list: if isShopAdmin()
-          && isValidId(userId) && userId == request.auth.uid
-          && resource.data.ownerId == request.auth.uid;
-        allow create: if isShopAdmin()
-          && isValidId(userId) && userId == request.auth.uid
+          && (resource == null || resource.data.ownerId == userId);
+        allow list: if canAccessInventoryScope(userId)
+          && resource.data.ownerId == userId;
+        allow create: if canAccessInventoryScope(userId)
           && isValidId(barcodeId)
           && isValidLensBarcode(request.resource.data, userId)
           && request.resource.data.createdAt == request.time
           && existsAfter(/databases/$(database)/documents/inventories/$(userId))
-          && getAfter(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == request.auth.uid;
-        allow update: if isShopAdmin()
-          && isValidId(userId) && userId == request.auth.uid
+          && getAfter(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == userId;
+        allow update: if canAccessInventoryScope(userId)
           && isValidId(barcodeId)
-          && resource.data.ownerId == request.auth.uid
+          && resource.data.ownerId == userId
           && isValidLensBarcode(request.resource.data, userId)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['sheetId', 'sph', 'cyl', 'recordedAtMs', 'updatedAt'])
           && request.resource.data.ownerId == resource.data.ownerId
           && request.resource.data.code == resource.data.code
           && request.resource.data.createdAt == resource.data.createdAt
           && exists(/databases/$(database)/documents/inventories/$(userId))
-          && get(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == request.auth.uid;
-        allow delete: if isShopAdmin()
-          && isValidId(userId) && userId == request.auth.uid
+          && get(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == userId;
+        allow delete: if canAccessInventoryScope(userId)
           && isValidId(barcodeId)
-          && (resource == null || resource.data.ownerId == request.auth.uid)
+          && (resource == null || resource.data.ownerId == userId)
           && exists(/databases/$(database)/documents/inventories/$(userId))
-          && get(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == request.auth.uid;
+          && get(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == userId;
       }
 
       match /monthlySummaries/{summaryId} {
-        allow get: if isShopAdmin()
-          && isValidId(userId) && userId == request.auth.uid
+        allow get: if canAccessInventoryScope(userId)
           && summaryId.matches('^\\d{4}-\\d{2}$')
-          && (resource == null || resource.data.ownerId == request.auth.uid);
-        allow list: if isShopAdmin()
-          && isValidId(userId) && userId == request.auth.uid
-          && resource.data.ownerId == request.auth.uid;
-        allow create: if isShopAdmin()
-          && isValidId(userId) && userId == request.auth.uid
+          && (resource == null || resource.data.ownerId == userId);
+        allow list: if canAccessInventoryScope(userId)
+          && resource.data.ownerId == userId;
+        allow create: if canAccessInventoryScope(userId)
           && summaryId.matches('^\\d{4}-\\d{2}$')
           && isValidLensSummary(request.resource.data, userId, summaryId)
           && existsAfter(/databases/$(database)/documents/inventories/$(userId))
-          && getAfter(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == request.auth.uid;
-        allow update: if isShopAdmin()
-          && isValidId(userId) && userId == request.auth.uid
+          && getAfter(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == userId;
+        allow update: if canAccessInventoryScope(userId)
           && summaryId.matches('^\\d{4}-\\d{2}$')
-          && resource.data.ownerId == request.auth.uid
+          && resource.data.ownerId == userId
           && isValidLensSummary(request.resource.data, userId, summaryId)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['totalSoldUnits', 'returnUnits', 'distinctSoldCount', 'bySheet', 'updatedAtMs', 'updatedAt'])
           && request.resource.data.ownerId == resource.data.ownerId
           && request.resource.data.yearMonth == resource.data.yearMonth
           && exists(/databases/$(database)/documents/inventories/$(userId))
-          && get(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == request.auth.uid;
+          && get(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == userId;
         allow delete: if false;
       }
 
       match /audits/{auditId} {
-        allow get: if isShopAdmin()
-          && isValidId(userId) && userId == request.auth.uid
+        allow get: if canAccessInventoryScope(userId)
           && isValidId(auditId)
-          && (resource == null || resource.data.ownerId == request.auth.uid);
-        allow list: if isShopAdmin()
-          && isValidId(userId) && userId == request.auth.uid
-          && resource.data.ownerId == request.auth.uid;
-        allow create: if isShopAdmin()
-          && isValidId(userId) && userId == request.auth.uid
+          && (resource == null || resource.data.ownerId == userId);
+        allow list: if canAccessInventoryScope(userId)
+          && resource.data.ownerId == userId;
+        allow create: if canAccessInventoryScope(userId)
           && isValidId(auditId)
           && isValidLensAudit(request.resource.data, userId, auditId)
           && request.resource.data.createdAt == request.time
           && existsAfter(/databases/$(database)/documents/inventories/$(userId))
-          && getAfter(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == request.auth.uid;
-        allow update: if isShopAdmin()
-          && isValidId(userId) && userId == request.auth.uid
+          && getAfter(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == userId;
+        allow update: if canAccessInventoryScope(userId)
           && isValidId(auditId)
-          && resource.data.ownerId == request.auth.uid
+          && resource.data.ownerId == userId
           && resource.data.status == 'in_progress'
           && isValidLensAudit(request.resource.data, userId, auditId)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'counts', 'variancesCount', 'appliedToStock', 'completedAtMs', 'updatedAt'])
@@ -928,13 +905,12 @@ service cloud.firestore {
           && request.resource.data.startedAtMs == resource.data.startedAtMs
           && request.resource.data.createdAt == resource.data.createdAt
           && exists(/databases/$(database)/documents/inventories/$(userId))
-          && get(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == request.auth.uid;
-        allow delete: if isShopAdmin()
-          && isValidId(userId) && userId == request.auth.uid
+          && get(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == userId;
+        allow delete: if canAccessInventoryScope(userId)
           && isValidId(auditId)
-          && (resource == null || resource.data.ownerId == request.auth.uid)
+          && (resource == null || resource.data.ownerId == userId)
           && exists(/databases/$(database)/documents/inventories/$(userId))
-          && get(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == request.auth.uid;
+          && get(/databases/$(database)/documents/inventories/$(userId)).data.ownerId == userId;
       }
     }
 

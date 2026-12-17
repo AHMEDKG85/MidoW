@@ -44,6 +44,7 @@ import {
   createInitialInventory,
   finishedDocId,
   getOrderedSheetIds,
+  hasMeaningfulLocalInventory,
   isCoreSheetId,
   isOfflineOrNetworkError,
   isValidSheetIdFormat,
@@ -51,6 +52,7 @@ import {
   MAX_AUDIT_SESSIONS,
   MAX_QUANTITIES_PER_SHEET,
   MAX_SHEETS,
+  mergeLocalAndCloudInventory,
   SALES_LIVE_WINDOW_DAYS,
   sanitizeAuditSession,
   sanitizeLowThresholds,
@@ -448,10 +450,70 @@ export interface CloudListenersCallbacks {
   onError: (err: Error) => void;
 }
 
+export interface CloudSubscriptionOptions {
+  legacyUserUid?: string | null;
+}
+
+async function resolveSeedDataWithLegacyMigration(
+  scopeId: string,
+  localDataSnapshot: InventoryData,
+  legacyUserUid?: string | null,
+): Promise<InventoryData> {
+  if (!legacyUserUid || legacyUserUid === scopeId) {
+    return localDataSnapshot;
+  }
+  try {
+    const legacySnap = await fetchCloudInventorySnapshot(legacyUserUid);
+    if (legacySnap.exists && legacySnap.data) {
+      if (hasMeaningfulLocalInventory(localDataSnapshot)) {
+        return mergeLocalAndCloudInventory(localDataSnapshot, legacySnap.data);
+      }
+      return legacySnap.data;
+    }
+  } catch (err) {
+    if (!isOfflineOrNetworkError(err) && !isFirestoreQuotaError(err)) {
+      console.warn('Legacy lens inventory migration lookup skipped:', err);
+    }
+  }
+  return localDataSnapshot;
+}
+
+export async function ensureSharedInventoryFromLegacy(
+  scopeId: string,
+  legacyUserUid: string | null | undefined,
+  localDataSnapshot: InventoryData,
+): Promise<CloudSnapshotFetchResult> {
+  const existing = await fetchCloudInventorySnapshot(scopeId);
+  if (existing.exists) {
+    return existing;
+  }
+  if (!legacyUserUid || legacyUserUid === scopeId) {
+    return existing;
+  }
+  try {
+    const legacySnap = await fetchCloudInventorySnapshot(legacyUserUid);
+    if (!legacySnap.exists || !legacySnap.data) {
+      return existing;
+    }
+    const seed = hasMeaningfulLocalInventory(localDataSnapshot)
+      ? mergeLocalAndCloudInventory(localDataSnapshot, legacySnap.data)
+      : legacySnap.data;
+    await bootstrapInventoryToCloud(scopeId, seed);
+    return await fetchCloudInventorySnapshot(scopeId);
+  } catch (err) {
+    if (isOfflineOrNetworkError(err) || isFirestoreQuotaError(err)) {
+      throw err;
+    }
+    console.warn('Failed to migrate legacy inventory scope:', err);
+    return existing;
+  }
+}
+
 export async function subscribeToCloudInventory(
   uid: string,
   localDataSnapshot: InventoryData,
   callbacks: CloudListenersCallbacks,
+  options?: CloudSubscriptionOptions,
 ): Promise<Unsubscribe> {
   const rootPath = `inventories/${uid}`;
   const rootRef = doc(db, 'inventories', uid);
@@ -461,7 +523,12 @@ export async function subscribeToCloudInventory(
     const existingRoot = await getDoc(rootRef);
     if (!existingRoot.exists()) {
       didBootstrap = true;
-      await bootstrapInventoryToCloud(uid, localDataSnapshot);
+      const seedData = await resolveSeedDataWithLegacyMigration(
+        uid,
+        localDataSnapshot,
+        options?.legacyUserUid,
+      );
+      await bootstrapInventoryToCloud(uid, seedData);
     }
   } catch (error) {
     if (!isOfflineOrNetworkError(error)) {
@@ -559,9 +626,15 @@ export async function subscribeToCloudInventory(
       if (!snap.exists()) {
         if (!snap.metadata.fromCache && !didBootstrap) {
           didBootstrap = true;
-          void bootstrapInventoryToCloud(uid, localDataSnapshot).catch((err) => {
-            callbacks.onError(err instanceof Error ? err : new Error(String(err)));
-          });
+          void resolveSeedDataWithLegacyMigration(
+            uid,
+            localDataSnapshot,
+            options?.legacyUserUid,
+          )
+            .then((seedData) => bootstrapInventoryToCloud(uid, seedData))
+            .catch((err) => {
+              callbacks.onError(err instanceof Error ? err : new Error(String(err)));
+            });
         }
         return;
       }

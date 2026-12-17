@@ -2,6 +2,7 @@ import { User } from 'firebase/auth';
 import {
   collection,
   doc,
+  getDoc,
   limit,
   onSnapshot,
   query,
@@ -10,6 +11,13 @@ import {
   where,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
+import {
+  finishedDocId,
+  makeSafeId,
+  SHARED_LENS_INVENTORY_ID,
+} from '../lensInventoryApp/utils/inventory/constants';
+import { ensureSharedInventoryFromLegacy } from '../lensInventoryApp/services/cloudSync';
+import { createInitialInventory } from '../lensInventoryApp/utils/inventory/sheets';
 import {
   auth,
   db,
@@ -25,7 +33,7 @@ import { normalizeLensInventorySnapshot } from '../utils/optics';
 import { LensCellDelta, MIDO_LENS_GITHUB_URL } from '../utils/lensOrders';
 
 export const LENS_INVENTORY_SITE_URL = 'https://lens-inventory.vercel.app/';
-export { MIDO_LENS_GITHUB_URL };
+export { MIDO_LENS_GITHUB_URL, SHARED_LENS_INVENTORY_ID };
 
 export const LENS_INVENTORY_FIREBASE_CONFIG = firebaseConfig;
 
@@ -41,9 +49,10 @@ export async function signOutLensInventory(): Promise<void> {
 }
 
 export function subscribeToLensInventoryCloud(
-  uid: string,
+  scopeId: string,
   onSnapshotData: (snapshot: LensInventorySnapshot) => void,
-  onError: (err: Error) => void
+  onError: (err: Error) => void,
+  options?: { legacyUserUid?: string | null },
 ): () => void {
   let metaDoc: {
     sheetOrder?: string[];
@@ -68,10 +77,12 @@ export function subscribeToLensInventoryCloud(
     onSnapshotData(normalized);
   };
 
+  let stopped = false;
   let unsubMeta = () => {};
   let unsubSheets = () => {};
   let unsubBarcodes = () => {};
   const stopAll = () => {
+    stopped = true;
     unsubMeta();
     unsubSheets();
     unsubBarcodes();
@@ -84,8 +95,28 @@ export function subscribeToLensInventoryCloud(
     onError(err instanceof Error ? err : new Error(String(err)));
   };
 
+  // If the shared inventory scope doesn't exist yet, migrate legacy per-UID cloud inventory seamlessly
+  if (options?.legacyUserUid && options.legacyUserUid !== scopeId) {
+    void (async () => {
+      try {
+        const rootSnap = await getDoc(doc(lensDb, 'inventories', scopeId));
+        if (!stopped && !rootSnap.exists()) {
+          await ensureSharedInventoryFromLegacy(
+            scopeId,
+            options.legacyUserUid,
+            createInitialInventory(),
+          );
+        }
+      } catch (err) {
+        if (!stopped && isFirestoreQuotaError(err)) {
+          reportError(err);
+        }
+      }
+    })();
+  }
+
   unsubMeta = onSnapshot(
-    doc(lensDb, 'inventories', uid),
+    doc(lensDb, 'inventories', scopeId),
     (snap) => {
       if (snap.exists()) {
         const d = snap.data();
@@ -105,8 +136,8 @@ export function subscribeToLensInventoryCloud(
   );
 
   const sheetsQuery = query(
-    collection(lensDb, 'inventories', uid, 'sheets'),
-    where('ownerId', '==', uid),
+    collection(lensDb, 'inventories', scopeId, 'sheets'),
+    where('ownerId', '==', scopeId),
     limit(50)
   );
 
@@ -143,8 +174,8 @@ export function subscribeToLensInventoryCloud(
   );
 
   const barcodesQuery = query(
-    collection(lensDb, 'inventories', uid, 'barcodes'),
-    where('ownerId', '==', uid),
+    collection(lensDb, 'inventories', scopeId, 'barcodes'),
+    where('ownerId', '==', scopeId),
     limit(500)
   );
 
@@ -181,10 +212,10 @@ export function subscribeToLensInventoryCloud(
 }
 
 export async function commitLensCellDeltasTx(
-  uid: string,
+  scopeId: string,
   deltas: LensCellDelta[]
 ): Promise<void> {
-  if (!uid || deltas.length === 0) return;
+  if (!scopeId || deltas.length === 0) return;
 
   const groupedBySheet = new Map<string, LensCellDelta[]>();
   for (const item of deltas) {
@@ -196,17 +227,18 @@ export async function commitLensCellDeltasTx(
   if (groupedBySheet.size === 0) return;
 
   const firstSheetId = Array.from(groupedBySheet.keys())[0];
-  const txPath = `inventories/${uid}/sheets/${firstSheetId}`;
+  const txPath = `inventories/${scopeId}/sheets/${firstSheetId}`;
+  const nowMs = Date.now();
 
   try {
     await runTransaction(lensDb, async (tx) => {
       const sheetRefs = Array.from(groupedBySheet.keys()).map((sheetId) => ({
         sheetId,
-        ref: doc(lensDb, 'inventories', uid, 'sheets', sheetId),
+        ref: doc(lensDb, 'inventories', scopeId, 'sheets', sheetId),
         deltas: groupedBySheet.get(sheetId)!,
       }));
 
-      // Phase 1: All reads first
+      // Phase 1a: Read all affected sheets
       const snaps = await Promise.all(
         sheetRefs.map(async (entry) => ({
           ...entry,
@@ -214,11 +246,30 @@ export async function commitLensCellDeltasTx(
         }))
       );
 
-      // Phase 2: Validate & prepare next quantities map (never use dotted paths for decimals)
+      // Phase 2: Validate & prepare sheet updates, sales records, and finished checks
       const pendingUpdates: Array<{
         ref: ReturnType<typeof doc>;
         nextQuantities: Record<string, number>;
       }> = [];
+
+      const salesToCreate: Array<{
+        sheetId: string;
+        sph: string;
+        cyl: string;
+        qty: number;
+        kind: 'sale' | 'return';
+      }> = [];
+
+      const finishedChecks = new Map<
+        string,
+        {
+          id: string;
+          sheetId: string;
+          sph: string;
+          cyl: string;
+          action: 'add' | 'remove';
+        }
+      >();
 
       for (const entry of snaps) {
         if (!entry.snap.exists()) {
@@ -241,9 +292,14 @@ export async function commitLensCellDeltasTx(
           }
         }
 
+        const touchedKeys = new Set<string>();
+        const hadDeductionKeys = new Set<string>();
+
         for (const d of entry.deltas) {
+          const intDelta = Math.trunc(d.delta);
+          if (intDelta === 0) continue;
           const current = Math.floor(Number(nextQuantities[d.cellKey]) || 0);
-          const updated = current + Math.trunc(d.delta);
+          const updated = current + intDelta;
           if (updated < 0) {
             throw new Error(
               `رصيد العدسة (${d.cellKey}) في صفحة ${d.sheetName} غير كافٍ للخصم`
@@ -254,10 +310,60 @@ export async function commitLensCellDeltasTx(
           } else {
             delete nextQuantities[d.cellKey];
           }
+          touchedKeys.add(d.cellKey);
+          if (intDelta < 0) hadDeductionKeys.add(d.cellKey);
+
+          const [sph = '', cyl = ''] = d.cellKey.split('|');
+          if (sph && cyl) {
+            salesToCreate.push({
+              sheetId: entry.sheetId,
+              sph: sph.slice(0, 20),
+              cyl: cyl.slice(0, 20),
+              qty: Math.max(1, Math.min(100000, Math.abs(intDelta))),
+              kind: intDelta < 0 ? 'sale' : 'return',
+            });
+          }
+        }
+
+        for (const cell of touchedKeys) {
+          const [sph = '', cyl = ''] = cell.split('|');
+          if (!sph || !cyl) continue;
+          const finalQty = Math.floor(Number(nextQuantities[cell]) || 0);
+          const fId = finishedDocId(entry.sheetId, sph, cyl);
+          if (finalQty <= 0 && hadDeductionKeys.has(cell)) {
+            finishedChecks.set(fId, {
+              id: fId,
+              sheetId: entry.sheetId,
+              sph: sph.slice(0, 20),
+              cyl: cyl.slice(0, 20),
+              action: 'add',
+            });
+          } else if (finalQty > 0) {
+            finishedChecks.set(fId, {
+              id: fId,
+              sheetId: entry.sheetId,
+              sph: sph.slice(0, 20),
+              cyl: cyl.slice(0, 20),
+              action: 'remove',
+            });
+          }
         }
 
         pendingUpdates.push({ ref: entry.ref, nextQuantities });
       }
+
+      // Phase 1b: Read finished docs before any writes
+      const finishedEntries = Array.from(finishedChecks.values());
+      const finishedSnaps = await Promise.all(
+        finishedEntries.map(async (item) => {
+          const ref = doc(lensDb, 'inventories', scopeId, 'finished', item.id);
+          return {
+            item,
+            ref,
+            snap: await tx.get(ref),
+          };
+        })
+      );
 
       // Phase 3: All writes
       for (const upd of pendingUpdates) {
@@ -265,6 +371,35 @@ export async function commitLensCellDeltasTx(
           quantities: upd.nextQuantities,
           updatedAt: serverTimestamp(),
         });
+      }
+
+      for (const sale of salesToCreate) {
+        const saleId = makeSafeId('sale');
+        tx.set(doc(lensDb, 'inventories', scopeId, 'sales', saleId), {
+          ownerId: scopeId,
+          sheetId: sale.sheetId,
+          sph: sale.sph,
+          cyl: sale.cyl,
+          qty: sale.qty,
+          kind: sale.kind,
+          recordedAtMs: nowMs,
+          createdAt: serverTimestamp(),
+        });
+      }
+
+      for (const { item, ref, snap } of finishedSnaps) {
+        if (item.action === 'add' && !snap.exists()) {
+          tx.set(ref, {
+            ownerId: scopeId,
+            sheetId: item.sheetId,
+            sph: item.sph,
+            cyl: item.cyl,
+            recordedAtMs: nowMs,
+            createdAt: serverTimestamp(),
+          });
+        } else if (item.action === 'remove' && snap.exists()) {
+          tx.delete(ref);
+        }
       }
     });
   } catch (error) {
@@ -278,3 +413,4 @@ export async function commitLensCellDeltasTx(
     handleFirestoreWriteError(error, OperationType.WRITE, txPath);
   }
 }
+

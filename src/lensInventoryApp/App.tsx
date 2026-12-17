@@ -26,6 +26,7 @@ import {
   useOnlineStatus,
 } from './hooks/useOnlineStatus';
 import {
+  ensureSharedInventoryFromLegacy,
   fetchCloudInventorySnapshot,
   pushLocalInventoryToCloud,
   replaceCloudWithBackupToCloud,
@@ -53,7 +54,6 @@ import {
   inventoryReducer,
 } from './state/inventoryReducer';
 import type {
-  AuthErrorDetails,
   AxisType,
   CellHighlight,
   FinishedLens,
@@ -85,11 +85,16 @@ import {
   mergeLocalAndCloudInventory,
   normalizeArabicDigits,
   parseLegacyOrCurrentBackup,
+  parsePendingSyncState,
+  PENDING_SYNC_STORAGE_KEY,
   removeAxisValue,
   renameSheet,
+  resolveLensInventoryScopeId,
   SALES_LIVE_WINDOW_DAYS,
   serializeBackup,
+  serializePendingSyncState,
   setAuditCellCount,
+  shouldPromptCloudConflict,
   THEME_STORAGE_KEY,
   triggerBlobDownload,
 } from './utils/inventoryLogic';
@@ -139,6 +144,22 @@ function loadInitialTheme(): 'light' | 'dark' {
   return 'light';
 }
 
+function loadPendingSyncState() {
+  try {
+    return parsePendingSyncState(localStorage.getItem(PENDING_SYNC_STORAGE_KEY));
+  } catch {
+    return parsePendingSyncState(null);
+  }
+}
+
+function savePendingSyncState(state: ReturnType<typeof parsePendingSyncState>): void {
+  try {
+    localStorage.setItem(PENDING_SYNC_STORAGE_KEY, serializePendingSyncState(state));
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
 interface CloudConflictPrompt {
   uid: string;
   cloudData: InventoryData;
@@ -177,8 +198,29 @@ export function LensInventoryPage({
   const hasPendingWritesRef = useRef(false);
   const isOnlineRef = useRef(isOnline);
   isOnlineRef.current = isOnline;
+  const syncStatusRef = useRef(syncStatus);
+  syncStatusRef.current = syncStatus;
   const dataRef = useRef(data);
   dataRef.current = data;
+
+  const markPendingSyncDirty = useCallback((deltaCount = 1, scopeOverride?: string | null) => {
+    const prev = loadPendingSyncState();
+    savePendingSyncState({
+      pending: true,
+      uid: scopeOverride ?? prev.uid,
+      updatedAt: Date.now(),
+      changesCount: prev.changesCount + Math.max(1, deltaCount),
+    });
+  }, []);
+
+  const clearPendingSyncDirty = useCallback((scopeOverride?: string | null) => {
+    savePendingSyncState({
+      pending: false,
+      uid: scopeOverride ?? null,
+      updatedAt: Date.now(),
+      changesCount: 0,
+    });
+  }, []);
 
   // Sync Tailwind .dark class on <html> only when running standalone
   useEffect(() => {
@@ -215,6 +257,8 @@ export function LensInventoryPage({
     }
   }, []);
 
+  const pendingSaveRef = useRef(false);
+
   // Sync live lens state immediately to listeners (e.g., AI Assistant) + debounced localStorage persistence
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -222,11 +266,22 @@ export function LensInventoryPage({
         new CustomEvent('mido-lens-inventory-updated', { detail: data }),
       );
     }
+    pendingSaveRef.current = true;
     const timer = window.setTimeout(() => {
+      pendingSaveRef.current = false;
       persistLocalInventory(data);
     }, 450);
     return () => window.clearTimeout(timer);
   }, [data, persistLocalInventory]);
+
+  useEffect(() => {
+    return () => {
+      if (pendingSaveRef.current) {
+        pendingSaveRef.current = false;
+        persistLocalInventory(dataRef.current);
+      }
+    };
+  }, [persistLocalInventory]);
 
   // Apply external lens stock deductions/restorations performed when saving or cancelling customers
   useEffect(() => {
@@ -293,7 +348,7 @@ export function LensInventoryPage({
     };
   }, []);
 
-  // Real-time Firestore Subscription + First Sign-in Conflict Detection
+  // Real-time Firestore Subscription + First Sign-in Conflict Detection (shared across all shop devices)
   useEffect(() => {
     let unsubFirestore: (() => void) | null = null;
     let cancelled = false;
@@ -306,6 +361,8 @@ export function LensInventoryPage({
         cancelled = true;
       };
     }
+
+    const scopeId = resolveLensInventoryScopeId(user.uid);
 
     const startSubscription = async () => {
       if (isFirestoreQuotaCooldownActive()) {
@@ -325,20 +382,36 @@ export function LensInventoryPage({
       } catch {
         // Ignore storage read errors
       }
+      const pendingSync = loadPendingSyncState();
 
-      if (isOnlineRef.current && lastCloudUid !== user.uid) {
+      if (isOnlineRef.current && lastCloudUid !== scopeId) {
         try {
-          const snapshot = await fetchCloudInventorySnapshot(user.uid);
+          const snapshot = await ensureSharedInventoryFromLegacy(
+            scopeId,
+            user.uid,
+            dataRef.current,
+          );
           if (cancelled) return;
-          if (snapshot.exists && snapshot.data && hasMeaningfulLocalInventory(dataRef.current)) {
-            setCloudConflict({ uid: user.uid, cloudData: snapshot.data });
+          if (
+            snapshot.exists &&
+            snapshot.data &&
+            shouldPromptCloudConflict({
+              pendingSync,
+              localData: dataRef.current,
+              cloudExists: true,
+            })
+          ) {
+            setCloudConflict({ uid: scopeId, cloudData: snapshot.data });
             setSyncStatus('pending');
             return;
           }
           try {
-            localStorage.setItem(LAST_CLOUD_UID_KEY, user.uid);
+            localStorage.setItem(LAST_CLOUD_UID_KEY, scopeId);
           } catch {
             // Ignore storage write errors
+          }
+          if (!snapshot.exists && pendingSync.pending) {
+            clearPendingSyncDirty(scopeId);
           }
         } catch (err) {
           if (cancelled) return;
@@ -356,58 +429,81 @@ export function LensInventoryPage({
             return;
           }
         }
+      } else if (isOnlineRef.current && pendingSync.pending && lastCloudUid === scopeId) {
+        // Flush queued offline edits before live listeners apply older server state
+        try {
+          setSyncStatus('syncing');
+          await pushLocalInventoryToCloud(scopeId, dataRef.current);
+          if (cancelled) return;
+          clearPendingSyncDirty(scopeId);
+        } catch (err) {
+          if (cancelled) return;
+          if (isFirestoreQuotaError(err)) {
+            markFirestoreQuotaExceeded();
+          } else if (!navigator.onLine || isOfflineOrNetworkError(err)) {
+            reportNetworkOffline();
+          }
+        }
       }
 
       if (cancelled) return;
 
       try {
-        const unsub = await subscribeToCloudInventory(user.uid, dataRef.current, {
-          onData: (updater) => {
-            if (!cancelled) {
-              dispatch({ type: 'APPLY_CLOUD_UPDATER', updater });
-            }
-          },
-          onMetadataChange: ({ hasPendingWrites }) => {
-            if (cancelled) return;
-            hasPendingWritesRef.current = hasPendingWrites;
-            if (!navigator.onLine) {
-              setSyncStatus(hasPendingWrites ? 'pending' : 'offline');
-            } else {
-              setSyncStatus(hasPendingWrites ? 'syncing' : 'synced');
-            }
-          },
-          onReady: () => {
-            if (cancelled) return;
-            reportNetworkOnline();
-            try {
-              localStorage.setItem(LAST_CLOUD_UID_KEY, user.uid);
-            } catch {
-              // Ignore storage write errors
-            }
-            setSyncStatus(hasPendingWritesRef.current ? 'syncing' : 'synced');
-          },
-          onError: (err) => {
-            if (cancelled) return;
-            if (isFirestoreQuotaError(err)) {
-              markFirestoreQuotaExceeded();
-              if (unsubFirestore) {
-                unsubFirestore();
-                unsubFirestore = null;
+        const unsub = await subscribeToCloudInventory(
+          scopeId,
+          dataRef.current,
+          {
+            onData: (updater) => {
+              if (!cancelled) {
+                dispatch({ type: 'APPLY_CLOUD_UPDATER', updater });
               }
-              setSyncStatus('local');
-              setSyncError('تم تجاوز الحصة اليومية المجانية لقراءات Firestore مؤقتاً؛ يعمل مخزن العدسات محلياً.');
-              return;
-            }
-            if (!navigator.onLine || isOfflineOrNetworkError(err)) {
-              reportNetworkOffline();
-              setSyncStatus(hasPendingWritesRef.current ? 'pending' : 'offline');
-              setSyncError('');
-            } else {
-              setSyncStatus('error');
-              setSyncError(err.message);
-            }
+            },
+            onMetadataChange: ({ hasPendingWrites }) => {
+              if (cancelled) return;
+              hasPendingWritesRef.current = hasPendingWrites;
+              if (!navigator.onLine) {
+                setSyncStatus(hasPendingWrites ? 'pending' : 'offline');
+              } else {
+                setSyncStatus(hasPendingWrites ? 'syncing' : 'synced');
+              }
+            },
+            onReady: () => {
+              if (cancelled) return;
+              reportNetworkOnline();
+              try {
+                localStorage.setItem(LAST_CLOUD_UID_KEY, scopeId);
+              } catch {
+                // Ignore storage write errors
+              }
+              if (!hasPendingWritesRef.current) {
+                clearPendingSyncDirty(scopeId);
+              }
+              setSyncStatus(hasPendingWritesRef.current ? 'syncing' : 'synced');
+            },
+            onError: (err) => {
+              if (cancelled) return;
+              if (isFirestoreQuotaError(err)) {
+                markFirestoreQuotaExceeded();
+                if (unsubFirestore) {
+                  unsubFirestore();
+                  unsubFirestore = null;
+                }
+                setSyncStatus('local');
+                setSyncError('تم تجاوز الحصة اليومية المجانية لقراءات Firestore مؤقتاً؛ يعمل مخزن العدسات محلياً.');
+                return;
+              }
+              if (!navigator.onLine || isOfflineOrNetworkError(err)) {
+                reportNetworkOffline();
+                setSyncStatus(hasPendingWritesRef.current ? 'pending' : 'offline');
+                setSyncError('');
+              } else {
+                setSyncStatus('error');
+                setSyncError(err.message);
+              }
+            },
           },
-        });
+          { legacyUserUid: user.uid },
+        );
         if (cancelled) {
           unsub();
         } else {
@@ -437,11 +533,12 @@ export function LensInventoryPage({
       cancelled = true;
       if (unsubFirestore) unsubFirestore();
     };
-  }, [user, subscribeNonce]);
+  }, [user, subscribeNonce, clearPendingSyncDirty]);
 
   const runCloudTask = useCallback(
     async (task: () => Promise<void>) => {
       if (!user) return;
+      const scopeId = resolveLensInventoryScopeId(user.uid);
       setSyncError('');
       if (!navigator.onLine) {
         setSyncStatus('pending');
@@ -456,6 +553,7 @@ export function LensInventoryPage({
           setSyncStatus(hasPendingWritesRef.current ? 'syncing' : 'synced');
         }
       } catch (err) {
+        markPendingSyncDirty(1, scopeId);
         if (!navigator.onLine || isOfflineOrNetworkError(err)) {
           reportNetworkOffline();
           setSyncStatus('pending');
@@ -466,7 +564,7 @@ export function LensInventoryPage({
         setSyncError(err instanceof Error ? err.message : 'فشلت المزامنة السحابية');
       }
     },
-    [user],
+    [user, markPendingSyncDirty],
   );
 
   const dispatchCloudEffect = useCallback(
@@ -557,11 +655,15 @@ export function LensInventoryPage({
     if (store.pendingEffects.length === 0) return;
     const effects = store.pendingEffects;
     dispatch({ type: 'ACK_CLOUD_EFFECTS', effectIds: effects.map((fx) => fx.id) });
-    if (!user) return;
-    for (const fx of effects) {
-      void runCloudTask(() => dispatchCloudEffect(user.uid, fx));
+    if (!user) {
+      markPendingSyncDirty(effects.length, null);
+      return;
     }
-  }, [store.pendingEffects, user, runCloudTask, dispatchCloudEffect]);
+    const scopeId = resolveLensInventoryScopeId(user.uid);
+    for (const fx of effects) {
+      void runCloudTask(() => dispatchCloudEffect(scopeId, fx));
+    }
+  }, [store.pendingEffects, user, runCloudTask, dispatchCloudEffect, markPendingSyncDirty]);
 
   const handleQuantityChange = useCallback(
     (
@@ -785,6 +887,7 @@ export function LensInventoryPage({
         } catch {
           // Ignore storage write errors
         }
+        clearPendingSyncDirty(uid);
         setCloudConflict(null);
         setSubscribeNonce((n) => n + 1);
       } catch (err) {
@@ -794,22 +897,26 @@ export function LensInventoryPage({
         setConflictBusy(false);
       }
     },
-    [cloudConflict],
+    [cloudConflict, clearPendingSyncDirty],
   );
 
   const handlePushNow = useCallback(async () => {
     if (!user) return;
+    const scopeId = resolveLensInventoryScopeId(user.uid);
     if (!isOnline) {
+      markPendingSyncDirty(1, scopeId);
       setSyncStatus('pending');
       return;
     }
     setSyncStatus('syncing');
     setSyncError('');
     try {
-      await pushLocalInventoryToCloud(user.uid, dataRef.current);
+      await pushLocalInventoryToCloud(scopeId, dataRef.current);
+      clearPendingSyncDirty(scopeId);
       setSyncStatus('synced');
     } catch (err) {
       if (!navigator.onLine || isOfflineOrNetworkError(err)) {
+        markPendingSyncDirty(1, scopeId);
         setSyncStatus('pending');
         setSyncError('');
         return;
@@ -819,7 +926,70 @@ export function LensInventoryPage({
       setSyncError(msg);
       throw err;
     }
-  }, [user, isOnline]);
+  }, [user, isOnline, markPendingSyncDirty, clearPendingSyncDirty]);
+
+  const handlePullFromCloud = useCallback(async () => {
+    if (!user) return;
+    const scopeId = resolveLensInventoryScopeId(user.uid);
+    if (!isOnline) {
+      setSyncStatus('offline');
+      return;
+    }
+    setSyncStatus('syncing');
+    setSyncError('');
+    try {
+      const pendingSync = loadPendingSyncState();
+      if (pendingSync.pending) {
+        await pushLocalInventoryToCloud(scopeId, dataRef.current);
+        clearPendingSyncDirty(scopeId);
+      }
+      const snapshot = await ensureSharedInventoryFromLegacy(
+        scopeId,
+        user.uid,
+        dataRef.current,
+      );
+      if (snapshot.exists && snapshot.data) {
+        dispatch({ type: 'REPLACE_DATA', nextData: snapshot.data });
+      }
+      setSyncStatus('synced');
+      setSubscribeNonce((n) => n + 1);
+    } catch (err) {
+      if (!navigator.onLine || isOfflineOrNetworkError(err)) {
+        setSyncStatus('offline');
+        setSyncError('');
+        return;
+      }
+      setSyncStatus('error');
+      const msg = err instanceof Error ? err.message : 'تعذر التحديث من السحابة';
+      setSyncError(msg);
+      throw err;
+    }
+  }, [user, isOnline, clearPendingSyncDirty]);
+
+  // Auto-flush offline edits and recover listeners when returning online or switching back to tab
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncOnReconnect = () => {
+      if (!user || !navigator.onLine || isFirestoreQuotaCooldownActive()) return;
+      const pendingSync = loadPendingSyncState();
+      if (pendingSync.pending) {
+        void handlePushNow().catch(() => {});
+      } else if (syncStatusRef.current === 'error' || syncStatusRef.current === 'offline') {
+        setSubscribeNonce((n) => n + 1);
+      }
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        syncOnReconnect();
+      }
+    };
+    window.addEventListener('online', syncOnReconnect);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('online', syncOnReconnect);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [user, handlePushNow]);
 
   const handleExportBackup = useCallback(() => {
     const json = serializeBackup(dataRef.current);
@@ -835,7 +1005,9 @@ export function LensInventoryPage({
         dispatch({ type: 'REPLACE_DATA', nextData: imported });
 
         if (user) {
+          const scopeId = resolveLensInventoryScopeId(user.uid);
           if (!isOnline) {
+            markPendingSyncDirty(1, scopeId);
             setSyncStatus('pending');
             return {
               ok: true,
@@ -845,11 +1017,13 @@ export function LensInventoryPage({
           setSyncStatus('syncing');
           setSyncError('');
           try {
-            await replaceCloudWithBackupToCloud(user.uid, imported);
+            await replaceCloudWithBackupToCloud(scopeId, imported);
+            clearPendingSyncDirty(scopeId);
             setSyncStatus('synced');
             return { ok: true, message: 'تم استرجاع النسخة الاحتياطية ومزامنتها مع السحابة بنجاح.' };
           } catch (err) {
             if (!navigator.onLine || isOfflineOrNetworkError(err)) {
+              markPendingSyncDirty(1, scopeId);
               setSyncStatus('pending');
               return {
                 ok: true,
@@ -860,6 +1034,7 @@ export function LensInventoryPage({
             throw err;
           }
         }
+        markPendingSyncDirty(1, null);
         return { ok: true, message: 'تم استرجاع النسخة الاحتياطية بنجاح على هذا الجهاز.' };
       } catch (err) {
         return {
@@ -868,7 +1043,7 @@ export function LensInventoryPage({
         };
       }
     },
-    [user, isOnline],
+    [user, isOnline, markPendingSyncDirty, clearPendingSyncDirty],
   );
 
   const lowStockAlerts = useMemo(() => computeLowStockAlerts(data), [data]);
@@ -912,6 +1087,11 @@ export function LensInventoryPage({
         finishedCount={data.finished.length}
         lowAlertCount={lowStockAlerts.length}
         activeAuditCount={activeAuditCount}
+        syncStatus={syncStatus}
+        isSignedIn={Boolean(user)}
+        onSyncNow={() => {
+          void handlePullFromCloud().catch(() => {});
+        }}
       />
 
       <section
@@ -981,9 +1161,11 @@ export function LensInventoryPage({
         {activeTab === 'cloud' && (
           <CloudSyncView
             user={user}
+            syncStatus={syncStatus}
             syncError={syncError}
             isOnline={isOnline}
             onPushNow={handlePushNow}
+            onPullFromCloud={handlePullFromCloud}
             onExportBackup={handleExportBackup}
             onImportBackup={handleImportBackup}
           />

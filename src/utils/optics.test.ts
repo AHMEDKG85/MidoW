@@ -500,6 +500,11 @@ test('normalizeLensPowerValue, parseLensInventoryBackupJson, and checkEyeLensAva
   const phgPreferred = checkEyeLensAvailability('R', ['-1.25', '-0.50', '90'], multiSheetInv, 'PH.G');
   assert.equal(phgPreferred.sheetName, '(-) PH.G');
   assert.equal(phgPreferred.qty, 3);
+
+  const mixBnMatch = checkEyeLensAvailability('R', ['+1.00', '-0.75', '180'], inventory, 'B.N');
+  assert.equal(mixBnMatch.status, 'in-stock');
+  assert.equal(mixBnMatch.sheetId, 'mix');
+  assert.equal(mixBnMatch.matchedCellKey, '1.00|0.75');
 });
 
 test('buildSinglePagePdfFromJpeg outputs valid PDF 1.4 structure with XRef offsets', () => {

@@ -2,14 +2,15 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   limit,
   onSnapshot,
   query,
   runTransaction,
   serverTimestamp,
-  setDoc,
   where,
 } from 'firebase/firestore';
+import { SHARED_LENS_INVENTORY_ID } from '../lensInventoryApp/utils/inventory/constants';
 import {
   db,
   handleFirestoreWriteError,
@@ -52,14 +53,19 @@ export function subscribeToLensOrdersFirestore(
     onMovements: (movements: LensMovementRecord[]) => void;
     onSnapshotDoc?: (snapshot: LensInventorySnapshot | null) => void;
     onError?: (err: Error) => void;
-  }
+  },
+  options?: { sharedScopeId?: string }
 ): () => void {
   const { onLedgers, onMovements, onSnapshotDoc, onError } = callbacks;
+  const scopeId = options?.sharedScopeId || SHARED_LENS_INVENTORY_ID;
+  const scopeOwners = scopeId !== uid ? [scopeId, uid] : [scopeId];
 
+  let stopped = false;
   let unsubLedgers = () => {};
   let unsubMovements = () => {};
   let unsubSnapshot = () => {};
   const stopAll = () => {
+    stopped = true;
     unsubLedgers();
     unsubMovements();
     unsubSnapshot();
@@ -74,7 +80,7 @@ export function subscribeToLensOrdersFirestore(
 
   const ledgersQ = query(
     collection(db, LENS_LEDGERS_COLLECTION),
-    where('ownerId', '==', uid),
+    where('ownerId', 'in', scopeOwners),
     limit(400)
   );
   unsubLedgers = onSnapshot(
@@ -89,7 +95,7 @@ export function subscribeToLensOrdersFirestore(
         const state = data.state === 'restored' ? 'restored' : 'deducted';
         map[customerId] = {
           customerId,
-          ownerId: typeof data.ownerId === 'string' ? data.ownerId : uid,
+          ownerId: typeof data.ownerId === 'string' ? data.ownerId : scopeId,
           state,
           allocations,
           ...(typeof data.deductedAtMs === 'number' ? { deductedAtMs: data.deductedAtMs } : {}),
@@ -104,7 +110,7 @@ export function subscribeToLensOrdersFirestore(
 
   const movementsQ = query(
     collection(db, LENS_MOVEMENTS_COLLECTION),
-    where('ownerId', '==', uid),
+    where('ownerId', 'in', scopeOwners),
     limit(150)
   );
   unsubMovements = onSnapshot(
@@ -120,7 +126,7 @@ export function subscribeToLensOrdersFirestore(
         if (!id || !customerId || !sheetId || !cellKey) continue;
         list.push({
           id,
-          ownerId: typeof data.ownerId === 'string' ? data.ownerId : uid,
+          ownerId: typeof data.ownerId === 'string' ? data.ownerId : scopeId,
           type: data.type === 'sale_restore' ? 'sale_restore' : 'sale_out',
           customerId,
           customerName: String(data.customerName || '').slice(0, 120),
@@ -140,29 +146,48 @@ export function subscribeToLensOrdersFirestore(
     reportError
   );
 
+  const parseSnapshotDoc = (rawData: Record<string, unknown> | undefined) => {
+    const data = rawData || {};
+    if (!data.sheets || typeof data.sheets !== 'object') {
+      return null;
+    }
+    return normalizeLensInventorySnapshot(
+      {
+        sheets: data.sheets,
+        sheetOrder: data.sheetOrder,
+        lowThresholds: data.lowThresholds,
+        _t: typeof data.updatedAtMs === 'number' ? data.updatedAtMs : Date.now(),
+      },
+      data.source === 'cloud' ? 'cloud' : 'json'
+    );
+  };
+
   if (onSnapshotDoc) {
+    let checkedLegacySnapshot = false;
     unsubSnapshot = onSnapshot(
-      doc(db, LENS_SNAPSHOTS_COLLECTION, uid),
+      doc(db, LENS_SNAPSHOTS_COLLECTION, scopeId),
       (snap) => {
         if (!snap.exists()) {
+          if (!checkedLegacySnapshot && uid && uid !== scopeId) {
+            checkedLegacySnapshot = true;
+            void getDoc(doc(db, LENS_SNAPSHOTS_COLLECTION, uid))
+              .then((legacySnap) => {
+                if (stopped) return;
+                if (legacySnap.exists()) {
+                  onSnapshotDoc(parseSnapshotDoc(legacySnap.data()));
+                } else {
+                  onSnapshotDoc(null);
+                }
+              })
+              .catch(() => {
+                if (!stopped) onSnapshotDoc(null);
+              });
+            return;
+          }
           onSnapshotDoc(null);
           return;
         }
-        const data = snap.data() || {};
-        if (!data.sheets || typeof data.sheets !== 'object') {
-          onSnapshotDoc(null);
-          return;
-        }
-        const normalized = normalizeLensInventorySnapshot(
-          {
-            sheets: data.sheets,
-            sheetOrder: data.sheetOrder,
-            lowThresholds: data.lowThresholds,
-            _t: typeof data.updatedAtMs === 'number' ? data.updatedAtMs : Date.now(),
-          },
-          data.source === 'cloud' ? 'cloud' : 'json'
-        );
-        onSnapshotDoc(normalized);
+        onSnapshotDoc(parseSnapshotDoc(snap.data()));
       },
       reportError
     );

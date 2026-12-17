@@ -3,6 +3,7 @@ import type { LowThresholds, MovementKind, SaleRecord, SheetId } from '../../typ
 export const LOCAL_STORAGE_KEY = 'lens_inventory_v1';
 export const THEME_STORAGE_KEY = 'lens_theme';
 export const LAST_CLOUD_UID_KEY = 'lens_last_cloud_uid';
+export const SHARED_LENS_INVENTORY_ID = 'mido_shop_shared';
 export const SALES_LIVE_WINDOW_DAYS = 90;
 export const SHEET_IDS: SheetId[] = ['minus', 'plus', 'mix'];
 export const CORE_SHEET_IDS: readonly string[] = ['minus', 'plus', 'mix'];
