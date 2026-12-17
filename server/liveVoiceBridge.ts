@@ -272,11 +272,35 @@ export function attachLiveVoiceWebSocket(httpServer: http.Server): WebSocketServ
     const liveAi = getV1BetaAiClient(apiKey);
     let session: Session | null = null;
     let closed = false;
+    let isAlive = true;
     const pendingClientToolTimeouts = new Map<string, ReturnType<typeof setTimeout>>();
+
+    const heartbeatTimer = setInterval(() => {
+      if (closed || clientWs.readyState !== WebSocket.OPEN) return;
+      if (!isAlive) {
+        try {
+          clientWs.terminate();
+        } catch {
+          // ignore
+        }
+        return;
+      }
+      isAlive = false;
+      try {
+        clientWs.ping();
+      } catch {
+        // ignore closed race
+      }
+    }, 25_000);
+
+    clientWs.on('pong', () => {
+      isAlive = true;
+    });
 
     const cleanup = () => {
       if (closed) return;
       closed = true;
+      clearInterval(heartbeatTimer);
       for (const t of pendingClientToolTimeouts.values()) clearTimeout(t);
       pendingClientToolTimeouts.clear();
       try {
@@ -553,7 +577,7 @@ export function attachLiveVoiceWebSocket(httpServer: http.Server): WebSocketServ
           session.sendRealtimeInput({ audioStreamEnd: true });
         }
       } catch {
-        // ignore malformed frames
+        // ignore malformed frames or closing session race
       }
     });
 

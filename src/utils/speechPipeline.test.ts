@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  AudioAutoplayBlockedError,
   buildTtsClientCacheKey,
   cleanTextForSpeech,
   clearClientTtsCache,
@@ -342,4 +343,117 @@ test('speechPipeline: يتحول تلقائياً إلى نطق المتصفح �
     }
   }
 });
+
+test('speechPipeline: clearPlayback يوقف الدور الحالي دون إغلاق AudioContext المفتوح', () => {
+  const origWindow = (globalThis as { window?: unknown }).window;
+  let closeCalls = 0;
+
+  class MockUnlockedCtx {
+    state: AudioContextState = 'running';
+    currentTime = 1.5;
+    sampleRate = 24000;
+    destination = {};
+    async resume() {
+      this.state = 'running';
+    }
+    async close() {
+      closeCalls += 1;
+      this.state = 'closed';
+    }
+    createBuffer(_ch: number, len: number, _sr: number) {
+      return { duration: 0.01, getChannelData: () => new Float32Array(len) };
+    }
+    createBufferSource() {
+      return { buffer: null, connect: () => {}, start: () => {}, stop: () => {}, onended: null };
+    }
+  }
+
+  (globalThis as { window?: unknown }).window = {
+    AudioContext: MockUnlockedCtx,
+    setTimeout: globalThis.setTimeout,
+    clearTimeout: globalThis.clearTimeout,
+  };
+
+  try {
+    const ctrl = new StreamingSpeechController();
+    ctrl.warmup();
+    assert.equal(ctrl.isAudioUnlocked(), true);
+    ctrl.clearPlayback();
+    assert.equal(closeCalls, 0);
+    assert.equal(ctrl.isAudioUnlocked(), true);
+    ctrl.stop();
+    assert.equal(closeCalls, 1);
+    assert.equal(ctrl.isAudioUnlocked(), false);
+  } finally {
+    if (origWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = origWindow;
+    }
+  }
+});
+
+test('speechPipeline: لا يعلق إذا حظر المتصفح AudioContext ويرسل AudioAutoplayBlockedError بوضوح', async () => {
+  clearClientTtsCache();
+  const origWindow = (globalThis as { window?: unknown }).window;
+  const origFetch = globalThis.fetch;
+
+  class LockedAudioCtx {
+    state: AudioContextState = 'suspended';
+    currentTime = 0;
+    sampleRate = 24000;
+    destination = {};
+    async resume() {
+      // remains suspended (autoplay blocked)
+    }
+    async close() {
+      this.state = 'closed';
+    }
+    createBuffer(_ch: number, len: number, _sr: number) {
+      return { duration: 0.5, getChannelData: () => new Float32Array(len) };
+    }
+    createBufferSource() {
+      return { buffer: null, connect: () => {}, start: () => {}, stop: () => {}, onended: null };
+    }
+  }
+
+  (globalThis as { window?: unknown }).window = {
+    AudioContext: LockedAudioCtx,
+    setTimeout: globalThis.setTimeout,
+    clearTimeout: globalThis.clearTimeout,
+  };
+
+  const samplePcmBase64 = Buffer.from(new Uint8Array(64)).toString('base64');
+  globalThis.fetch = (async () => {
+    const line = `${JSON.stringify({ type: 'audio', data: samplePcmBase64, mimeType: 'audio/l16;rate=24000' })}\n${JSON.stringify({ type: 'done' })}\n`;
+    return new Response(line, {
+      status: 200,
+      headers: { 'Content-Type': 'application/x-ndjson; charset=utf-8' },
+    });
+  }) as typeof fetch;
+
+  try {
+    const ctrl = new StreamingSpeechController();
+    let capturedErr: unknown = null;
+    ctrl.enqueueSegment('اختبار حظر التشغيل التلقائي.', {
+      getAuthHeaders: async () => ({ 'Content-Type': 'application/json' }),
+      voiceName: 'Kore',
+      allowBrowserFallback: false,
+      onError: (err) => {
+        capturedErr = err;
+      },
+    });
+    await ctrl.waitUntilIdle();
+    assert.ok(capturedErr instanceof AudioAutoplayBlockedError);
+  } finally {
+    clearClientTtsCache();
+    globalThis.fetch = origFetch;
+    if (origWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = origWindow;
+    }
+  }
+});
+
 

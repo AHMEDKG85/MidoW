@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  canonicalizeHttpUrl,
   CORE_GEMINI_MODEL,
   DEFAULT_BAZAARLINK_MODEL,
   DEFAULT_GROQ_MODEL,
@@ -23,11 +24,13 @@ import {
   IncrementalReplyStreamExtractor,
   MUTATION_ACTION_TYPES,
   parseStructuredAssistantOutput,
+  resolveTaskThinkingLevel,
   runAssistant,
   runAssistantStream,
   shouldPreFetchTavily,
   shouldPreferSearchModel,
   shouldUseFastLiteModel,
+  shouldUseStrictResponseSchema,
   synthesizeAssistantSpeech,
   synthesizeAssistantSpeechStream,
   transcribeAssistantAudio,
@@ -1013,5 +1016,243 @@ test('assistant: يدعم Groq AI للمحادثة السريعة وتفريغ �
     else delete process.env.GROQ_STT_MODEL;
   }
 });
+
+test('assistant: يوقف المخطط الصارم في الوضع السريع للدردشة ويفعّله لأوامر الكتابة والتعديل', async () => {
+  assert.equal(shouldUseStrictResponseSchema('ازيك', 'fast'), false);
+  assert.equal(shouldUseStrictResponseSchema('مبيعات الشهر كام', 'fast'), false);
+  assert.equal(shouldUseStrictResponseSchema('ضيف عميل أحمد حسن', 'fast'), true);
+  assert.equal(shouldUseStrictResponseSchema('عدل تليفون سارة', 'fast'), true);
+  assert.equal(shouldUseStrictResponseSchema('add repair for Karim', 'fast'), true);
+  assert.equal(shouldUseStrictResponseSchema('ازيك', 'balanced'), true);
+
+  const capturedPayloads: Array<Record<string, unknown>> = [];
+  const fakeClient = {
+    interactions: {
+      create: async (params: Record<string, unknown>) => {
+        capturedPayloads.push(params);
+        return {
+          status: 'completed',
+          output_text: '{"reply":"كله تمام!","whatsappDrafts":[],"suggestedActions":[]}',
+        };
+      },
+    },
+  };
+
+  // Fast non-mutation chat -> response_format without heavy schema
+  await runAssistant(
+    {
+      messages: [{ role: 'user', text: 'ازيك' }],
+      speedMode: 'fast',
+      allowWebSearch: false,
+    },
+    'schema-gate-fast-chat',
+    { aiClient: fakeClient },
+  );
+  const fastFmt = capturedPayloads[0]?.response_format as Record<string, unknown> | undefined;
+  assert.ok(fastFmt);
+  assert.equal(fastFmt.mime_type, 'application/json');
+  assert.equal(fastFmt.schema, undefined);
+
+  // Fast mutation command -> strict schema included
+  await runAssistant(
+    {
+      messages: [{ role: 'user', text: 'ضيف عميل جديد كريم سامي' }],
+      speedMode: 'fast',
+      allowWebSearch: false,
+    },
+    'schema-gate-fast-write',
+    { aiClient: fakeClient },
+  );
+  const writeFmt = capturedPayloads[1]?.response_format as Record<string, unknown> | undefined;
+  assert.ok(writeFmt?.schema);
+
+  // Internal shop analysis ('حليلي المبيعات') -> skips google_search tool; external market ('حليلي سوق مصر') -> uses google_search
+  await runAssistant(
+    {
+      messages: [{ role: 'user', text: 'حليلي المبيعات' }],
+      speedMode: 'fast',
+      allowWebSearch: true,
+    },
+    'internal-analysis-no-search',
+    { aiClient: fakeClient },
+  );
+  assert.equal(capturedPayloads[2]?.tools, undefined);
+
+  await runAssistant(
+    {
+      messages: [{ role: 'user', text: 'حليلي سوق مصر' }],
+      speedMode: 'fast',
+      allowWebSearch: true,
+    },
+    'external-market-search',
+    { aiClient: fakeClient },
+  );
+  assert.deepEqual(capturedPayloads[3]?.tools, [{ type: 'google_search' }]);
+});
+
+test('assistant: لا يعيد المحاولة تلقائياً على أخطاء timeout ويحفظ زمن الفشل السريع', async () => {
+  let callCount = 0;
+  const fakeTimeoutClient = {
+    interactions: {
+      create: async () => {
+        callCount += 1;
+        const err = new Error('Request timed out (ETIMEDOUT)') as Error & { statusCode?: number };
+        err.statusCode = 504;
+        throw err;
+      },
+    },
+  };
+
+  const res = await runAssistant(
+    {
+      messages: [{ role: 'user', text: 'ازيك' }],
+      model: 'gemini-3.5-flash-lite',
+      strictModel: true,
+      allowWebSearch: false,
+    },
+    'timeout-no-retry-user',
+    { aiClient: fakeTimeoutClient },
+  );
+  assert.equal(res.status, 504);
+  // strictModel + secondary fallback means at most 2 model calls (1 primary + 1 secondary), no extra sleep+retry loop on the last model
+  assert.equal(callCount, 2);
+});
+
+test('assistant: يبث أحداث delta عبر BazaarLink AI عند تفعيل البث', async () => {
+  const saved = {
+    gemini: process.env.GEMINI_API_KEY,
+    google: process.env.GOOGLE_API_KEY,
+    api: process.env.API_KEY,
+    gen: process.env.GOOGLE_GENERATIVE_AI_API_KEY,
+    groqKey: process.env.GROQ_API_KEY,
+    blKey: process.env.BAZAARLINK_API_KEY,
+  };
+  const originalFetch = globalThis.fetch;
+
+  try {
+    delete process.env.GEMINI_API_KEY;
+    delete process.env.GOOGLE_API_KEY;
+    delete process.env.API_KEY;
+    delete process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+    delete process.env.GROQ_API_KEY;
+    process.env.BAZAARLINK_API_KEY = 'sk-bl-streamtestkey123456';
+
+    globalThis.fetch = (async () => {
+      const encoder = new TextEncoder();
+      const chunks = [
+        'data: {"choices":[{"delta":{"content":"{\\"reply\\":\\"بث مباشر "}}]}\n\n',
+        'data: {"choices":[{"delta":{"content":"BazaarLink\\",\\"whatsappDrafts\\":[],\\"suggestedActions\\":[]}"}}]}\n\n',
+        'data: [DONE]\n\n',
+      ];
+      const stream = new ReadableStream({
+        start(controller) {
+          for (const c of chunks) controller.enqueue(encoder.encode(c));
+          controller.close();
+        },
+      });
+      return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+    }) as typeof fetch;
+
+    const events: AssistantStreamEvent[] = [];
+    const res = await runAssistantStream(
+      {
+        messages: [{ role: 'user', text: 'ازيك' }],
+        allowWebSearch: false,
+      },
+      'bl-stream-user',
+      (ev) => events.push(ev),
+    );
+    assert.equal(res.status, 200);
+    assert.equal(res.json.modelUsed?.startsWith('bazaarlink:'), true);
+    const streamed = events
+      .filter((e): e is Extract<AssistantStreamEvent, { type: 'delta' }> => e.type === 'delta')
+      .map((e) => e.text)
+      .join('');
+    assert.equal(streamed, 'بث مباشر BazaarLink');
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (saved.gemini !== undefined) process.env.GEMINI_API_KEY = saved.gemini;
+    else delete process.env.GEMINI_API_KEY;
+    if (saved.google !== undefined) process.env.GOOGLE_API_KEY = saved.google;
+    else delete process.env.GOOGLE_API_KEY;
+    if (saved.api !== undefined) process.env.API_KEY = saved.api;
+    else delete process.env.API_KEY;
+    if (saved.gen !== undefined) process.env.GOOGLE_GENERATIVE_AI_API_KEY = saved.gen;
+    else delete process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+    if (saved.groqKey !== undefined) process.env.GROQ_API_KEY = saved.groqKey;
+    else delete process.env.GROQ_API_KEY;
+    if (saved.blKey !== undefined) process.env.BAZAARLINK_API_KEY = saved.blKey;
+    else delete process.env.BAZAARLINK_API_KEY;
+  }
+});
+
+test('assistant: resolveTaskThinkingLevel يختار عمق التفكير حسب المهمة والموديل', () => {
+  assert.equal(resolveTaskThinkingLevel('gemini-3.5-flash-lite', 'حلل المبيعات'), 'minimal');
+  assert.equal(resolveTaskThinkingLevel('gemini-4-hydrogen', 'افتح المخزون'), 'low');
+  assert.equal(resolveTaskThinkingLevel('gemini-4-hydrogen', 'حلل سوق النظارات والمنافسين'), 'medium');
+  assert.equal(
+    resolveTaskThinkingLevel('gemini-4-hydrogen', 'اقرأ الروشتة', { attachmentsCount: 1 }),
+    'medium',
+  );
+  assert.equal(
+    resolveTaskThinkingLevel('gemini-4-hydrogen', 'أحمد حسن', { speedMode: 'balanced' }),
+    'medium',
+  );
+});
+
+test('assistant: canonicalizeHttpUrl يوحد الروابط ويزيل معاملات التتبع', () => {
+  assert.equal(
+    canonicalizeHttpUrl('https://EXAMPLE.com/glasses/?utm_source=fb&fbclid=123#top'),
+    'https://example.com/glasses',
+  );
+  assert.equal(
+    canonicalizeHttpUrl('https://example.com/glasses/'),
+    'https://example.com/glasses',
+  );
+});
+
+test('assistant: runAssistantStream يبث status عند التفكير والانتقال للنموذج البديل', async () => {
+  const fakeAi = {
+    interactions: {
+      create: async (params: Record<string, unknown>) => {
+        if (params.model === 'gemini-4-hydrogen') {
+          const err = new Error('503 Service Unavailable') as Error & { statusCode?: number };
+          err.statusCode = 503;
+          throw err;
+        }
+        return {
+          status: 'completed',
+          output_text: JSON.stringify({
+            reply: 'رد من النموذج البديل السريع.',
+            whatsappDrafts: [],
+            suggestedActions: [],
+          }),
+        };
+      },
+    },
+  };
+
+  const events: AssistantStreamEvent[] = [];
+  const res = await runAssistantStream(
+    {
+      messages: [{ role: 'user', text: 'حلل أداء المحل الشهري' }],
+      allowWebSearch: false,
+      speedMode: 'balanced',
+    },
+    'status-failover-test-user',
+    (ev) => events.push(ev),
+    { aiClient: fakeAi },
+  );
+
+  assert.equal(res.status, 200);
+  assert.equal(res.json.modelUsed, 'gemini-3.5-flash-lite');
+  const statusEvents = events.filter(
+    (e): e is Extract<AssistantStreamEvent, { type: 'status' }> => e.type === 'status',
+  );
+  assert.ok(statusEvents.some((e) => e.phase === 'thinking'));
+  assert.ok(statusEvents.some((e) => e.phase === 'fallback' && e.detail === 'gemini-3.5-flash-lite'));
+});
+
+
 
 

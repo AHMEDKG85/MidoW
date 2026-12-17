@@ -1,9 +1,11 @@
 /**
  * Browser Web Audio helper for Gemini Live API:
  * - Captures microphone at 16kHz PCM16 base64
- * - Plays back incoming 24kHz PCM16 base64 chunks cleanly via scheduled BufferSource queue
- * - Supports instant barge-in queue clearing on interruption
+ * - Plays back incoming PCM16 base64 chunks cleanly via scheduled BufferSource queue
+ * - Supports instant barge-in queue clearing on interruption and speaker unlock recovery
  */
+
+import { parsePcmSampleRate } from './speechPipeline';
 
 function float32ToPcm16Base64(float32: Float32Array): { base64: string; rms: number } {
   const pcm16 = new Int16Array(float32.length);
@@ -79,9 +81,11 @@ export class LiveVoiceAudioSession {
   private nextPlaybackTime = 0;
   private muted = false;
   private disposed = false;
+  private notifiedPlaybackBlock = false;
 
   public onAudioChunk?: (base64Pcm16: string, rmsLevel: number) => void;
   public onPlaybackStateChange?: (isPlaying: boolean) => void;
+  public onPlaybackError?: (err: Error) => void;
 
   /**
    * Call synchronously inside click handler before network/mic awaits so speaker output stays unlocked.
@@ -162,7 +166,25 @@ export class LiveVoiceAudioSession {
     return this.muted;
   }
 
-  public enqueueOutputPcm24k(base64Pcm: string): void {
+  public getOutputState(): AudioContextState | 'none' {
+    return this.outputCtx ? this.outputCtx.state : 'none';
+  }
+
+  public async resumeOutput(): Promise<boolean> {
+    if (this.disposed || !this.outputCtx) return false;
+    try {
+      await this.outputCtx.resume();
+    } catch {
+      return false;
+    }
+    const unlocked = this.outputCtx.state === 'running';
+    if (unlocked) {
+      this.notifiedPlaybackBlock = false;
+    }
+    return unlocked;
+  }
+
+  public enqueueOutputPcm24k(base64Pcm: string, mimeType?: string): void {
     if (this.disposed || !base64Pcm) return;
     if (!this.outputCtx || this.outputCtx.state === 'closed') {
       const AudioCtx =
@@ -172,13 +194,29 @@ export class LiveVoiceAudioSession {
       this.outputCtx = createAudioCtxSafe(AudioCtx, 24000);
     }
     if (this.outputCtx.state === 'suspended') {
-      void this.outputCtx.resume().catch(() => {});
+      void this.outputCtx
+        .resume()
+        .then(() => {
+          if (this.outputCtx?.state === 'running') {
+            this.notifiedPlaybackBlock = false;
+          } else if (!this.notifiedPlaybackBlock && !this.disposed) {
+            this.notifiedPlaybackBlock = true;
+            this.onPlaybackError?.(new Error('المتصفح حظر الصوت التلقائي — اضغط لتفعيل السماعة.'));
+          }
+        })
+        .catch(() => {
+          if (!this.notifiedPlaybackBlock && !this.disposed) {
+            this.notifiedPlaybackBlock = true;
+            this.onPlaybackError?.(new Error('المتصفح حظر الصوت التلقائي — اضغط لتفعيل السماعة.'));
+          }
+        });
     }
 
     const samples = base64Pcm16ToFloat32(base64Pcm);
     if (samples.length === 0) return;
 
-    const buffer = this.outputCtx.createBuffer(1, samples.length, 24000);
+    const sampleRate = parsePcmSampleRate(mimeType);
+    const buffer = this.outputCtx.createBuffer(1, samples.length, sampleRate);
     buffer.getChannelData(0).set(samples);
 
     const src = this.outputCtx.createBufferSource();
@@ -223,6 +261,9 @@ export class LiveVoiceAudioSession {
 
   public stop(): void {
     this.disposed = true;
+    this.onAudioChunk = undefined;
+    this.onPlaybackStateChange = undefined;
+    this.onPlaybackError = undefined;
     this.interruptPlayback();
     try {
       this.processorNode?.disconnect();

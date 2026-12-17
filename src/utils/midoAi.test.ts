@@ -574,6 +574,26 @@ test('midoAiTools: يجيب على بحث العميل والمخزون والع
     variants: SAMPLE_VARIANTS,
   });
   assert.equal(analyticalQuery, null);
+
+  const lastRepair = tryInstantLocalAssistantCommand('آخر تصليح', {
+    customers: SAMPLE_CUSTOMERS,
+    repairs: SAMPLE_REPAIRS,
+    variants: SAMPLE_VARIANTS,
+  });
+  assert.ok(lastRepair);
+  assert.equal(lastRepair.action.targetPage, 'repairs');
+  assert.match(lastRepair.reply, /كريم علي/);
+
+  const activeRepairs = tryInstantLocalAssistantCommand('التصليحات النشطة', {
+    customers: SAMPLE_CUSTOMERS,
+    repairs: SAMPLE_REPAIRS,
+    variants: SAMPLE_VARIANTS,
+  });
+  assert.ok(activeRepairs);
+  assert.equal(activeRepairs.action.targetPage, 'repairs');
+  assert.match(activeRepairs.reply, /التصليحات النشطة \(1\)/);
+  assert.match(activeRepairs.reply, /كريم علي/);
 });
+
 
 

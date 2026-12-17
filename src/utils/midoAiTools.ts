@@ -637,6 +637,74 @@ export function tryInstantLocalAssistantCommand(
     },
   ];
 
+  // Zero-latency local repair status queries
+  if (
+    /^(?:من|مين|ايه|ما\s+هو|اعرض|وريني)?\s*(?:آخر|اخر)\s+تصليح(?:\s+مضاف)?$/.test(normalized) ||
+    /^(?:last|latest)\s+repair$/i.test(lower)
+  ) {
+    if (data.repairs.length === 0) {
+      return {
+        reply: 'لا توجد تصليحات مسجلة حالياً.',
+        readResult: { summaryText: 'لا توجد تصليحات مسجلة حالياً.' },
+        action: {
+          type: 'navigate',
+          autoExecute: false,
+          label: 'فتح صفحة التصليحات',
+          recordId: '',
+          targetPage: 'repairs',
+          nextStage: 0,
+        },
+      };
+    }
+    const sortedRepairs = [...data.repairs].sort(
+      (a, b) => (Date.parse(b.date || '') || 0) - (Date.parse(a.date || '') || 0),
+    );
+    const lastRep = sortedRepairs[0];
+    const rem = calculateRemaining(lastRep.cost, lastRep.paid);
+    const summary = `آخر تصليح مضاف: ${lastRep.name} | الهاتف: ${lastRep.phone || '-'} | النوع: ${[lastRep.glassesType, lastRep.weldingType].filter(Boolean).join(' / ') || '-'} | التكلفة: ${lastRep.cost} ج.م | المدفوع: ${lastRep.paid} ج.م | الباقي: ${rem} ج.م`;
+    return {
+      reply: summary,
+      readResult: { matchedRecordId: lastRep.id, summaryText: summary },
+      action: {
+        type: 'navigate',
+        autoExecute: false,
+        label: 'عرض التصليحات',
+        recordId: lastRep.id,
+        targetPage: 'repairs',
+        nextStage: 0,
+      },
+    };
+  }
+
+  if (
+    /^(?:التصليحات\s+(?:النشطة|الحالية|اللي\s+مستلمتش|غير\s+المسلمة)|حالة\s+التصليحات)$/.test(normalized) ||
+    /^(?:active|pending|undelivered)\s+repairs$/i.test(lower)
+  ) {
+    const activeReps = data.repairs.filter((r) => !r.delivered);
+    const summary =
+      activeReps.length === 0
+        ? 'جميع التصليحات تم تسليمها حالياً.'
+        : `التصليحات النشطة (${activeReps.length}):\n${activeReps
+            .slice(0, 10)
+            .map(
+              (r) =>
+                `• ${r.name} | ${[r.glassesType, r.weldingType].filter(Boolean).join(' / ') || 'تصليح'} | موعد: ${r.pickupDate || 'بدون موعد'} | باقي: ${calculateRemaining(r.cost, r.paid)} ج.م`,
+            )
+            .join('\n')}`;
+    return {
+      reply: summary,
+      readResult: { summaryText: summary },
+      action: {
+        type: 'navigate',
+        autoExecute: false,
+        label: 'فتح صفحة التصليحات',
+        recordId: '',
+        targetPage: 'repairs',
+        nextStage: 0,
+      },
+    };
+  }
+
   for (const candidate of readOps) {
     if (candidate.test) {
       const res = executeMidoReadTool({

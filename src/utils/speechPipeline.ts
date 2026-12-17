@@ -230,6 +230,13 @@ interface QueuedSpeechSegment {
 
 const PREFETCH_WINDOW = 2;
 
+export class AudioAutoplayBlockedError extends Error {
+  constructor(message = 'المتصفح منع تشغيل الصوت تلقائياً — اضغط لتفعيل الصوت.') {
+    super(message);
+    this.name = 'AudioAutoplayBlockedError';
+  }
+}
+
 class TtsSegmentError extends Error {
   public readonly status: number;
   constructor(message: string, status = 500) {
@@ -337,6 +344,10 @@ export class StreamingSpeechController {
     } catch {
       // ignore unlock hiccups in constrained/test contexts
     }
+  }
+
+  public isAudioUnlocked(): boolean {
+    return !this.disposed && Boolean(this.audioCtx && this.audioCtx.state === 'running');
   }
 
   private resolveDrainWaitersIfEmpty(): void {
@@ -503,36 +514,47 @@ export class StreamingSpeechController {
     // Prefer already-unlocked AudioContext decodeAudioData so async fetches never fail HTMLAudio autoplay checks
     const ctx = this.ensureAudioContext();
     if (ctx && typeof ctx.decodeAudioData === 'function') {
-      try {
-        await this.ensureAudioContextRunning(ctx);
-        const bytes = decodeBase64ToUint8Array(dataBase64);
-        const rawCopy = new ArrayBuffer(bytes.byteLength);
-        new Uint8Array(rawCopy).set(bytes);
-        const decoded = await ctx.decodeAudioData(rawCopy);
-        if (this.disposed) return;
+      const isRunning = await this.ensureAudioContextRunning(ctx);
+      if (isRunning) {
+        try {
+          const bytes = decodeBase64ToUint8Array(dataBase64);
+          const rawCopy = new ArrayBuffer(bytes.byteLength);
+          new Uint8Array(rawCopy).set(bytes);
+          const decoded = await ctx.decodeAudioData(rawCopy);
+          if (this.disposed) return;
 
-        await new Promise<void>((resolve) => {
-          const src = ctx.createBufferSource();
-          src.buffer = decoded;
-          src.connect(ctx.destination);
-          const now = ctx.currentTime;
-          const startAt = Math.max(now + 0.008, this.nextPlaybackTime);
-          this.nextPlaybackTime = startAt + decoded.duration;
-          this.activeNodes.add(src);
-          if (!this.startedPlayback) {
-            this.startedPlayback = true;
-            onStart?.();
-          }
-          src.onended = () => {
-            this.activeNodes.delete(src);
-            this.resolveDrainWaitersIfEmpty();
-            resolve();
-          };
-          src.start(startAt);
-        });
-        return;
-      } catch {
-        // Fall through to HTMLAudio element if decodeAudioData is unavailable/unsupported
+          await new Promise<void>((resolve) => {
+            const src = ctx.createBufferSource();
+            src.buffer = decoded;
+            src.connect(ctx.destination);
+            const now = ctx.currentTime;
+            const startAt = Math.max(now + 0.008, this.nextPlaybackTime);
+            this.nextPlaybackTime = startAt + decoded.duration;
+            this.activeNodes.add(src);
+            if (!this.startedPlayback) {
+              this.startedPlayback = true;
+              onStart?.();
+            }
+            let settled = false;
+            const finish = () => {
+              if (settled) return;
+              settled = true;
+              window.clearTimeout(safetyTimer);
+              this.activeNodes.delete(src);
+              this.resolveDrainWaitersIfEmpty();
+              resolve();
+            };
+            const safetyTimer = window.setTimeout(
+              finish,
+              Math.max(4500, Math.round((decoded.duration || 1) * 1000) + 900),
+            );
+            src.onended = finish;
+            src.start(startAt);
+          });
+          return;
+        } catch {
+          // Fall through to HTMLAudio element if decodeAudioData is unavailable/unsupported
+        }
       }
     }
 
@@ -588,7 +610,11 @@ export class StreamingSpeechController {
         if (settled) return;
         settled = true;
         cleanup();
-        reject(err instanceof Error ? err : new Error('تعذر تشغيل الصوت تلقائياً في المتصفح.'));
+        if (err instanceof Error && (err.name === 'NotAllowedError' || /notallowed|gesture|autoplay/i.test(err.message))) {
+          reject(new AudioAutoplayBlockedError());
+          return;
+        }
+        reject(err instanceof Error ? err : new AudioAutoplayBlockedError());
       });
     });
   }
@@ -601,7 +627,10 @@ export class StreamingSpeechController {
     if (this.disposed) return;
     if (entry.kind === 'pcm') {
       const ctx = this.ensureAudioContext();
-      await this.ensureAudioContextRunning(ctx);
+      const running = await this.ensureAudioContextRunning(ctx);
+      if (ctx && !running) {
+        throw new AudioAutoplayBlockedError();
+      }
       for (const chunk of entry.chunks) {
         if (this.disposed) return;
         this.enqueuePcmChunk(chunk, opts.onAudioStart, entry.mimeType);
@@ -811,8 +840,25 @@ export class StreamingSpeechController {
         await this.playWavAudio(result.data, result.mimeType, seg.opts.onAudioStart);
       } else if (!streamedPcmInline) {
         await this.playCachedEntry(result, seg.opts, isLastQueued);
-      } else if (isLastQueued) {
-        await this.waitForScheduledAudioDrain();
+      } else {
+        if (this.audioCtx && (this.audioCtx.state as string) !== 'running') {
+          const running = await this.ensureAudioContextRunning(this.audioCtx);
+          if (!running) {
+            for (const node of Array.from(this.activeNodes)) {
+              try {
+                node.stop();
+              } catch {
+                // ignore
+              }
+              this.activeNodes.delete(node);
+            }
+            this.nextPlaybackTime = this.audioCtx.currentTime;
+            throw new AudioAutoplayBlockedError();
+          }
+        }
+        if (isLastQueued) {
+          await this.waitForScheduledAudioDrain();
+        }
       }
     } catch (err) {
       if ((err as Error).name === 'AbortError' || this.disposed) return;
@@ -881,9 +927,15 @@ export class StreamingSpeechController {
     });
   }
 
-  public stop(): void {
-    this.disposed = true;
+  /**
+   * Cancels any active/queued speech turn without closing AudioContext so gesture unlock stays intact
+   * across consecutive turns in a live conversation.
+   */
+  public clearPlayback(): void {
+    if (this.disposed) return;
     this.queue = [];
+    this.startedPlayback = false;
+    this.browserFallbackUsed = false;
     activeSpeechUtterance = null;
     for (const ctrl of Array.from(this.abortControllers)) {
       ctrl.abort();
@@ -910,8 +962,6 @@ export class StreamingSpeechController {
     for (const resolve of drainers) resolve();
     if (this.audioCtx) {
       this.nextPlaybackTime = this.audioCtx.currentTime;
-      void this.audioCtx.close().catch(() => {});
-      this.audioCtx = null;
     }
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       try {
@@ -922,5 +972,15 @@ export class StreamingSpeechController {
     }
     const resolvers = this.idleResolvers.splice(0, this.idleResolvers.length);
     for (const resolve of resolvers) resolve();
+  }
+
+  public stop(): void {
+    this.clearPlayback();
+    this.disposed = true;
+    if (this.audioCtx) {
+      this.nextPlaybackTime = this.audioCtx.currentTime;
+      void this.audioCtx.close().catch(() => {});
+      this.audioCtx = null;
+    }
   }
 }

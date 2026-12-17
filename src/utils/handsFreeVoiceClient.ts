@@ -34,6 +34,8 @@ export class HandsFreeLiveVoiceClient {
   private lastSpeechAtMs = 0;
   private hasSpokenInTurn = false;
   private discardCurrentTurn = false;
+  private noiseFloor = 0.008;
+  private calibrationFrames = 0;
 
   private muted = false;
   private paused = false;
@@ -110,7 +112,7 @@ export class HandsFreeLiveVoiceClient {
       this.callbacks.onMicLevel?.(rms);
 
       const now = Date.now();
-      const speechThreshold = 0.022;
+      const speechThreshold = Math.max(0.013, Math.min(0.045, this.noiseFloor * 2.4));
       if (rms >= speechThreshold) {
         if (!this.speechStartedAtMs) {
           this.speechStartedAtMs = now;
@@ -122,13 +124,16 @@ export class HandsFreeLiveVoiceClient {
         this.lastSpeechAtMs = now;
       } else {
         this.speechStartedAtMs = 0;
+        const alpha = this.calibrationFrames < 15 ? 0.2 : 0.08;
+        this.noiseFloor = this.noiseFloor * (1 - alpha) + Math.min(0.025, rms) * alpha;
+        this.calibrationFrames += 1;
       }
 
-      // Auto-commit turn after ~700ms of silence following detected speech, or 20s max turn
+      // Auto-commit turn after ~780ms of silence following detected speech, or 20s max turn
       if (this.recorder && this.recorder.state === 'recording') {
         const silenceMs = this.hasSpokenInTurn ? now - this.lastSpeechAtMs : 0;
         const turnElapsedMs = now - this.turnStartedAtMs;
-        if ((this.hasSpokenInTurn && silenceMs >= 700) || (this.hasSpokenInTurn && turnElapsedMs >= 20_000)) {
+        if ((this.hasSpokenInTurn && silenceMs >= 780) || (this.hasSpokenInTurn && turnElapsedMs >= 20_000)) {
           this.commitCurrentTurn();
         } else if (!this.hasSpokenInTurn && turnElapsedMs >= 15_000) {
           // Rotate silent buffer cleanly so audio blob doesn't accumulate long silence
@@ -231,6 +236,7 @@ export class HandsFreeLiveVoiceClient {
   public resumeListening(): void {
     if (this.disposed) return;
     this.paused = false;
+    this.calibrationFrames = 0;
     if (!this.muted) {
       this.startTurnRecorder();
     }

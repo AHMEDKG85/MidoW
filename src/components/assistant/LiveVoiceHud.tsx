@@ -18,6 +18,7 @@ interface LiveVoiceHudProps {
   muted: boolean;
   micLevel: number;
   speechDetected?: boolean;
+  speakerBlocked?: boolean;
   liveInputText: string;
   liveOutputText: string;
   recentTurns: LiveTranscriptItem[];
@@ -25,6 +26,7 @@ interface LiveVoiceHudProps {
   onToggleMute: () => void;
   onInterrupt: () => void;
   onCommitTurn?: () => void;
+  onUnlockSpeaker?: () => void;
   onReconnect: () => void;
   onEndCall: () => void;
 }
@@ -45,6 +47,7 @@ export const LiveVoiceHud: React.FC<LiveVoiceHudProps> = ({
   muted,
   micLevel,
   speechDetected = false,
+  speakerBlocked = false,
   liveInputText,
   liveOutputText,
   recentTurns,
@@ -52,6 +55,7 @@ export const LiveVoiceHud: React.FC<LiveVoiceHudProps> = ({
   onToggleMute,
   onInterrupt,
   onCommitTurn,
+  onUnlockSpeaker,
   onReconnect,
   onEndCall,
 }) => {
@@ -62,54 +66,78 @@ export const LiveVoiceHud: React.FC<LiveVoiceHudProps> = ({
       ? speechDetected
         ? 'أسمعك الآن... تكلّم أو اضغط إرسال'
         : 'مكالمة صوتية نشطة (تكلّم بحرية)'
-      : meta.ar;
-  const barHeights = [0.45, 0.8, 1.0, 0.72, 0.5];
-  const normalizedLevel = muted ? 0.08 : Math.min(1, Math.max(0.12, micLevel * 6));
+      : state === 'speaking' && mode === 'turn_based'
+        ? 'المساعد يتحدث (اضغط مقاطعة للإيقاف)'
+        : meta.ar;
+  const barMultipliers = [0.42, 0.78, 1.0, 0.72, 0.48];
+  const normalizedLevel = muted ? 0.14 : Math.min(1, Math.max(0.18, micLevel * 6.5));
 
   return (
     <section
       aria-label="المحادثة الصوتية المباشرة"
-      className="mx-3 mt-2.5 rounded-2xl border border-[#c9a24b]/50 bg-gradient-to-br from-[#fdfaf2]/95 to-[#f3f9fd]/90 dark:from-[#162231]/95 dark:to-[#101a26]/95 p-3 shadow-sm space-y-2.5"
+      className="lg-voice-hud mx-3 mt-2.5 rounded-2xl p-3 space-y-2.5"
     >
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="w-8 h-8 rounded-full bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white grid place-items-center shrink-0">
-            {state === 'connecting' || state === 'reconnecting' ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : state === 'speaking' ? (
-              <Volume2 className="w-4 h-4" />
-            ) : state === 'thinking' ? (
-              <Waves className="w-4 h-4 animate-pulse" />
-            ) : (
-              <Radio className="w-4 h-4 animate-pulse" />
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+          <div className="relative w-8 h-8 shrink-0 grid place-items-center">
+            {(state === 'listening' || state === 'speaking') && !muted && (
+              <span
+                aria-hidden="true"
+                className={`lg-voice-pulse absolute inset-0 rounded-full ${
+                  state === 'speaking' ? 'bg-[#c9a24b]/45' : 'bg-emerald-500/35'
+                }`}
+              />
             )}
-          </span>
+            <span className="relative w-8 h-8 rounded-full bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white grid place-items-center shadow-xs">
+              {state === 'connecting' || state === 'reconnecting' ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : state === 'speaking' ? (
+                <Volume2 className="w-4 h-4" />
+              ) : state === 'thinking' ? (
+                <Waves className="w-4 h-4 animate-pulse" />
+              ) : (
+                <Radio className="w-4 h-4 animate-pulse" />
+              )}
+            </span>
+          </div>
           <div className="min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
+            <div className="flex items-center gap-1.5 flex-wrap">
               <span className="text-xs font-extrabold text-slate-900 dark:text-white">
-                Gemini Live Voice
+                {mode === 'websocket' ? 'Mido Live Voice' : 'Mido Hands-Free'}
               </span>
               <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${meta.badgeClass}`}>
                 {statusLabel}
               </span>
             </div>
-            {/* Live mic audio bars */}
-            <div className="flex items-end gap-0.5 h-3 mt-1" aria-hidden="true">
-              {barHeights.map((mult, idx) => (
+            {/* GPU-accelerated mic waveform bars */}
+            <div className="flex items-end gap-0.5 h-3.5 mt-1" aria-hidden="true">
+              {barMultipliers.map((mult, idx) => (
                 <span
                   key={idx}
-                  className="w-1 rounded-full bg-[#c9a24b] transition-all duration-100"
-                  style={{
-                    height: `${Math.max(3, Math.round(normalizedLevel * mult * 12))}px`,
-                    opacity: muted ? 0.3 : 0.9,
-                  }}
+                  className="lg-voice-bar w-1 h-3 rounded-full bg-[#c9a24b]"
+                  style={
+                    {
+                      '--bar-scale': String(Math.max(0.22, Number((normalizedLevel * mult).toFixed(2)))),
+                      opacity: muted ? 0.32 : 0.92,
+                    } as React.CSSProperties
+                  }
                 />
               ))}
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+          {speakerBlocked && onUnlockSpeaker && (
+            <button
+              type="button"
+              onClick={onUnlockSpeaker}
+              className="h-8 px-2.5 rounded-full border border-[#c9a24b] bg-[#f9f3e3] dark:bg-[#2a2417] text-[#8f6c1e] dark:text-[#e8cf8b] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+            >
+              <Volume2 className="w-3.5 h-3.5" />
+              <span>تفعيل السماعة</span>
+            </button>
+          )}
           {state === 'listening' && mode === 'turn_based' && !muted && onCommitTurn && (
             <button
               type="button"
@@ -166,13 +194,13 @@ export const LiveVoiceHud: React.FC<LiveVoiceHudProps> = ({
       </div>
 
       {errorMessage && (
-        <p className="text-[11px] font-semibold text-rose-700 dark:text-rose-300 bg-rose-50/80 dark:bg-rose-950/40 rounded-lg px-2.5 py-1.5">
+        <p className="text-[11px] font-semibold text-rose-700 dark:text-rose-300 bg-rose-50/85 dark:bg-rose-950/45 border border-rose-200/70 dark:border-rose-800/60 rounded-xl px-2.5 py-1.5">
           {errorMessage}
         </p>
       )}
 
       {(liveInputText || liveOutputText || recentTurns.length > 0) && (
-        <div className="max-h-28 overflow-y-auto space-y-1.5 rounded-xl border border-slate-200/80 dark:border-slate-700/70 bg-white/75 dark:bg-[#0d1722]/75 p-2 text-xs">
+        <div className="max-h-28 overflow-y-auto space-y-1.5 rounded-xl border border-slate-200/80 dark:border-slate-700/70 bg-white/80 dark:bg-[#0d1722]/80 p-2 text-xs">
           {recentTurns.slice(-3).map((turn) => (
             <div key={turn.id} className="leading-snug" dir="auto">
               <span className="font-extrabold text-[#8f6c1e] dark:text-[#e8cf8b] me-1">

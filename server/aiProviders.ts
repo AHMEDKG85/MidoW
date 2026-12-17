@@ -199,7 +199,7 @@ export function getStandardAiClient(apiKey: string): GoogleGenAI {
   cachedStandardAi = new GoogleGenAI({
     apiKey,
     httpOptions: {
-      timeout: 24_000,
+      timeout: 18_000,
       retryOptions: { attempts: 1 },
       headers: { 'User-Agent': 'aistudio-build' },
     },
@@ -216,7 +216,7 @@ export function getV1BetaAiClient(apiKey: string): GoogleGenAI {
     apiKey,
     apiVersion: 'v1beta',
     httpOptions: {
-      timeout: 24_000,
+      timeout: 18_000,
       retryOptions: { attempts: 1 },
       headers: { 'User-Agent': 'aistudio-build' },
     },
@@ -402,8 +402,34 @@ export function validateExternalHttpUrl(rawUrl: unknown): { url: string; domain:
   }
 }
 
+export function canonicalizeHttpUrl(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    parsed.hostname = parsed.hostname.toLowerCase();
+    for (const key of Array.from(parsed.searchParams.keys())) {
+      if (
+        /^utm_/i.test(key) ||
+        key === 'fbclid' ||
+        key === 'gclid' ||
+        key === 'mc_cid' ||
+        key === 'mc_eid'
+      ) {
+        parsed.searchParams.delete(key);
+      }
+    }
+    if (parsed.pathname.length > 1) {
+      parsed.pathname = parsed.pathname.replace(/\/+$/, '') || '/';
+    }
+    parsed.hash = '';
+    return parsed.toString();
+  } catch {
+    return rawUrl.trim();
+  }
+}
+
 const tavilyCache = new Map<string, { expiresAt: number; value: WebSearchResponse }>();
 const pexelsCache = new Map<string, { expiresAt: number; value: ImageSearchResponse }>();
+const extractPageCache = new Map<string, { expiresAt: number; value: ExtractedPagePreview }>();
 
 export async function searchWebWithTavily(params: {
   query: string;
@@ -509,8 +535,10 @@ export async function searchWebWithTavily(params: {
     for (let i = 0; i < rawResults.length; i++) {
       const item = rawResults[i];
       const safe = validateExternalHttpUrl(item?.url);
-      if (!safe || seenUrls.has(safe.url)) continue;
-      seenUrls.add(safe.url);
+      if (!safe) continue;
+      const canonical = canonicalizeHttpUrl(safe.url);
+      if (seenUrls.has(canonical)) continue;
+      seenUrls.add(canonical);
       const title = String(item?.title || safe.domain).trim().slice(0, 180);
       const snippet = String(item?.content || '').replace(/\s+/g, ' ').trim().slice(0, 460);
       const publishedDate =
@@ -596,6 +624,20 @@ export async function extractWebPageSafely(rawUrl: unknown): Promise<ExtractedPa
     };
   }
 
+  const canonicalUrl = canonicalizeHttpUrl(safe.url);
+  const cachedPage = extractPageCache.get(canonicalUrl);
+  if (cachedPage && cachedPage.expiresAt > Date.now()) {
+    return cachedPage.value;
+  }
+
+  const setCachedPage = (preview: ExtractedPagePreview): ExtractedPagePreview => {
+    if (preview.ok) {
+      if (extractPageCache.size >= 30) extractPageCache.clear();
+      extractPageCache.set(canonicalUrl, { expiresAt: Date.now() + 120_000, value: preview });
+    }
+    return preview;
+  };
+
   const tavilyKey = resolveTavilyApiKey();
   if (tavilyKey) {
     const controller = new AbortController();
@@ -616,7 +658,7 @@ export async function extractWebPageSafely(rawUrl: unknown): Promise<ExtractedPa
         if (content) {
           const clipped = content.slice(0, 5000);
           const wordCount = clipped.split(/\s+/).filter(Boolean).length;
-          return {
+          return setCachedPage({
             ok: true,
             url: safe.url,
             domain: safe.domain,
@@ -624,7 +666,7 @@ export async function extractWebPageSafely(rawUrl: unknown): Promise<ExtractedPa
             summaryText: clipped,
             wordCount,
             provider: 'tavily',
-          };
+          });
         }
       }
     } catch (err) {
@@ -689,7 +731,7 @@ export async function extractWebPageSafely(rawUrl: unknown): Promise<ExtractedPa
       ? stripHtmlToReadableText(rawBody)
       : { title: safe.domain, text: rawBody.slice(0, 5000) };
     const wordCount = extracted.text.split(/\s+/).filter(Boolean).length;
-    return {
+    return setCachedPage({
       ok: true,
       url: safe.url,
       domain: safe.domain,
@@ -697,7 +739,7 @@ export async function extractWebPageSafely(rawUrl: unknown): Promise<ExtractedPa
       summaryText: extracted.text,
       wordCount,
       provider: 'direct_fetch',
-    };
+    });
   } catch (err) {
     recordAiEvent('warn', 'search', `Safe reader error for ${safe.domain}: ${String(err)}`);
     return {
@@ -1130,6 +1172,7 @@ export async function callNvidiaChatCompletion(params: {
   userPrompt: string;
   expectJson?: boolean;
   maxTokens?: number;
+  onDelta?: (deltaText: string) => void;
 }): Promise<{
   ok: boolean;
   text?: string;
@@ -1152,6 +1195,7 @@ export async function callBazaarlinkChatCompletion(params: {
   userPrompt: string;
   expectJson?: boolean;
   maxTokens?: number;
+  onDelta?: (deltaText: string) => void;
 }): Promise<{
   ok: boolean;
   text?: string;
@@ -1327,35 +1371,37 @@ export async function runAiConnectionTests(): Promise<{
     messageEn: string;
   }>;
 }> {
-  const results: Array<{
+  type TestResultEntry = {
     id: ProviderHealthStatus['id'];
     ok: boolean;
     latencyMs: number;
     messageAr: string;
     messageEn: string;
-  }> = [];
+  };
 
   const geminiKey = resolveGeminiApiKey();
   const chatModel = resolveChatModel();
 
-  // 1. Test Gemini Core
-  const t0 = Date.now();
-  if (!geminiKey) {
-    results.push({
-      id: 'gemini_core',
-      ok: false,
-      latencyMs: 0,
-      messageAr: 'مفتاح GEMINI_API_KEY غير مضبوط على الخادم.',
-      messageEn: 'GEMINI_API_KEY is missing on server.',
-    });
-    results.push({
-      id: 'gemini_live',
-      ok: false,
-      latencyMs: 0,
-      messageAr: 'يلزم ضبط GEMINI_API_KEY لتفعيل Gemini Live.',
-      messageEn: 'GEMINI_API_KEY required for Live Voice.',
-    });
-  } else {
+  const testGemini = async (): Promise<TestResultEntry[]> => {
+    const t0 = Date.now();
+    if (!geminiKey) {
+      return [
+        {
+          id: 'gemini_core',
+          ok: false,
+          latencyMs: 0,
+          messageAr: 'مفتاح GEMINI_API_KEY غير مضبوط على الخادم.',
+          messageEn: 'GEMINI_API_KEY is missing on server.',
+        },
+        {
+          id: 'gemini_live',
+          ok: false,
+          latencyMs: 0,
+          messageAr: 'يلزم ضبط GEMINI_API_KEY لتفعيل Gemini Live.',
+          messageEn: 'GEMINI_API_KEY required for Live Voice.',
+        },
+      ];
+    }
     try {
       const ai = getStandardAiClient(geminiKey);
       let interaction;
@@ -1381,48 +1427,60 @@ export async function runAiConnectionTests(): Promise<{
       const text = (interaction.output_text || '').trim();
       const latencyMs = Date.now() - t0;
       const ok = Boolean(text);
-      results.push({
-        id: 'gemini_core',
-        ok,
-        latencyMs,
-        messageAr: ok ? `متصل بنجاح (${chatModel}) — ${latencyMs}ms` : 'استجابة فارغة من Gemini',
-        messageEn: ok ? `Connected (${chatModel}) in ${latencyMs}ms` : 'Empty Gemini response',
-      });
-      results.push({
-        id: 'gemini_live',
-        ok,
-        latencyMs,
-        messageAr: ok
-          ? `مصادقة Live جاهزة (${LIVE_VOICE_GEMINI_MODEL})`
-          : 'تعذر التحقق من صلاحية Live',
-        messageEn: ok
-          ? `Live auth ready (${LIVE_VOICE_GEMINI_MODEL})`
-          : 'Live check failed',
-      });
+      return [
+        {
+          id: 'gemini_core',
+          ok,
+          latencyMs,
+          messageAr: ok ? `متصل بنجاح (${chatModel}) — ${latencyMs}ms` : 'استجابة فارغة من Gemini',
+          messageEn: ok ? `Connected (${chatModel}) in ${latencyMs}ms` : 'Empty Gemini response',
+        },
+        {
+          id: 'gemini_live',
+          ok,
+          latencyMs,
+          messageAr: ok
+            ? `مصادقة Live جاهزة (${LIVE_VOICE_GEMINI_MODEL})`
+            : 'تعذر التحقق من صلاحية Live',
+          messageEn: ok
+            ? `Live auth ready (${LIVE_VOICE_GEMINI_MODEL})`
+            : 'Live check failed',
+        },
+      ];
     } catch (err) {
       const latencyMs = Date.now() - t0;
       const msg = err instanceof Error ? err.message : String(err);
       recordAiEvent('error', 'core', `Connection test failed: ${msg}`);
-      results.push({
-        id: 'gemini_core',
-        ok: false,
-        latencyMs,
-        messageAr: 'فشل الاتصال بنموذج Gemini. تحقق من صلاحية المفتاح.',
-        messageEn: 'Gemini connection failed. Verify server key.',
-      });
-      results.push({
-        id: 'gemini_live',
-        ok: false,
-        latencyMs,
-        messageAr: 'تعذر التحقق من قناة الصوت المباشر.',
-        messageEn: 'Live voice check failed.',
-      });
+      return [
+        {
+          id: 'gemini_core',
+          ok: false,
+          latencyMs,
+          messageAr: 'فشل الاتصال بنموذج Gemini. تحقق من صلاحية المفتاح.',
+          messageEn: 'Gemini connection failed. Verify server key.',
+        },
+        {
+          id: 'gemini_live',
+          ok: false,
+          latencyMs,
+          messageAr: 'تعذر التحقق من قناة الصوت المباشر.',
+          messageEn: 'Live voice check failed.',
+        },
+      ];
     }
-  }
+  };
 
-  // 2. Test Groq AI (if configured)
-  const tGroq = Date.now();
-  if (resolveGroqApiKey()) {
+  const testGroq = async (): Promise<TestResultEntry> => {
+    const tGroq = Date.now();
+    if (!resolveGroqApiKey()) {
+      return {
+        id: 'groq',
+        ok: false,
+        latencyMs: 0,
+        messageAr: 'غير مفعّل (GROQ_API_KEY اختياري غير موجود).',
+        messageEn: 'Not configured (optional GROQ_API_KEY missing).',
+      };
+    }
     const grRes = await callGroqChatCompletion({
       systemInstruction: 'Reply with OK only.',
       userPrompt: 'OK',
@@ -1430,7 +1488,7 @@ export async function runAiConnectionTests(): Promise<{
       maxTokens: 12,
     });
     const latencyMs = Date.now() - tGroq;
-    results.push({
+    return {
       id: 'groq',
       ok: grRes.ok,
       latencyMs,
@@ -1440,20 +1498,20 @@ export async function runAiConnectionTests(): Promise<{
       messageEn: grRes.ok
         ? `Connected (${grRes.modelUsed}) in ${latencyMs}ms`
         : grRes.error || 'Groq AI failed',
-    });
-  } else {
-    results.push({
-      id: 'groq',
-      ok: false,
-      latencyMs: 0,
-      messageAr: 'غير مفعّل (GROQ_API_KEY اختياري غير موجود).',
-      messageEn: 'Not configured (optional GROQ_API_KEY missing).',
-    });
-  }
+    };
+  };
 
-  // 3. Test BazaarLink AI (if configured)
-  const tBazaarlink = Date.now();
-  if (resolveBazaarlinkApiKey()) {
+  const testBazaarlink = async (): Promise<TestResultEntry> => {
+    const tBazaarlink = Date.now();
+    if (!resolveBazaarlinkApiKey()) {
+      return {
+        id: 'bazaarlink',
+        ok: false,
+        latencyMs: 0,
+        messageAr: 'غير مفعّل (BAZAARLINK_API_KEY اختياري غير موجود).',
+        messageEn: 'Not configured (optional BAZAARLINK_API_KEY missing).',
+      };
+    }
     const blRes = await callBazaarlinkChatCompletion({
       systemInstruction: 'Reply with OK only.',
       userPrompt: 'Say hello in one sentence.',
@@ -1461,7 +1519,7 @@ export async function runAiConnectionTests(): Promise<{
       maxTokens: 24,
     });
     const latencyMs = Date.now() - tBazaarlink;
-    results.push({
+    return {
       id: 'bazaarlink',
       ok: blRes.ok,
       latencyMs,
@@ -1471,20 +1529,20 @@ export async function runAiConnectionTests(): Promise<{
       messageEn: blRes.ok
         ? `Connected (${blRes.modelUsed}) in ${latencyMs}ms`
         : blRes.error || 'BazaarLink AI failed',
-    });
-  } else {
-    results.push({
-      id: 'bazaarlink',
-      ok: false,
-      latencyMs: 0,
-      messageAr: 'غير مفعّل (BAZAARLINK_API_KEY اختياري غير موجود).',
-      messageEn: 'Not configured (optional BAZAARLINK_API_KEY missing).',
-    });
-  }
+    };
+  };
 
-  // 3. Test NVIDIA NIM (if configured)
-  const tNvidia = Date.now();
-  if (resolveNvidiaApiKey()) {
+  const testNvidia = async (): Promise<TestResultEntry> => {
+    const tNvidia = Date.now();
+    if (!resolveNvidiaApiKey()) {
+      return {
+        id: 'nvidia_nim',
+        ok: false,
+        latencyMs: 0,
+        messageAr: 'غير مفعّل (NVIDIA_API_KEY اختياري غير موجود).',
+        messageEn: 'Not configured (optional NVIDIA_API_KEY missing).',
+      };
+    }
     const nvRes = await callNvidiaChatCompletion({
       systemInstruction: 'Reply with OK only.',
       userPrompt: 'OK',
@@ -1492,7 +1550,7 @@ export async function runAiConnectionTests(): Promise<{
       maxTokens: 16,
     });
     const latencyMs = Date.now() - tNvidia;
-    results.push({
+    return {
       id: 'nvidia_nim',
       ok: nvRes.ok,
       latencyMs,
@@ -1502,64 +1560,75 @@ export async function runAiConnectionTests(): Promise<{
       messageEn: nvRes.ok
         ? `Connected (${nvRes.modelUsed}) in ${latencyMs}ms`
         : nvRes.error || 'NVIDIA NIM failed',
-    });
-  } else {
-    results.push({
-      id: 'nvidia_nim',
-      ok: false,
-      latencyMs: 0,
-      messageAr: 'غير مفعّل (NVIDIA_API_KEY اختياري غير موجود).',
-      messageEn: 'Not configured (optional NVIDIA_API_KEY missing).',
-    });
-  }
+    };
+  };
 
-  // 3. Test Tavily
-  const t1 = Date.now();
-  if (!resolveTavilyApiKey()) {
-    results.push({
-      id: 'tavily_search',
-      ok: false,
-      latencyMs: 0,
-      messageAr: 'غير مفعّل (TAVILY_API_KEY غير موجود في البيئة).',
-      messageEn: 'Not configured (TAVILY_API_KEY missing).',
-    });
-  } else {
+  const testTavily = async (): Promise<TestResultEntry> => {
+    const t1 = Date.now();
+    if (!resolveTavilyApiKey()) {
+      return {
+        id: 'tavily_search',
+        ok: false,
+        latencyMs: 0,
+        messageAr: 'غير مفعّل (TAVILY_API_KEY غير موجود في البيئة).',
+        messageEn: 'Not configured (TAVILY_API_KEY missing).',
+      };
+    }
     const searchRes = await searchWebWithTavily({
       query: 'Ray-Ban optical frames',
       maxResults: 1,
       includeAnswer: false,
     });
     const latencyMs = Date.now() - t1;
-    results.push({
+    return {
       id: 'tavily_search',
       ok: searchRes.ok,
       latencyMs,
       messageAr: searchRes.ok ? `متصل بنجاح — ${latencyMs}ms` : searchRes.error || 'فشل الاتصال بـ Tavily',
       messageEn: searchRes.ok ? `Connected in ${latencyMs}ms` : searchRes.error || 'Tavily failed',
-    });
-  }
+    };
+  };
 
-  // 4. Test Pexels
-  const t2 = Date.now();
-  if (!resolvePexelsApiKey()) {
-    results.push({
-      id: 'pexels_images',
-      ok: false,
-      latencyMs: 0,
-      messageAr: 'غير مفعّل (PEXELS_API_KEY غير موجود في البيئة).',
-      messageEn: 'Not configured (PEXELS_API_KEY missing).',
-    });
-  } else {
+  const testPexels = async (): Promise<TestResultEntry> => {
+    const t2 = Date.now();
+    if (!resolvePexelsApiKey()) {
+      return {
+        id: 'pexels_images',
+        ok: false,
+        latencyMs: 0,
+        messageAr: 'غير مفعّل (PEXELS_API_KEY غير موجود في البيئة).',
+        messageEn: 'Not configured (PEXELS_API_KEY missing).',
+      };
+    }
     const imgRes = await searchEyewearImagesWithPexels({ query: 'eyeglasses', perPage: 1 });
     const latencyMs = Date.now() - t2;
-    results.push({
+    return {
       id: 'pexels_images',
       ok: imgRes.ok,
       latencyMs,
       messageAr: imgRes.ok ? `متصل بنجاح — ${latencyMs}ms` : imgRes.error || 'فشل الاتصال بـ Pexels',
       messageEn: imgRes.ok ? `Connected in ${latencyMs}ms` : imgRes.error || 'Pexels failed',
-    });
-  }
+    };
+  };
+
+  const [geminiResults, groqResult, bazaarlinkResult, nvidiaResult, tavilyResult, pexelsResult] =
+    await Promise.all([
+      testGemini(),
+      testGroq(),
+      testBazaarlink(),
+      testNvidia(),
+      testTavily(),
+      testPexels(),
+    ]);
+
+  const results: TestResultEntry[] = [
+    ...geminiResults,
+    groqResult,
+    bazaarlinkResult,
+    nvidiaResult,
+    tavilyResult,
+    pexelsResult,
+  ];
 
   return {
     ok: results.some((r) => r.ok),

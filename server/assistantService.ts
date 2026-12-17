@@ -4,6 +4,7 @@ import {
   callBazaarlinkChatCompletion,
   callGroqChatCompletion,
   callNvidiaChatCompletion,
+  canonicalizeHttpUrl,
   consumeAiQuota,
   CORE_GEMINI_MODEL,
   FALLBACK_CHAT_GEMINI_MODEL,
@@ -768,6 +769,19 @@ export function shouldPreFetchTavily(latestUserText: string): boolean {
   return !hasInternalShopTarget;
 }
 
+export function hasDeepReasoningCue(latestUserText: string): boolean {
+  const clean = latestUserText.trim();
+  if (!clean) return false;
+  return (
+    /(?:تحليل|حلل|حلّل|حليلي|تقرير|مؤشرات|استراتيجية|توقعات|مقارنة|موضة|نصائح|اقترح|روشتة|وصفة|فحص|انحراف|تقييم)/.test(
+      clean,
+    ) ||
+    /\b(?:analyze|analyse|analysis|report|strategy|forecast|compare|comparison|fashion|recommend|suggest|prescription|evaluate)\b/i.test(
+      clean,
+    )
+  );
+}
+
 export function shouldUseFastLiteModel(
   latestUserText: string,
   options: { shouldSearch: boolean; attachmentsCount: number; speedMode?: 'fast' | 'balanced' },
@@ -776,12 +790,44 @@ export function shouldUseFastLiteModel(
   if (options.speedMode === 'balanced') return false;
   const clean = latestUserText.trim();
   if (!clean || clean.length > 650) return false;
-  const needsDeepReasoning =
-    /(?:تحليل|حلل|حلّل|حليلي|تقرير|مؤشرات|استراتيجية|توقعات|مقارنة|موضة|نصائح|اقترح)/.test(clean) ||
-    /\b(?:analyze|analyse|analysis|report|strategy|forecast|compare|comparison|fashion|recommend|suggest)\b/i.test(
+  return !hasDeepReasoningCue(clean);
+}
+
+export function resolveTaskThinkingLevel(
+  model: AllowedChatModel,
+  latestUserText: string,
+  options: { speedMode?: 'fast' | 'balanced'; shouldSearch?: boolean; attachmentsCount?: number } = {},
+): 'minimal' | 'low' | 'medium' {
+  if (model === FALLBACK_CHAT_GEMINI_MODEL) {
+    return 'minimal';
+  }
+  const clean = latestUserText.trim();
+  if (
+    options.speedMode === 'balanced' ||
+    (options.attachmentsCount ?? 0) > 0 ||
+    clean.length > 420 ||
+    hasDeepReasoningCue(clean)
+  ) {
+    return 'medium';
+  }
+  return 'low';
+}
+
+export function shouldUseStrictResponseSchema(
+  latestUserText: string,
+  speedMode: 'fast' | 'balanced' = 'fast',
+): boolean {
+  if (speedMode === 'balanced') return true;
+  const clean = latestUserText.trim();
+  if (!clean) return false;
+  return (
+    /(?:ضيف|أضف|اضف|سجل|سجّل|انشئ|أنشئ|عدل|عدّل|غير|غيّر|تعديل|تحديث|حدّث|سلّم|سلم|تسليم|جاهز|احفظ|موبايل|تليفون|رقم\s+العميل|قائمة\s+الأسعار|مخزون|تصليح)/.test(
       clean,
-    );
-  return !needsDeepReasoning;
+    ) ||
+    /\b(?:add|create|register|new\s+(?:customer|repair|frame|product|price)|update|edit|change|deliver|mark\s+ready|advance)\b/i.test(
+      clean,
+    )
+  );
 }
 
 export function shouldFetchImageGallery(latestUserText: string): boolean {
@@ -953,7 +999,9 @@ function extractInteractionOutputText(interaction: {
 function mergeSources(tavilyCards: WebSearchResultCard[], geminiSources: AssistantWebSource[]): AssistantWebSource[] {
   const map = new Map<string, AssistantWebSource>();
   for (const c of tavilyCards) {
-    map.set(c.url, {
+    const key = canonicalizeHttpUrl(c.url);
+    if (map.has(key)) continue;
+    map.set(key, {
       title: c.title,
       url: c.url,
       domain: c.domain,
@@ -964,14 +1012,18 @@ function mergeSources(tavilyCards: WebSearchResultCard[], geminiSources: Assista
     });
   }
   for (const s of geminiSources) {
-    if (!map.has(s.url)) {
-      map.set(s.url, s);
+    const key = canonicalizeHttpUrl(s.url);
+    if (!map.has(key)) {
+      map.set(key, s);
     }
   }
   return Array.from(map.values()).slice(0, 10);
 }
 
+export type AssistantStreamPhase = 'searching' | 'thinking' | 'tool' | 'fallback';
+
 export type AssistantStreamEvent =
+  | { type: 'status'; phase: AssistantStreamPhase; detail?: string }
   | { type: 'delta'; text: string }
   | { type: 'done'; status: number; payload: AssistantResult['json'] };
 
@@ -1068,6 +1120,7 @@ export class IncrementalReplyStreamExtractor {
 
 export interface RunAssistantDeps {
   onTextDelta?: (deltaText: string) => void;
+  onPhase?: (phase: AssistantStreamPhase, detail?: string) => void;
   aiClient?: {
     interactions: {
       create: (params: Record<string, unknown>) => Promise<{
@@ -1085,10 +1138,13 @@ export async function runAssistantStream(
   body: unknown,
   rateKey: string,
   emit: (event: AssistantStreamEvent) => void,
-  deps?: Omit<RunAssistantDeps, 'onTextDelta'>,
+  deps?: Omit<RunAssistantDeps, 'onTextDelta' | 'onPhase'>,
 ): Promise<AssistantResult> {
   const result = await runAssistant(body, rateKey, {
     ...deps,
+    onPhase: (phase, detail) => {
+      emit({ type: 'status', phase, ...(detail ? { detail } : {}) });
+    },
     onTextDelta: (text) => {
       if (text) emit({ type: 'delta', text });
     },
@@ -1153,6 +1209,12 @@ export async function runAssistant(
   const shouldPrefetchWeb = shouldSearch && shouldPreFetchTavily(latestUserText);
   const shouldImages = shouldFetchImageGallery(latestUserText);
 
+  if (shouldPrefetchWeb || shouldImages) {
+    deps?.onPhase?.('searching', shouldImages ? 'images+web' : 'tavily');
+  } else {
+    deps?.onPhase?.('thinking');
+  }
+
   const [tavilyRes, pexelsRes] = await Promise.all([
     shouldPrefetchWeb
       ? searchWebWithTavily({
@@ -1197,37 +1259,43 @@ export async function runAssistant(
 
   const inputText = buildInteractionInput(messages, memory);
 
+  const useStrictSchema = shouldUseStrictResponseSchema(latestUserText, speedMode);
+
   const runOpenAiProviderFallback = async (provider: 'groq' | 'bazaarlink' | 'nvidia') => {
     const jsonInstruction = `${systemInstruction}\n\nIMPORTANT RESPONSE FORMAT: Respond strictly with a single valid JSON object containing keys: "reply" (string), "whatsappDrafts" (array), and "suggestedActions" (array). Do not output markdown fences or prose outside the JSON.`;
     const extractor = deps?.onTextDelta ? new IncrementalReplyStreamExtractor() : null;
+    const streamDeltaHook = extractor
+      ? {
+          onDelta: (chunk: string) => {
+            const visible = extractor.push(chunk);
+            if (visible) deps?.onTextDelta?.(visible);
+          },
+        }
+      : {};
+    const maxTokens = speedMode === 'fast' ? 1100 : 2048;
     const res =
       provider === 'groq'
         ? await callGroqChatCompletion({
             systemInstruction: jsonInstruction,
             userPrompt: inputText,
             expectJson: true,
-            maxTokens: speedMode === 'fast' ? 1200 : 2048,
-            ...(extractor
-              ? {
-                  onDelta: (chunk: string) => {
-                    const visible = extractor.push(chunk);
-                    if (visible) deps?.onTextDelta?.(visible);
-                  },
-                }
-              : {}),
+            maxTokens,
+            ...streamDeltaHook,
           })
         : provider === 'bazaarlink'
           ? await callBazaarlinkChatCompletion({
               systemInstruction: jsonInstruction,
               userPrompt: inputText,
               expectJson: true,
-              maxTokens: 2048,
+              maxTokens,
+              ...streamDeltaHook,
             })
           : await callNvidiaChatCompletion({
               systemInstruction: jsonInstruction,
               userPrompt: inputText,
               expectJson: true,
-              maxTokens: 2048,
+              maxTokens,
+              ...streamDeltaHook,
             });
     if (!res.ok || !res.text) {
       return { ok: false as const, error: res.error || `${provider} fallback failed`, status: res.status };
@@ -1268,6 +1336,7 @@ export async function runAssistant(
 
   if (shouldUseGroqFastPath) {
     triedGroqFastPath = true;
+    deps?.onPhase?.('thinking', 'groq');
     const groqAttempt = await runOpenAiProviderFallback('groq');
     if (groqAttempt.ok) return groqAttempt.result;
   }
@@ -1276,16 +1345,19 @@ export async function runAssistant(
     let lastFallbackStatus: number | undefined;
     if (groqKey && !triedGroqFastPath) {
       triedGroqFastPath = true;
+      deps?.onPhase?.('thinking', 'groq');
       const grAttempt = await runOpenAiProviderFallback('groq');
       if (grAttempt.ok) return grAttempt.result;
       lastFallbackStatus = grAttempt.status;
     }
     if (bazaarlinkKey) {
+      deps?.onPhase?.('fallback', 'bazaarlink');
       const blAttempt = await runOpenAiProviderFallback('bazaarlink');
       if (blAttempt.ok) return blAttempt.result;
       lastFallbackStatus = blAttempt.status;
     }
     if (nvidiaKey) {
+      deps?.onPhase?.('fallback', 'nvidia');
       const nvAttempt = await runOpenAiProviderFallback('nvidia');
       if (nvAttempt.ok) return nvAttempt.result;
       lastFallbackStatus = nvAttempt.status;
@@ -1353,7 +1425,9 @@ export async function runAssistant(
 
   const createInteraction = async (model: AllowedChatModel, attempt: InteractionAttempt) => {
     const instructionText = attempt.useStructuredJson
-      ? systemInstruction
+      ? useStrictSchema
+        ? systemInstruction
+        : `${systemInstruction}\n\nRespond with a valid JSON object starting with "reply" first, plus "whatsappDrafts" (array) and "suggestedActions" (array). Keep "reply" concise.`
       : `${systemInstruction}\n\nRespond with a valid JSON object containing "reply", "whatsappDrafts", and "suggestedActions", or a clear direct reply if JSON cannot be formatted.`;
 
     const resolvedInput = attempt.mergeSystemIntoInput
@@ -1371,7 +1445,11 @@ export async function runAssistant(
       ...(attempt.includeGenerationConfig
         ? {
             generation_config: {
-              thinking_level: model === 'gemini-3.5-flash-lite' ? 'minimal' : 'low',
+              thinking_level: resolveTaskThinkingLevel(model, latestUserText, {
+                speedMode,
+                shouldSearch,
+                attachmentsCount: attachments.length,
+              }),
             },
           }
         : {}),
@@ -1380,7 +1458,7 @@ export async function runAssistant(
             response_format: {
               type: 'text',
               mime_type: 'application/json',
-              schema: ASSISTANT_RESPONSE_SCHEMA,
+              ...(useStrictSchema ? { schema: ASSISTANT_RESPONSE_SCHEMA } : {}),
             },
           }
         : {}),
@@ -1447,8 +1525,9 @@ export async function runAssistant(
     // Progressive degradation ladder: start with preferred search/structured mode,
     // and on any format/400/config/empty response cleanly step down without ever looping back.
     const hints = useCapabilityCache ? modelConfigHints.get(model) : undefined;
+    const needsExternalSearchTool = shouldSearch && shouldPrefetchWeb;
     const rawAttempts: InteractionAttempt[] = [
-      shouldSearch
+      needsExternalSearchTool
         ? {
             useStructuredJson: false,
             useSearchTool: !hints?.searchRejected,
@@ -1550,6 +1629,11 @@ export async function runAssistant(
   let lastErrorInfo: AiErrorInfo = { code: '', message: '', combined: '' };
   for (let i = 0; i < modelQueue.length; i++) {
     const model = modelQueue[i];
+    if (i > 0) {
+      deps?.onPhase?.('fallback', model);
+    } else if (shouldPrefetchWeb || shouldImages || triedGroqFastPath) {
+      deps?.onPhase?.('thinking', model);
+    }
     try {
       const interaction = await callModel(model);
       modelCooldownUntil.delete(model);
@@ -1598,7 +1682,7 @@ export async function runAssistant(
         continue;
       }
 
-      if (isTransientOrRateLimitError(info)) {
+      if (isTransientOrRateLimitError(info) && !isTimeoutError(info)) {
         await new Promise((resolve) => setTimeout(resolve, 450));
         try {
           const retryInteraction = await callModel(model);
@@ -1630,16 +1714,19 @@ export async function runAssistant(
   }
 
   if (groqKey && !triedGroqFastPath && !deps?.aiClient) {
+    deps?.onPhase?.('fallback', 'groq');
     const grAttempt = await runOpenAiProviderFallback('groq');
     if (grAttempt.ok) return grAttempt.result;
   }
 
   if (bazaarlinkKey) {
+    deps?.onPhase?.('fallback', 'bazaarlink');
     const blAttempt = await runOpenAiProviderFallback('bazaarlink');
     if (blAttempt.ok) return blAttempt.result;
   }
 
   if (nvidiaKey) {
+    deps?.onPhase?.('fallback', 'nvidia');
     const nvAttempt = await runOpenAiProviderFallback('nvidia');
     if (nvAttempt.ok) return nvAttempt.result;
   }
@@ -1819,7 +1906,7 @@ ${cleanShopContext ? `<SHOP INVENTORY SNAPSHOT>\n${cleanShopContext}\n</SHOP INV
             ? {
                 store: false,
                 generation_config: {
-                  thinking_level: model === 'gemini-3.5-flash-lite' ? 'minimal' : 'low',
+                  thinking_level: model === 'gemini-3.5-flash-lite' ? 'minimal' : 'medium',
                 },
               }
             : {}),
@@ -2415,8 +2502,8 @@ export async function synthesizeAssistantSpeech(
 
   const audioAi = getV1BetaAiClient(apiKey);
 
-  try {
-    const interaction = await audioAi.interactions.create({
+  const runUnaryTtsOnce = async () => {
+    const interaction = (await audioAi.interactions.create({
       model: TTS_GEMINI_MODEL,
       input: cleanText,
       response_format: { type: 'audio' },
@@ -2424,8 +2511,22 @@ export async function synthesizeAssistantSpeech(
         speech_config: [{ voice }],
       },
       store: false,
-    });
-    const audio = interaction.output_audio;
+    })) as {
+      output_audio?: { data?: string; mime_type?: string };
+      outputs?: Array<{ type?: string; data?: string; mime_type?: string }>;
+    };
+    return (
+      interaction.output_audio ||
+      interaction.outputs?.find((o) => o?.type === 'audio' && Boolean(o?.data))
+    );
+  };
+
+  try {
+    let audio = await runUnaryTtsOnce();
+    if (!audio?.data) {
+      await new Promise((r) => setTimeout(r, 300));
+      audio = await runUnaryTtsOnce();
+    }
     if (!audio?.data) {
       return { status: 502, json: { ok: false, error: 'تعذر توليد الصوت حالياً.' } };
     }
@@ -2440,7 +2541,30 @@ export async function synthesizeAssistantSpeech(
       },
     };
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
+    let finalErr = err;
+    const firstMsg = err instanceof Error ? err.message : String(err);
+    const firstQuota = /429|quota|RESOURCE_EXHAUSTED|Rate limit/i.test(firstMsg);
+    if (!firstQuota && !isInvalidKeyError(firstMsg)) {
+      try {
+        await new Promise((r) => setTimeout(r, 350));
+        const retryAudio = await runUnaryTtsOnce();
+        if (retryAudio?.data) {
+          const mimeType = retryAudio.mime_type || 'audio/wav';
+          setCachedTtsEntry(cacheKey, retryAudio.data, mimeType);
+          return {
+            status: 200,
+            json: {
+              ok: true,
+              audioBase64: retryAudio.data,
+              mimeType,
+            },
+          };
+        }
+      } catch (retryErr) {
+        finalErr = retryErr;
+      }
+    }
+    const message = finalErr instanceof Error ? finalErr.message : String(finalErr);
     recordAiEvent('error', 'live', `TTS failed: ${message}`);
     const quota = /429|quota|RESOURCE_EXHAUSTED|Rate limit/i.test(message);
     return {

@@ -72,6 +72,7 @@ import {
 import { HandsFreeLiveVoiceClient } from '../utils/handsFreeVoiceClient';
 import { LiveVoiceAudioSession } from '../utils/liveAudioClient';
 import {
+  AudioAutoplayBlockedError,
   cleanTextForSpeech,
   extractSpeakableSentencePrefix,
   splitSpeechChunks,
@@ -335,6 +336,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [streamingReply, setStreamingReply] = useState('');
+  const [streamPhase, setStreamPhase] = useState<'searching' | 'thinking' | 'tool' | 'fallback' | null>(null);
   const [error, setError] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [attachedImage, setAttachedImage] = useState<{
@@ -349,6 +351,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
   const [transcribing, setTranscribing] = useState(false);
   const [speakingMsgKey, setSpeakingMsgKey] = useState<string | null>(null);
   const [loadingSpeechMsgKey, setLoadingSpeechMsgKey] = useState<string | null>(null);
+  const [blockedSpeech, setBlockedSpeech] = useState<{ msgKey: string; text: string } | null>(null);
 
   // Live Voice (gemini-4-live WebSocket + serverless hands-free fallback) state
   const [liveState, setLiveState] = useState<LiveConnectionState>('idle');
@@ -356,6 +359,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
   const [liveMuted, setLiveMuted] = useState(false);
   const [liveMicLevel, setLiveMicLevel] = useState(0);
   const [liveSpeechDetected, setLiveSpeechDetected] = useState(false);
+  const [liveSpeakerBlocked, setLiveSpeakerBlocked] = useState(false);
   const [liveInputText, setLiveInputText] = useState('');
   const [liveOutputText, setLiveOutputText] = useState('');
   const [liveRecentTurns, setLiveRecentTurns] = useState<LiveTranscriptItem[]>([]);
@@ -379,6 +383,8 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const sendingLockRef = useRef(false);
+  const requestGenRef = useRef(0);
+  const contextCacheRef = useRef<{ sig: string; text: string } | null>(null);
   const lastFailedQueryRef = useRef<{ raw: string; opts: { fromVoice?: boolean } } | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
   const fabRef = useRef<HTMLButtonElement | null>(null);
@@ -394,6 +400,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
   const recordTimerRef = useRef<number | null>(null);
   const recordCancelledRef = useRef(false);
   const speechControllerRef = useRef<StreamingSpeechController | null>(null);
+  const liveTurnSpeechRef = useRef<StreamingSpeechController | null>(null);
   const cachedIdTokenRef = useRef<{ token: string; expiresAtMs: number; uid: string } | null>(null);
 
   // Live Voice refs
@@ -621,6 +628,9 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
       speechControllerRef.current.stop();
       speechControllerRef.current = null;
     }
+    if (liveTurnSpeechRef.current) {
+      liveTurnSpeechRef.current.clearPlayback();
+    }
     setSpeakingMsgKey(null);
     setLoadingSpeechMsgKey(null);
   };
@@ -670,10 +680,15 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
     setLiveMicLevel(0);
     setLiveSpeechDetected(false);
     if (resetState) {
+      if (liveTurnSpeechRef.current) {
+        liveTurnSpeechRef.current.stop();
+        liveTurnSpeechRef.current = null;
+      }
       liveModeRef.current = 'websocket';
       setLiveMode('websocket');
       setLiveState('idle');
       setLiveMuted(false);
+      setLiveSpeakerBlocked(false);
       setLiveInputText('');
       setLiveOutputText('');
       setLiveError('');
@@ -1280,12 +1295,21 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
   const speakLiveTurnReply = useCallback(async (text: string) => {
     const cleanText = cleanTextForSpeech(text);
     if (!cleanText || liveManualCloseRef.current) return;
-    stopActiveSpeech();
+    if (speechControllerRef.current && speechControllerRef.current !== liveTurnSpeechRef.current) {
+      speechControllerRef.current.stop();
+      speechControllerRef.current = null;
+    }
     setLiveState('speaking');
     setLiveOutputText(cleanText.slice(0, 220));
 
-    const ctrl = new StreamingSpeechController();
-    ctrl.warmup();
+    let ctrl = liveTurnSpeechRef.current;
+    if (!ctrl) {
+      ctrl = new StreamingSpeechController();
+      ctrl.warmup();
+      liveTurnSpeechRef.current = ctrl;
+    } else {
+      ctrl.clearPlayback();
+    }
     speechControllerRef.current = ctrl;
     const chunks = splitSpeechChunks(cleanText, {
       firstChunkMaxChars: 65,
@@ -1299,8 +1323,16 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
           getAuthHeaders: getTtsAuthHeaders,
           voiceName: liveDataRef.current.prefs.voiceName,
           allowBrowserFallback: true,
+          onAudioStart: () => {
+            if (!liveManualCloseRef.current) {
+              setLiveSpeakerBlocked(false);
+            }
+          },
           onError: (err) => {
             if (!liveManualCloseRef.current) {
+              if (err instanceof AudioAutoplayBlockedError || /autoplay|notallowed|منع تشغيل/i.test(err.message)) {
+                setLiveSpeakerBlocked(true);
+              }
               setLiveError(err.message || 'تعذر تشغيل الرد الصوتي.');
             }
           },
@@ -1363,7 +1395,11 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
             const res = await fetch('/api/assistant/transcribe', {
               method: 'POST',
               headers,
-              body: JSON.stringify({ audioBase64, mimeType }),
+              body: JSON.stringify({
+                audioBase64,
+                mimeType,
+                language: liveDataRef.current.prefs.language,
+              }),
             });
             const data = (await res.json().catch(() => null)) as {
               ok?: boolean;
@@ -1374,14 +1410,18 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
             if (liveManualCloseRef.current) return;
 
             if (!res.ok || !data?.ok) {
-              if (res.status === 503 || res.status === 401 || res.status === 403) {
-                setLiveError(data?.error || 'تعذر تحويل الصوت لنص على الخادم.');
-              }
+              setLiveError(
+                data?.error ||
+                  (res.status === 422
+                    ? 'لم أسمع الكلام بوضوح — اقترب من المايك وتحدث مجدداً.'
+                    : 'تعذر تحويل الصوت لنص على الخادم.'),
+              );
               return;
             }
 
             const transcript = (data.transcript || '').trim();
             if (!transcript) {
+              setLiveError('لم أسمع الكلام بوضوح — حاول مرة أخرى.');
               return;
             }
 
@@ -1514,6 +1554,12 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
             return playing ? 'speaking' : 'listening';
           });
         };
+        audioSession.onPlaybackError = (err) => {
+          if (!liveManualCloseRef.current) {
+            setLiveSpeakerBlocked(true);
+            setLiveError(err.message || 'المتصفح حظر الصوت التلقائي — اضغط تفعيل السماعة.');
+          }
+        };
         await audioSession.startCapture();
         if (liveManualCloseRef.current) {
           audioSession.stop();
@@ -1533,6 +1579,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
             const msg = JSON.parse(String(evt.data || '{}')) as {
               type?: string;
               data?: string;
+              mimeType?: string;
               text?: string;
               finished?: boolean;
               status?: string;
@@ -1549,7 +1596,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
               setLiveState('listening');
               setLiveError('');
             } else if (msg.type === 'audio' && msg.data) {
-              liveAudioSessionRef.current?.enqueueOutputPcm24k(msg.data);
+              liveAudioSessionRef.current?.enqueueOutputPcm24k(msg.data, msg.mimeType);
             } else if (msg.type === 'interrupted') {
               liveAudioSessionRef.current?.interruptPlayback();
               const partialOut = liveOutputAccRef.current.trim();
@@ -1713,6 +1760,11 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
     const session = new LiveVoiceAudioSession();
     session.warmupOutput();
     prewarmedLiveAudioRef.current = session;
+    if (!liveTurnSpeechRef.current) {
+      liveTurnSpeechRef.current = new StreamingSpeechController();
+    }
+    liveTurnSpeechRef.current.warmup();
+    setLiveSpeakerBlocked(false);
     setError('');
     setActiveTab('chat');
     liveManualCloseRef.current = false;
@@ -1752,6 +1804,22 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
     handsFreeClientRef.current?.commitCurrentTurn();
   };
 
+  const unlockLiveSpeaker = async () => {
+    let unlocked = false;
+    if (liveAudioSessionRef.current) {
+      unlocked = await liveAudioSessionRef.current.resumeOutput();
+    }
+    if (liveTurnSpeechRef.current) {
+      liveTurnSpeechRef.current.warmup();
+      if (liveTurnSpeechRef.current.isAudioUnlocked()) unlocked = true;
+    }
+    if (unlocked || liveModeRef.current === 'turn_based') {
+      setLiveSpeakerBlocked(false);
+      setLiveError('');
+      onToast('تم تفعيل سماعة الصوت بنجاح');
+    }
+  };
+
   const speakAssistantReply = async (msgKey: string, text: string) => {
     const cleanText = cleanTextForSpeech(text);
     if (!cleanText) return;
@@ -1760,6 +1828,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
       return;
     }
     stopActiveSpeech();
+    setBlockedSpeech(null);
     setLoadingSpeechMsgKey(msgKey);
     const ctrl = new StreamingSpeechController();
     ctrl.warmup();
@@ -1784,7 +1853,11 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
           },
           onError: (err) => {
             encounteredError = true;
-            onToast(err.message || 'تعذر تشغيل الرد الصوتي.');
+            if (err instanceof AudioAutoplayBlockedError || /autoplay|notallowed|منع تشغيل/i.test(err.message)) {
+              setBlockedSpeech({ msgKey, text });
+            } else {
+              onToast(err.message || 'تعذر تشغيل الرد الصوتي.');
+            }
           },
         });
       }
@@ -1801,12 +1874,27 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
     }
   };
 
+  const cancelActiveRequest = useCallback(() => {
+    requestGenRef.current += 1;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    sendingLockRef.current = false;
+    setLoading(false);
+    setStreamingReply('');
+    setStreamPhase(null);
+  }, []);
+
   const send = async (
     raw: string,
     opts: { fromVoice?: boolean; isRetry?: boolean; skipAutoSpeak?: boolean } = {},
   ): Promise<string | null> => {
     const text = raw.trim();
-    if ((!text && !attachedImage) || loading || sendingLockRef.current) return null;
+    if (!text && !attachedImage) return null;
+
+    // Supersede any slower in-flight request immediately instead of blocking the user
+    abortRef.current?.abort();
+    abortRef.current = null;
+    const gen = ++requestGenRef.current;
 
     // If Live Voice WebSocket is open and there's no image attachment, inject text straight into Live session too
     if (liveState !== 'idle' && liveWsRef.current?.readyState === WebSocket.OPEN && !attachedImage) {
@@ -1827,6 +1915,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
 
     sendingLockRef.current = true;
     stopActiveSpeech();
+    setBlockedSpeech(null);
     const displayText = text || 'تحليل الصورة المرفقة';
     const userMessage: PersistedChatMessage = {
       id: createAssistantMessageId(),
@@ -1857,6 +1946,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
     setInput('');
     setError('');
     setStreamingReply('');
+    setStreamPhase(null);
     lastFailedQueryRef.current = null;
 
     // Zero-latency client fast path for pure navigation or unambiguous local lookups
@@ -1916,6 +2006,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
     }
 
     setLoading(true);
+    setStreamPhase('thinking');
 
     const controller = new AbortController();
     abortRef.current = controller;
@@ -1940,7 +2031,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
     let uiFlushRafId: number | null = null;
     const flushPendingUiText = () => {
       uiFlushRafId = null;
-      if (!pendingUiStreamText) return;
+      if (!pendingUiStreamText || gen !== requestGenRef.current) return;
       const chunkToFlush = pendingUiStreamText;
       pendingUiStreamText = '';
       setStreamingReply((prev) => prev + chunkToFlush);
@@ -1959,18 +2050,26 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
         Accept: 'text/event-stream, application/json',
       };
       const idToken = await getFastIdToken();
+      if (gen !== requestGenRef.current) return null;
       if (idToken) headers.Authorization = `Bearer ${idToken}`;
 
-      const context = buildAssistantContext(shopName, customers, repairs, {
-        priceItems,
-        variants,
-        movements,
-        lowStockAlerts,
-        orderFeedbacks,
-        lensInventory,
-        query: text,
-        speedMode: prefs.speedMode ?? 'fast',
-      });
+      const ctxSig = `${shopName}|${customers.length}:${customers[0]?.id || ''}|${repairs.length}:${repairs[0]?.id || ''}|${variants.length}|${movements.length}|${priceItems.length}|${prefs.speedMode ?? 'fast'}|${text}`;
+      let context = '';
+      if (contextCacheRef.current?.sig === ctxSig) {
+        context = contextCacheRef.current.text;
+      } else {
+        context = buildAssistantContext(shopName, customers, repairs, {
+          priceItems,
+          variants,
+          movements,
+          lowStockAlerts,
+          orderFeedbacks,
+          lensInventory,
+          query: text,
+          speedMode: prefs.speedMode ?? 'fast',
+        });
+        contextCacheRef.current = { sig: ctxSig, text: context };
+      }
 
       const res = await fetch('/api/assistant/chat', {
         method: 'POST',
@@ -2021,11 +2120,14 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
           try {
             const evt = JSON.parse(dataLine) as {
               type?: string;
+              phase?: 'searching' | 'thinking' | 'tool' | 'fallback';
               text?: string;
               status?: number;
               payload?: ChatResponsePayload;
             };
-            if (evt.type === 'delta' && evt.text) {
+            if (evt.type === 'status' && evt.phase && gen === requestGenRef.current) {
+              setStreamPhase(evt.phase);
+            } else if (evt.type === 'delta' && evt.text) {
               pendingUiStreamText += evt.text;
               if (uiFlushRafId === null) {
                 if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
@@ -2051,7 +2153,11 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
                       }
                     },
                     onError: (err) => {
-                      onToast(err.message || 'تعذر تشغيل الرد الصوتي.');
+                      if (err instanceof AudioAutoplayBlockedError || /autoplay|notallowed|منع تشغيل/i.test(err.message)) {
+                        setBlockedSpeech({ msgKey: msgSpeechKey, text: data?.reply || streamTextAcc });
+                      } else {
+                        onToast(err.message || 'تعذر تشغيل الرد الصوتي.');
+                      }
                     },
                   });
                   extracted = extractSpeakableSentencePrefix(streamTextAcc, speechFlushedUpTo);
@@ -2088,6 +2194,8 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
         data = (await res.json().catch(() => null)) as ChatResponsePayload | null;
       }
 
+      if (gen !== requestGenRef.current) return null;
+
       if (!res.ok || effectiveStatus >= 400 || !data?.ok || !data.reply) {
         const fallbackErr =
           effectiveStatus === 504
@@ -2123,6 +2231,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
 
       cancelUiFlush();
       setStreamingReply('');
+      setStreamPhase(null);
       updateActiveThread((prev) => ({
         ...prev,
         messages: [...prev.messages, assistantMessage],
@@ -2139,7 +2248,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
         }
       }
 
-      if (wantsAutoSpeak) {
+      if (wantsAutoSpeak && gen === requestGenRef.current) {
         if (earlySpeechCtrl && earlySpeechSegmentCount > 0 && speechControllerRef.current === earlySpeechCtrl) {
           const remainingTail = data.reply.slice(speechFlushedUpTo);
           for (const tailChunk of splitSpeechChunks(remainingTail, {
@@ -2157,7 +2266,11 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
                 }
               },
               onError: (err) => {
-                onToast(err.message || 'تعذر تشغيل الرد الصوتي.');
+                if (err instanceof AudioAutoplayBlockedError || /autoplay|notallowed|منع تشغيل/i.test(err.message)) {
+                  setBlockedSpeech({ msgKey: msgSpeechKey, text: data?.reply || '' });
+                } else {
+                  onToast(err.message || 'تعذر تشغيل الرد الصوتي.');
+                }
               },
             });
           }
@@ -2183,7 +2296,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
         }
         earlySpeechCtrl = null;
       }
-      if ((err as Error).name === 'AbortError') return null;
+      if ((err as Error).name === 'AbortError' || gen !== requestGenRef.current) return null;
       if (text) {
         lastFailedQueryRef.current = { raw: text, opts: { fromVoice: opts.fromVoice } };
       }
@@ -2191,9 +2304,12 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
       return null;
     } finally {
       cancelUiFlush();
-      sendingLockRef.current = false;
-      setStreamingReply('');
-      setLoading(false);
+      if (gen === requestGenRef.current) {
+        sendingLockRef.current = false;
+        setStreamingReply('');
+        setStreamPhase(null);
+        setLoading(false);
+      }
     }
   };
   sendRef.current = send;
@@ -2233,7 +2349,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
       const res = await fetch('/api/assistant/transcribe', {
         method: 'POST',
         headers,
-        body: JSON.stringify({ audioBase64, mimeType }),
+        body: JSON.stringify({ audioBase64, mimeType, language: prefs.language }),
       });
       const data = (await res.json().catch(() => null)) as {
         ok?: boolean;
@@ -2699,6 +2815,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
               muted={liveMuted}
               micLevel={liveMicLevel}
               speechDetected={liveSpeechDetected}
+              speakerBlocked={liveSpeakerBlocked}
               liveInputText={liveInputText}
               liveOutputText={liveOutputText}
               recentTurns={liveRecentTurns}
@@ -2706,6 +2823,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
               onToggleMute={toggleLiveMute}
               onInterrupt={interruptLiveVoice}
               onCommitTurn={commitHandsFreeTurn}
+              onUnlockSpeaker={() => void unlockLiveSpeaker()}
               onReconnect={() => void connectLiveSession(true)}
               onEndCall={endLiveVoice}
             />
@@ -3236,7 +3354,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
                         </div>
                       ) : (
                         <div
-                          className="lg-tile rounded-2xl border border-slate-200 dark:border-slate-700 px-3.5 py-2.5 flex items-center gap-2 text-xs font-semibold text-[#8f6c1e] dark:text-[#e8cf8b]"
+                          className="lg-phase-pill rounded-2xl px-3.5 py-2.5 flex items-center gap-2.5 text-xs font-semibold text-[#8f6c1e] dark:text-[#e8cf8b]"
                           aria-label="جاري التنفيذ"
                         >
                           <span className="flex gap-1">
@@ -3248,9 +3366,47 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
                               />
                             ))}
                           </span>
-                          <span>جاري التحليل والتنفيذ...</span>
+                          <span>
+                            {streamPhase === 'searching'
+                              ? 'جاري البحث على الإنترنت...'
+                              : streamPhase === 'fallback'
+                                ? 'جاري التحويل لنموذج بديل...'
+                                : streamPhase === 'tool'
+                                  ? 'جاري تنفيذ الأداة...'
+                                  : 'جاري التفكير والتحليل...'}
+                          </span>
                         </div>
                       )}
+                      <button
+                        type="button"
+                        onClick={cancelActiveRequest}
+                        aria-label="إيقاف الرد الحالي"
+                        className="px-2.5 py-1 rounded-full border border-slate-200 dark:border-slate-700 bg-white/85 dark:bg-slate-800/85 text-[11px] font-bold text-slate-700 dark:text-slate-200 hover:border-rose-400 hover:text-rose-600 dark:hover:text-rose-300 inline-flex items-center gap-1 cursor-pointer transition-colors"
+                      >
+                        <Square className="w-2.5 h-2.5 fill-current" />
+                        <span>إيقاف</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {blockedSpeech && (
+                    <div
+                      className="rounded-xl border border-[#c9a24b]/60 bg-[#f9f3e3]/90 dark:bg-[#262013]/90 px-3 py-2 flex items-center justify-between gap-2 text-xs font-semibold text-[#8f6c1e] dark:text-[#e8cf8b]"
+                      dir="auto"
+                    >
+                      <span>المتصفح منع التشغيل التلقائي — اضغط للاستماع للرد</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const pending = blockedSpeech;
+                          setBlockedSpeech(null);
+                          if (pending) void speakAssistantReply(pending.msgKey, pending.text);
+                        }}
+                        className="shrink-0 px-2.5 py-1 rounded-full bg-[#c9a24b] hover:bg-[#b58f38] text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Volume2 className="w-3.5 h-3.5" />
+                        <span>تشغيل الصوت</span>
+                      </button>
                     </div>
                   )}
 
@@ -3391,7 +3547,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
 
                       <button
                         type="button"
-                        disabled={loading || transcribing}
+                        disabled={transcribing}
                         onClick={() => void startVoiceRecording()}
                         aria-label="تسجيل رسالة صوتية"
                         title="تسجيل رسالة صوتية سريعة"
@@ -3404,14 +3560,26 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
                         )}
                       </button>
 
-                      <button
-                        type="submit"
-                        disabled={loading || transcribing || (!input.trim() && !attachedImage)}
-                        aria-label="إرسال"
-                        className="lg-gold-glass w-10 h-10 rounded-full bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white grid place-items-center shrink-0 disabled:opacity-50 cursor-pointer"
-                      >
-                        <Send className="w-4 h-4 -scale-x-100" />
-                      </button>
+                      {loading && !input.trim() && !attachedImage ? (
+                        <button
+                          type="button"
+                          onClick={cancelActiveRequest}
+                          aria-label="إيقاف"
+                          title="إيقاف الرد الحالي"
+                          className="w-10 h-10 rounded-full bg-rose-600 hover:bg-rose-700 text-white grid place-items-center shrink-0 cursor-pointer shadow-xs transition-colors"
+                        >
+                          <Square className="w-4 h-4 fill-current" />
+                        </button>
+                      ) : (
+                        <button
+                          type="submit"
+                          disabled={transcribing || (!input.trim() && !attachedImage)}
+                          aria-label="إرسال"
+                          className="lg-gold-glass w-10 h-10 rounded-full bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white grid place-items-center shrink-0 disabled:opacity-50 cursor-pointer"
+                        >
+                          <Send className="w-4 h-4 -scale-x-100" />
+                        </button>
+                      )}
                     </>
                   )}
                 </form>
