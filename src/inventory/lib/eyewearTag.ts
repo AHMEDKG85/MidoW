@@ -237,6 +237,12 @@ export const EYEWEAR_TAG_THEME_LIST: EyewearTagThemeSpec[] = [
   EYEWEAR_TAG_THEMES.ivory_editorial,
 ];
 
+/** Uniform tagline printed on the back face of every MIDO OPTICS eyewear tag. */
+export const EYEWEAR_TAG_TAGLINE_LINES: readonly [string, string] = [
+  'If you want to stand out,',
+  'talk to a professional',
+];
+
 export interface EyewearTagConfig {
   themeId: EyewearTagThemeId;
   orientation: EyewearTagOrientation;
@@ -464,8 +470,8 @@ export function getMaxDrawableQrSizeMm(
   dims: Pick<EyewearTagDimensions, 'frontWidthMm' | 'frontHeightMm'>,
   showModelName = false
 ): number {
-  const maxByWidth = dims.frontWidthMm - 1.8;
-  const maxByHeight = dims.frontHeightMm - (showModelName ? 10.6 : 9.8);
+  const maxByWidth = dims.frontWidthMm - 0.4;
+  const maxByHeight = dims.frontHeightMm - (showModelName ? 10.6 : 9.6);
   return Math.round(Math.max(2, Math.min(maxByWidth, maxByHeight)) * 100) / 100;
 }
 
@@ -592,6 +598,14 @@ export function formatTagPrice(price: number): string {
     maximumFractionDigits: hasDecimals ? 2 : 0,
   });
   return `${numStr} EGP`;
+}
+
+/** Splits a formatted price like "450 EGP" into distinct amount and currency parts for refined badge typography. */
+export function splitPriceParts(priceFormatted: string): { amount: string; currency: string } {
+  const clean = String(priceFormatted || '').trim();
+  const match = clean.match(/^([0-9.,]+)\s*(.*)$/);
+  if (!match) return { amount: clean, currency: '' };
+  return { amount: match[1], currency: match[2].trim() };
 }
 
 function sanitizeCodeToken(raw: string): string {

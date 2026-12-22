@@ -2,11 +2,13 @@ import React, { useMemo } from 'react';
 import {
   DEFAULT_TAG_CONFIG,
   deriveTagDimensions,
+  EYEWEAR_TAG_TAGLINE_LINES,
   EyewearTagConfig,
   EyewearTagRecord,
   getEyewearTagTheme,
   getMaxDrawableQrSizeMm,
   normalizeEyewearTagConfig,
+  splitPriceParts,
 } from '../lib/eyewearTag';
 import { renderQrPayloadDataUrl } from '../lib/eyewearTagPdf';
 
@@ -76,14 +78,14 @@ export const EyewearTagPreview: React.FC<EyewearTagPreviewProps> = ({
   const viewBox =
     mode === 'front'
       ? showDimensions
-        ? `-6 -4.5 ${fW + 12} ${fH + 9.5}`
+        ? `-7.8 -5.8 ${fW + 13.5} ${fH + 12.2}`
         : `0 0 ${fW} ${fH}`
       : mode === 'back'
       ? showDimensions
-        ? `-6 -4.5 ${fW + 12} ${fH + 9}`
+        ? `-7.8 -5.8 ${fW + 13.5} ${fH + 11.4}`
         : `0 0 ${fW} ${fH}`
       : showDimensions
-      ? `-10.5 -4.5 ${fW + 21} ${totalH + 9.5}`
+      ? `-10.8 -5.8 ${fW + 22.8} ${totalH + 12.2}`
       : `0 0 ${fW} ${totalH}`;
 
   const cornerMarks = (
@@ -124,39 +126,112 @@ export const EyewearTagPreview: React.FC<EyewearTagPreviewProps> = ({
     const drawQrSize = Math.min(qrSize, maxDrawableQr);
     const isOversizedQr = drawQrSize > fH - 13;
     const qrX = (fW - drawQrSize) / 2;
-    const qrY = Math.max(isOversizedQr ? 0.95 : 1.2, Math.min(2.0, (fH - drawQrSize) * 0.095));
-    const bracketPad = qrX < 1.1 ? Math.max(0.12, Math.min(0.28, qrX - 0.72)) : 0.35;
-    const infoStartY = qrY + drawQrSize + (isOversizedQr ? 0.65 : 0.85);
-    const infoEndY = fH - (isOversizedQr ? 0.9 : 1.15);
+    const isEdgeToEdgeQr = qrX < 1.15;
+    const inkBlack = '#111827';
+    const frameInset = isEdgeToEdgeQr ? 0.16 : 0.5;
+    const frameStroke = isEdgeToEdgeQr ? 0.18 : 0.28;
+    const frameRadius = isEdgeToEdgeQr ? 0.35 : 0.55;
+    const qrY = isEdgeToEdgeQr
+      ? Math.max(0.32, Math.min(0.65, (fH - drawQrSize) * 0.045))
+      : Math.max(isOversizedQr ? 0.95 : 1.25, Math.min(2.05, (fH - drawQrSize) * 0.095));
+    const bracketPad = 0.32;
+    const dividerY = qrY + drawQrSize + (isEdgeToEdgeQr ? 0.3 : 0.68);
+    const infoStartY = dividerY + (isEdgeToEdgeQr ? 0.3 : 0.35);
+    const infoEndY = fH - (isOversizedQr ? 0.78 : 1.08);
     const infoSpan = Math.max(6.5, infoEndY - infoStartY);
-    const brandY = infoStartY + infoSpan * (hasModel ? 0.11 : 0.11);
-    const modelY = infoStartY + infoSpan * 0.28;
-    const colorY = infoStartY + infoSpan * (hasModel ? 0.44 : 0.32);
-    const priceY = infoStartY + infoSpan * (hasModel ? 0.65 : 0.58);
-    const codeY = infoStartY + infoSpan * (showSubSku ? 0.83 : 0.86);
-    const subSkuY = infoStartY + infoSpan * 0.97;
-    const priceBoxH = Math.max(2.3, Math.min(isOversizedQr ? 3.2 : 4.0, infoSpan * 0.24));
-    const priceBoxW = fW - 3.2;
+    const brandY = infoStartY + infoSpan * (hasModel ? 0.11 : 0.122);
+    const modelY = infoStartY + infoSpan * 0.275;
+    const colorY = infoStartY + infoSpan * (hasModel ? 0.43 : 0.308);
+    const priceY = infoStartY + infoSpan * (hasModel ? 0.65 : 0.568);
+    const codeY = infoStartY + infoSpan * (showSubSku ? 0.825 : 0.855);
+    const subSkuY = infoStartY + infoSpan * 0.948;
+    const priceBoxH = Math.max(2.6, Math.min(isOversizedQr ? 3.35 : 4.15, infoSpan * 0.275));
+    const priceBoxW = fW - 2.6;
+    const { amount: priceAmount, currency: priceCurrency } = splitPriceParts(tag.priceFormatted);
+    const priceGradId = `price-grad-${tag.variantId}-${theme.id}-${mode}`;
+    const badgeMap: Record<
+      typeof theme.id,
+      {
+        gradTop: string;
+        gradBottom: string;
+        outerStroke: string;
+        innerStroke: string;
+        accent: string;
+        amountColor: string;
+        currencyColor: string;
+        radiusMm: number;
+        ornament: 'diamond' | 'dot';
+      }
+    > = {
+      classic_gold: {
+        gradTop: '#FFFDF5',
+        gradBottom: '#F5E3B3',
+        outerStroke: '#B88F32',
+        innerStroke: '#DFC075',
+        accent: '#C9A24B',
+        amountColor: '#0F172A',
+        currencyColor: '#8B651E',
+        radiusMm: 0.72,
+        ornament: 'diamond',
+      },
+      modern_navy: {
+        gradTop: '#1A3152',
+        gradBottom: '#0D1A2D',
+        outerStroke: '#0F1E33',
+        innerStroke: '#D4AF5A',
+        accent: '#E5C36D',
+        amountColor: '#FFFFFF',
+        currencyColor: '#E5C36D',
+        radiusMm: priceBoxH * 0.48,
+        ornament: 'dot',
+      },
+      minimal_black: {
+        gradTop: '#242C3A',
+        gradBottom: '#0B0F17',
+        outerStroke: '#111827',
+        innerStroke: '#E2C275',
+        accent: '#E2C275',
+        amountColor: '#FFFFFF',
+        currencyColor: '#F3DC9B',
+        radiusMm: priceBoxH * 0.48,
+        ornament: 'diamond',
+      },
+      sky_pearl: {
+        gradTop: '#F0F9FF',
+        gradBottom: '#BAE6FD',
+        outerStroke: '#0284C7',
+        innerStroke: '#FFFFFF',
+        accent: '#0284C7',
+        amountColor: '#0C4A6E',
+        currencyColor: '#0369A1',
+        radiusMm: priceBoxH * 0.46,
+        ornament: 'dot',
+      },
+      ivory_editorial: {
+        gradTop: '#FFFDF8',
+        gradBottom: '#EFE0BA',
+        outerStroke: '#A67C2E',
+        innerStroke: '#D6B772',
+        accent: '#A67C2E',
+        amountColor: '#3B2809',
+        currencyColor: '#8B651E',
+        radiusMm: 0.45,
+        ornament: 'diamond',
+      },
+    };
+    const b = badgeMap[theme.id];
+    const px = (fW - priceBoxW) / 2;
+    const py = priceY - priceBoxH / 2;
 
     return (
       <g>
         <rect
-          x={0.35}
-          y={0.35}
-          width={fW - 0.7}
-          height={fH - 0.7}
+          x={0.16}
+          y={0.16}
+          width={fW - 0.32}
+          height={fH - 0.32}
           rx={0.55}
           fill={theme.frontBg}
-        />
-        <rect
-          x={0.55}
-          y={0.55}
-          width={fW - 1.1}
-          height={fH - 1.1}
-          rx={0.45}
-          fill="none"
-          stroke={theme.frontBorderOuter}
-          strokeWidth={0.22}
         />
 
         {qrDataUrl ? (
@@ -180,34 +255,37 @@ export const EyewearTagPreview: React.FC<EyewearTagPreviewProps> = ({
           />
         )}
 
-        {cornerMarks(
-          qrX - bracketPad,
-          qrY - bracketPad,
-          drawQrSize + bracketPad * 2,
-          drawQrSize + bracketPad * 2,
-          1.25 * s,
-          theme.qrCornerColor,
-          0.18
-        )}
+        {!isEdgeToEdgeQr &&
+          cornerMarks(
+            qrX - bracketPad,
+            qrY - bracketPad,
+            drawQrSize + bracketPad * 2,
+            drawQrSize + bracketPad * 2,
+            1.25 * s,
+            inkBlack,
+            0.2
+          )}
 
-        <rect
-          x={0.55}
-          y={0.55}
-          width={fW - 1.1}
-          height={fH - 1.1}
-          rx={0.45}
-          fill="none"
-          stroke={theme.frontBorderOuter}
-          strokeWidth={0.22}
+        {/* Full-width crisp black divider splitting QR box (top) and Info box (bottom) */}
+        <line
+          x1={frameInset}
+          y1={dividerY}
+          x2={fW - frameInset}
+          y2={dividerY}
+          stroke={inkBlack}
+          strokeWidth={isEdgeToEdgeQr ? 0.18 : 0.24}
         />
 
-        <line
-          x1={2.1}
-          y1={infoStartY - 0.35}
-          x2={fW - 2.1}
-          y2={infoStartY - 0.35}
-          stroke={theme.frontBorderInner}
-          strokeWidth={0.15}
+        {/* Crisp outer black frame enclosing BOTH QR and info boxes */}
+        <rect
+          x={frameInset}
+          y={frameInset}
+          width={fW - frameInset * 2}
+          height={fH - frameInset * 2}
+          rx={frameRadius}
+          fill="none"
+          stroke={inkBlack}
+          strokeWidth={frameStroke}
         />
 
         <g fontFamily="Cairo, Segoe UI, Arial, sans-serif" textAnchor="middle">
@@ -215,7 +293,7 @@ export const EyewearTagPreview: React.FC<EyewearTagPreviewProps> = ({
             x={fW / 2}
             y={brandY}
             dominantBaseline="middle"
-            fontSize={Math.min(2.3, 1.9 * s)}
+            fontSize={Math.min(2.25, 1.9 * s)}
             fontWeight="800"
             fill={theme.brandColor}
             lengthAdjust="spacingAndGlyphs"
@@ -231,7 +309,7 @@ export const EyewearTagPreview: React.FC<EyewearTagPreviewProps> = ({
               dominantBaseline="middle"
               fontSize={Math.min(1.65, 1.35 * s)}
               fontWeight="700"
-              fill={theme.modelColor}
+              fill={inkBlack}
             >
               {tag.modelName}
             </text>
@@ -241,63 +319,74 @@ export const EyewearTagPreview: React.FC<EyewearTagPreviewProps> = ({
             x={fW / 2}
             y={colorY}
             dominantBaseline="middle"
-            fontSize={Math.min(2.0, 1.65 * s)}
+            fontSize={Math.min(1.95, 1.65 * s)}
             fontWeight="700"
-            fill={theme.colorTextColor}
+            fill={inkBlack}
             lengthAdjust="spacingAndGlyphs"
             textLength={tag.colorName.length > 13 ? fW - 3.6 : undefined}
           >
             {tag.colorName}
           </text>
 
-          {theme.priceStyle === 'pill' ? (
-            <rect
-              x={(fW - priceBoxW) / 2}
-              y={priceY - priceBoxH / 2}
-              width={priceBoxW}
-              height={priceBoxH}
-              rx={0.85}
-              fill={theme.priceBg}
-              stroke={theme.priceBorder !== theme.priceBg ? theme.priceBorder : undefined}
-              strokeWidth={theme.priceBorder !== theme.priceBg ? 0.14 : 0}
-            />
-          ) : (
-            <>
-              <rect
-                x={(fW - priceBoxW) / 2}
-                y={priceY - priceBoxH / 2}
-                width={priceBoxW}
-                height={priceBoxH}
-                fill={theme.priceBg}
+          <defs>
+            <linearGradient id={priceGradId} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={b.gradTop} />
+              <stop offset="100%" stopColor={b.gradBottom} />
+            </linearGradient>
+          </defs>
+
+          <rect
+            x={px}
+            y={py}
+            width={priceBoxW}
+            height={priceBoxH}
+            rx={b.radiusMm}
+            fill={`url(#${priceGradId})`}
+            stroke={b.outerStroke}
+            strokeWidth={0.2}
+          />
+          <rect
+            x={px + 0.32}
+            y={py + 0.32}
+            width={priceBoxW - 0.64}
+            height={priceBoxH - 0.64}
+            rx={Math.max(0.2, b.radiusMm - 0.24)}
+            fill="none"
+            stroke={b.innerStroke}
+            strokeWidth={0.11}
+          />
+          {[px + 1.3, px + priceBoxW - 1.3].map((ox) =>
+            b.ornament === 'diamond' ? (
+              <polygon
+                key={ox}
+                points={`${ox},${priceY - 0.28} ${ox + 0.28},${priceY} ${ox},${priceY + 0.28} ${ox - 0.28},${priceY}`}
+                fill={b.accent}
               />
-              <line
-                x1={(fW - priceBoxW) / 2}
-                y1={priceY - priceBoxH / 2}
-                x2={(fW + priceBoxW) / 2}
-                y2={priceY - priceBoxH / 2}
-                stroke={theme.priceBorder}
-                strokeWidth={0.16}
-              />
-              <line
-                x1={(fW - priceBoxW) / 2}
-                y1={priceY + priceBoxH / 2}
-                x2={(fW + priceBoxW) / 2}
-                y2={priceY + priceBoxH / 2}
-                stroke={theme.priceBorder}
-                strokeWidth={0.16}
-              />
-            </>
+            ) : (
+              <circle key={ox} cx={ox} cy={priceY} r={0.24} fill={b.accent} />
+            )
           )}
 
           <text
             x={fW / 2}
-            y={priceY + 0.05}
+            y={priceY + 0.08}
             dominantBaseline="middle"
-            fontSize={Math.min(2.45, priceBoxH * 0.68)}
             fontWeight="900"
-            fill={theme.priceTextColor}
           >
-            {tag.priceFormatted}
+            <tspan fontSize={Math.min(2.55, priceBoxH * 0.65)} fill={b.amountColor}>
+              {priceAmount}
+            </tspan>
+            {priceCurrency && (
+              <tspan
+                dx="0.4"
+                dy="0.18"
+                fontSize={Math.min(1.58, priceBoxH * 0.4)}
+                fontWeight="800"
+                fill={b.currencyColor}
+              >
+                {priceCurrency}
+              </tspan>
+            )}
           </text>
 
           <text
@@ -306,7 +395,7 @@ export const EyewearTagPreview: React.FC<EyewearTagPreviewProps> = ({
             dominantBaseline="middle"
             fontSize={Math.min(1.65, 1.42 * s)}
             fontWeight="700"
-            fill={theme.codeColor}
+            fill={inkBlack}
             fontFamily="JetBrains Mono, ui-monospace, monospace"
             lengthAdjust="spacingAndGlyphs"
             textLength={codeText.length > 13 ? fW - 3.6 : undefined}
@@ -321,7 +410,7 @@ export const EyewearTagPreview: React.FC<EyewearTagPreviewProps> = ({
               dominantBaseline="middle"
               fontSize={Math.min(1.15, 0.98 * s)}
               fontWeight="600"
-              fill="#94A3B8"
+              fill="#64748B"
               fontFamily="JetBrains Mono, ui-monospace, monospace"
             >
               {tag.sku}
@@ -370,7 +459,7 @@ export const EyewearTagPreview: React.FC<EyewearTagPreviewProps> = ({
 
       {/* Light-blue eyeglasses icon scaled to face width */}
       <g
-        transform={`translate(${fW / 2}, ${fH * 0.275}) scale(${s})`}
+        transform={`translate(${fW / 2}, ${fH * 0.26}) scale(${s})`}
         strokeLinecap="round"
         strokeLinejoin="round"
       >
@@ -408,7 +497,7 @@ export const EyewearTagPreview: React.FC<EyewearTagPreviewProps> = ({
 
       <text
         x={fW / 2}
-        y={fH * 0.495}
+        y={fH * 0.475}
         textAnchor="middle"
         dominantBaseline="middle"
         fontSize={3.45 * s}
@@ -421,7 +510,7 @@ export const EyewearTagPreview: React.FC<EyewearTagPreviewProps> = ({
       </text>
       <text
         x={fW / 2}
-        y={fH * 0.615}
+        y={fH * 0.595}
         textAnchor="middle"
         dominantBaseline="middle"
         fontSize={2.75 * s}
@@ -435,25 +524,36 @@ export const EyewearTagPreview: React.FC<EyewearTagPreviewProps> = ({
 
       <line
         x1={fW * 0.21}
-        y1={fH * 0.70}
+        y1={fH * 0.685}
         x2={fW * 0.79}
-        y2={fH * 0.70}
+        y2={fH * 0.685}
         stroke={theme.backDividerColor}
         strokeWidth={0.16}
       />
 
       <text
         x={fW / 2}
-        y={fH * 0.775}
+        y={fH * 0.758}
         textAnchor="middle"
         dominantBaseline="middle"
-        fontSize={1.08 * s}
+        fontSize={1.04 * s}
         fontWeight="700"
         fill={theme.taglineColor}
-        letterSpacing="0.2"
         fontFamily="Cairo, Segoe UI, Arial, sans-serif"
       >
-        SEE THE DIFFERENCE
+        {EYEWEAR_TAG_TAGLINE_LINES[0]}
+      </text>
+      <text
+        x={fW / 2}
+        y={fH * 0.822}
+        textAnchor="middle"
+        dominantBaseline="middle"
+        fontSize={1.04 * s}
+        fontWeight="700"
+        fill={theme.taglineColor}
+        fontFamily="Cairo, Segoe UI, Arial, sans-serif"
+      >
+        {EYEWEAR_TAG_TAGLINE_LINES[1]}
       </text>
     </g>
   );
@@ -546,61 +646,196 @@ export const EyewearTagPreview: React.FC<EyewearTagPreviewProps> = ({
         </g>
       )}
 
-      {/* Dimension callouts */}
-      {showDimensions && (
-        <g fontFamily="JetBrains Mono, ui-monospace, monospace" fontSize="1.45" fill="#64748B" textAnchor="middle">
-          {mode === 'spread' && (
-            <>
-              <line x1={0} y1={-1.5} x2={fW} y2={-1.5} stroke="#94A3B8" strokeWidth="0.15" />
-              <text x={fW / 2} y={-2.3}>{fW} mm</text>
+      {/* Engineering-style dimension lines (extension ticks + arrowheads + clear labels) */}
+      {showDimensions && (() => {
+        const arrow = 0.72;
+        const dimColor = '#64748B';
+        const witnessColor = '#CBD5E1';
+        const bridgeDimColor = theme.foldLineColor;
+        const qrDimColor = '#0284C7';
+        const maxDrawableQr = getMaxDrawableQrSizeMm(dims, hasModel);
+        const drawQrSize = Math.min(qrSize, maxDrawableQr);
+        const qrXPos = (fW - drawQrSize) / 2;
 
-              <text x={-4.9} y={fH / 2} transform={`rotate(-90 -4.9 ${fH / 2})`}>{fH} mm</text>
-              <text x={-4.9} y={foldY} fill={theme.foldLineColor} transform={`rotate(-90 -4.9 ${foldY})`}>
-                {dims.bridgeWidthMm}×{dims.bridgeHeightMm}
-              </text>
-              <text x={-4.9} y={backY + fH / 2} transform={`rotate(-90 -4.9 ${backY + fH / 2})`}>{fH} mm</text>
-
+        const renderDimH = (
+          x1: number,
+          x2: number,
+          yLine: number,
+          yTarget: number,
+          label: string,
+          color = dimColor,
+          labelOffset = -0.95,
+          fontSize = 1.35
+        ) => {
+          const span = Math.abs(x2 - x1);
+          const minX = Math.min(x1, x2);
+          const maxX = Math.max(x1, x2);
+          const showInnerArrows = span >= 2.8;
+          return (
+            <g>
+              {/* Witness extension lines */}
+              <line x1={minX} y1={yTarget} x2={minX} y2={yLine + (yLine < yTarget ? -0.6 : 0.6)} stroke={witnessColor} strokeWidth="0.14" strokeDasharray="0.45 0.35" />
+              <line x1={maxX} y1={yTarget} x2={maxX} y2={yLine + (yLine < yTarget ? -0.6 : 0.6)} stroke={witnessColor} strokeWidth="0.14" strokeDasharray="0.45 0.35" />
+              {/* Main dimension line */}
+              <line x1={minX} y1={yLine} x2={maxX} y2={yLine} stroke={color} strokeWidth="0.2" />
+              {showInnerArrows ? (
+                <>
+                  <path d={`M ${minX + arrow} ${yLine - arrow * 0.48} L ${minX} ${yLine} L ${minX + arrow} ${yLine + arrow * 0.48}`} fill="none" stroke={color} strokeWidth="0.2" strokeLinecap="round" strokeLinejoin="round" />
+                  <path d={`M ${maxX - arrow} ${yLine - arrow * 0.48} L ${maxX} ${yLine} L ${maxX - arrow} ${yLine + arrow * 0.48}`} fill="none" stroke={color} strokeWidth="0.2" strokeLinecap="round" strokeLinejoin="round" />
+                </>
+              ) : (
+                <>
+                  <line x1={minX} y1={yLine - 0.55} x2={minX} y2={yLine + 0.55} stroke={color} strokeWidth="0.2" />
+                  <line x1={maxX} y1={yLine - 0.55} x2={maxX} y2={yLine + 0.55} stroke={color} strokeWidth="0.2" />
+                </>
+              )}
               <text
-                x={fW + 4.9}
-                y={fH / 2}
-                fontSize="1.15"
-                fill="#64748B"
-                transform={`rotate(90 ${fW + 4.9} ${fH / 2})`}
+                x={(minX + maxX) / 2}
+                y={yLine + labelOffset}
+                fill={color}
+                fontSize={fontSize}
+                fontWeight="700"
+                dominantBaseline="middle"
               >
-                {isFrontBottom ? '180° BACK' : '180° FRONT'}
+                {label}
               </text>
-              <text
-                x={fW + 4.9}
-                y={backY + fH / 2}
-                fontSize="1.15"
-                fill="#0EA5E9"
-                transform={`rotate(90 ${fW + 4.9} ${backY + fH / 2})`}
-              >
-                {isFrontBottom ? 'UPRIGHT FRONT' : 'FIXED BACK'}
-              </text>
+            </g>
+          );
+        };
 
-              <text x={fW / 2} y={totalH + 2.8} fontSize="1.3">
-                {fW}×{totalH} mm · QR {qrSize}×{qrSize}
+        const renderDimV = (
+          y1: number,
+          y2: number,
+          xLine: number,
+          xTarget: number,
+          label: string,
+          color = dimColor,
+          textOnLeft = true,
+          fontSize = 1.32
+        ) => {
+          const minY = Math.min(y1, y2);
+          const maxY = Math.max(y1, y2);
+          const midY = (minY + maxY) / 2;
+          const xText = textOnLeft ? xLine - 1.35 : xLine + 1.45;
+          const rot = textOnLeft ? -90 : 90;
+          return (
+            <g>
+              {/* Witness extension lines */}
+              <line x1={xTarget} y1={minY} x2={xLine + (xLine < xTarget ? -0.6 : 0.6)} y2={minY} stroke={witnessColor} strokeWidth="0.14" strokeDasharray="0.45 0.35" />
+              <line x1={xTarget} y1={maxY} x2={xLine + (xLine < xTarget ? -0.6 : 0.6)} y2={maxY} stroke={witnessColor} strokeWidth="0.14" strokeDasharray="0.45 0.35" />
+              {/* Main vertical line */}
+              <line x1={xLine} y1={minY} x2={xLine} y2={maxY} stroke={color} strokeWidth="0.2" />
+              <path d={`M ${xLine - arrow * 0.48} ${minY + arrow} L ${xLine} ${minY} L ${xLine + arrow * 0.48} ${minY + arrow}`} fill="none" stroke={color} strokeWidth="0.2" strokeLinecap="round" strokeLinejoin="round" />
+              <path d={`M ${xLine - arrow * 0.48} ${maxY - arrow} L ${xLine} ${maxY} L ${xLine + arrow * 0.48} ${maxY - arrow}`} fill="none" stroke={color} strokeWidth="0.2" strokeLinecap="round" strokeLinejoin="round" />
+              <text
+                x={xText}
+                y={midY}
+                fill={color}
+                fontSize={fontSize}
+                fontWeight="700"
+                dominantBaseline="middle"
+                transform={`rotate(${rot} ${xText} ${midY})`}
+              >
+                {label}
               </text>
-            </>
-          )}
-          {mode === 'front' && (
-            <>
-              <line x1={0} y1={-1.5} x2={fW} y2={-1.5} stroke="#94A3B8" strokeWidth="0.15" />
-              <text x={fW / 2} y={-2.2}>{fW} × {fH} mm</text>
-              <text x={fW / 2} y={fH + 2.7} fill="#0EA5E9" fontSize="1.3">
-                QR {qrSize}×{qrSize} mm
-              </text>
-            </>
-          )}
-          {mode === 'back' && (
-            <>
-              <line x1={0} y1={-1.5} x2={fW} y2={-1.5} stroke="#94A3B8" strokeWidth="0.15" />
-              <text x={fW / 2} y={-2.2}>{fW} × {fH} mm (Fixed)</text>
-            </>
-          )}
-        </g>
-      )}
+            </g>
+          );
+        };
+
+        return (
+          <g fontFamily="JetBrains Mono, ui-monospace, monospace" textAnchor="middle">
+            {mode === 'spread' && (
+              <>
+                {/* Top overall width */}
+                {renderDimH(0, fW, -2.5, 0, `${fW} mm`, dimColor, -1.05, 1.4)}
+
+                {/* Left segmented vertical heights: top face, bridge length, bottom face */}
+                {renderDimV(0, fH, -2.8, 0, `${fH} mm`, dimColor, true)}
+                {renderDimV(bStartY, bEndY, -2.8, bStartX, `${dims.bridgeHeightMm} mm`, bridgeDimColor, true)}
+                {renderDimV(backY, totalH, -2.8, 0, `${fH} mm`, dimColor, true)}
+
+                {/* Bridge width measurement line below fold */}
+                {renderDimH(
+                  bStartX,
+                  bEndX,
+                  Math.min(bEndY - 2.2, foldY + 2.8),
+                  bStartY + 1,
+                  `${dims.bridgeWidthMm} mm`,
+                  bridgeDimColor,
+                  1.45,
+                  1.15
+                )}
+
+                {/* Right overall total height bracket */}
+                {renderDimV(0, totalH, fW + 2.8, fW, `Total ${totalH} mm`, qrDimColor, false, 1.3)}
+
+                {/* Subtle face labels on far right */}
+                <text
+                  x={fW + 7.6}
+                  y={fH / 2}
+                  fontSize="1.08"
+                  fontWeight="700"
+                  fill="#94A3B8"
+                  dominantBaseline="middle"
+                  transform={`rotate(90 ${fW + 7.6} ${fH / 2})`}
+                >
+                  {isFrontBottom ? '180° BACK' : '180° FRONT'}
+                </text>
+                <text
+                  x={fW + 7.6}
+                  y={backY + fH / 2}
+                  fontSize="1.08"
+                  fontWeight="700"
+                  fill={qrDimColor}
+                  dominantBaseline="middle"
+                  transform={`rotate(90 ${fW + 7.6} ${backY + fH / 2})`}
+                >
+                  {isFrontBottom ? 'UPRIGHT FRONT' : 'FIXED BACK'}
+                </text>
+
+                {/* Bottom QR width dimension bar aligned to the actual QR code edges */}
+                {renderDimH(
+                  qrXPos,
+                  qrXPos + drawQrSize,
+                  totalH + 2.3,
+                  totalH,
+                  `QR ${drawQrSize}×${drawQrSize} mm`,
+                  qrDimColor,
+                  1.45,
+                  1.22
+                )}
+              </>
+            )}
+
+            {mode === 'front' && (
+              <>
+                {renderDimH(0, fW, -2.5, 0, `${fW} mm`, dimColor, -1.05, 1.4)}
+                {renderDimV(0, fH, -2.8, 0, `${fH} mm`, dimColor, true)}
+                {renderDimH(
+                  qrXPos,
+                  qrXPos + drawQrSize,
+                  fH + 2.2,
+                  fH,
+                  `QR ${drawQrSize}×${drawQrSize} mm`,
+                  qrDimColor,
+                  1.45,
+                  1.25
+                )}
+              </>
+            )}
+
+            {mode === 'back' && (
+              <>
+                {renderDimH(0, fW, -2.5, 0, `${fW} mm`, dimColor, -1.05, 1.4)}
+                {renderDimV(0, fH, -2.8, 0, `${fH} mm`, dimColor, true)}
+                <text x={fW / 2} y={fH + 2.6} fontSize="1.2" fontWeight="700" fill={dimColor}>
+                  {fW} × {fH} mm (Fixed Back)
+                </text>
+              </>
+            )}
+          </g>
+        );
+      })()}
     </svg>
   );
 };

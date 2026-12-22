@@ -17,6 +17,7 @@ import {
   groupPlacementsByPage,
   markTagsGenerated,
   normalizeEyewearTagConfig,
+  splitPriceParts,
   TAG_DIMS,
   TAG_SIZE_PRESETS,
 } from './eyewearTag';
@@ -393,8 +394,8 @@ test('all 5 tag themes, dimension normalization/clamping, and all 4 size presets
   // Contour bridge width is safely capped to card width so the tag path never inverts
   assert.equal(dims.bridgeWidthMm, 5);
   assert.equal(dims.bridgeXStartMm, 0);
-  assert.equal(getMaxDrawableQrSizeMm(dims, false), 3.2);
-  assert.equal(getMaxDrawableQrSizeMm(deriveTagDimensions(DEFAULT_TAG_CONFIG), false), 18.2);
+  assert.equal(getMaxDrawableQrSizeMm(dims, false), 4.6);
+  assert.equal(getMaxDrawableQrSizeMm(deriveTagDimensions(DEFAULT_TAG_CONFIG), false), 19.6);
   // Extreme tag exceeding A4 height keeps non-negative margins
   const hugeLayout = computeA4EyewearTagLayout(1, custom);
   assert.ok(hugeLayout.marginXMm >= 0 && hugeLayout.marginYMm >= 0);
@@ -441,3 +442,10 @@ test('all 5 tag themes, dimension normalization/clamping, and all 4 size presets
   }
 });
 
+test('splitPriceParts separates amount and currency cleanly for themed price plaques', () => {
+  assert.deepEqual(splitPriceParts('450 EGP'), { amount: '450', currency: 'EGP' });
+  assert.deepEqual(splitPriceParts('1,250.50 EGP'), { amount: '1,250.50', currency: 'EGP' });
+  assert.deepEqual(splitPriceParts('  990   USD  '), { amount: '990', currency: 'USD' });
+  assert.deepEqual(splitPriceParts('750'), { amount: '750', currency: '' });
+  assert.deepEqual(splitPriceParts(''), { amount: '', currency: '' });
+});

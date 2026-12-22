@@ -26,7 +26,6 @@ export interface InvDictionary {
     labels: string;
     eyewear_tags: string;
     excel: string;
-    github: string;
     reports: string;
     trash: string;
     backup: string;
@@ -133,7 +132,6 @@ const AR: InvDictionary = {
     labels: 'ملصقات الباركود',
     eyewear_tags: 'ملصقات النظارات',
     excel: 'إكسل استيراد/تصدير',
-    github: 'استيراد GitHub',
     reports: 'التقارير',
     trash: 'سلة المحذوفات',
     backup: 'النسخ الاحتياطي',
@@ -240,7 +238,6 @@ const EN: InvDictionary = {
     labels: 'Barcode Labels',
     eyewear_tags: 'Eyewear Tags',
     excel: 'Excel Import/Export',
-    github: 'GitHub Import',
     reports: 'Reports',
     trash: 'Recycle Bin',
     backup: 'Backup & Recovery',

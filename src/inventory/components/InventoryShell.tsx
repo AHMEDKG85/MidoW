@@ -9,7 +9,6 @@ import {
   ExternalLink,
   FileSpreadsheet,
   FolderCog,
-  FolderGit2,
   Glasses,
   History,
   Languages,
@@ -35,7 +34,6 @@ import { CountingView } from './CountingView';
 import { DashboardView } from './DashboardView';
 import { ExcelView } from './ExcelView';
 import { EyewearTagsView } from './EyewearTagsView';
-import { GitHubImportView } from './GitHubImportView';
 import { LabelsView } from './LabelsView';
 import { MovementsView } from './MovementsView';
 import { ProductFormModal } from './ProductFormModal';
@@ -491,7 +489,6 @@ export const InventoryShell: React.FC<InventoryShellProps> = ({
     { id: 'labels', label: dict.nav.labels, icon: Printer },
     { id: 'eyewear_tags', label: dict.nav.eyewear_tags, icon: Tag },
     { id: 'excel', label: dict.nav.excel, icon: FileSpreadsheet },
-    { id: 'github', label: dict.nav.github, icon: FolderGit2 },
     { id: 'reports', label: dict.nav.reports, icon: BarChart3 },
     { id: 'trash', label: dict.nav.trash, icon: Archive },
     { id: 'backup', label: dict.nav.backup, icon: ShieldCheck },
@@ -884,20 +881,6 @@ export const InventoryShell: React.FC<InventoryShellProps> = ({
           effectiveBranchId={store.effectiveBranchId}
           defaultThreshold={store.settings.defaultLowStockThreshold}
           onImportValidRows={store.importValidatedExcelRows}
-          onToast={onToast}
-        />
-      )}
-
-      {activeTab === 'github' && (
-        <GitHubImportView
-          lang={lang}
-          categories={store.categories}
-          models={store.models}
-          variants={store.variants}
-          defaultThreshold={store.settings.defaultLowStockThreshold}
-          onImportValidRows={store.importValidatedExcelRows}
-          onRestoreBackupPayload={store.restoreFromBackupPayload}
-          onImportSuccess={() => setActiveTab('products')}
           onToast={onToast}
         />
       )}

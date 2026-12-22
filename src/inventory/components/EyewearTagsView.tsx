@@ -1058,7 +1058,7 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
             >
               <div
                 className={`w-full ${
-                  previewTab === 'spread' ? 'max-w-[290px]' : 'max-w-[290px]'
+                  previewTab === 'spread' ? 'max-w-[350px]' : 'max-w-[340px]'
                 }`}
               >
                 <EyewearTagPreview

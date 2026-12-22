@@ -33,7 +33,6 @@ export type InvSectionTab =
   | 'labels'
   | 'eyewear_tags'
   | 'excel'
-  | 'github'
   | 'reports'
   | 'trash'
   | 'backup'

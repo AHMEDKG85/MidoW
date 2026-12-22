@@ -5,6 +5,7 @@ import {
   computeA4EyewearTagLayout,
   DEFAULT_TAG_CONFIG,
   deriveTagDimensions,
+  EYEWEAR_TAG_TAGLINE_LINES,
   EyewearTagConfig,
   EyewearTagDimensions,
   EyewearTagRecord,
@@ -14,6 +15,7 @@ import {
   groupPlacementsByPage,
   normalizeEyewearTagConfig,
   sanitizeTagFilenameToken,
+  splitPriceParts,
 } from './eyewearTag';
 
 const FONT_STACK = '"Cairo", "Segoe UI", Tahoma, Arial, sans-serif';
@@ -96,8 +98,9 @@ export function createCrispQrCanvas(payload: string, targetSizePx: number): HTML
   if (!clean) throw new Error('QR payload is required');
   const ecl: 'M' | 'L' = clean.length <= 16 ? 'M' : 'L';
   const qr = QRCode.create(clean, { errorCorrectionLevel: ecl });
-  // Inside a white-padded tag slot, a 2-module internal quiet zone maximizes module size & readability.
-  const quietZone = 2;
+  // 1-module internal white quiet zone maximizes black QR module size up to the card edges
+  // while keeping finder patterns cleanly separated from the cut border & surrounding content.
+  const quietZone = 1;
   const totalModules = qr.modules.size + quietZone * 2;
   const size = Math.max(totalModules, Math.trunc(targetSizePx));
   const scale = Math.max(1, Math.floor(size / totalModules));
@@ -353,7 +356,7 @@ function drawBackFace(
   const centerX = mm(fW / 2);
 
   // Light-blue glasses icon proportionally centered in upper area
-  drawLightBlueGlasses(ctx, centerX, mm(fH * 0.275), minDim, theme, mm);
+  drawLightBlueGlasses(ctx, centerX, mm(fH * 0.26), minDim, theme, mm);
 
   // Stacked gold "MIDO / OPTICS" wordmark
   ctx.save();
@@ -361,11 +364,11 @@ function drawBackFace(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.direction = 'ltr';
-  const maxWordW = mm(fW - 4.0);
+  const maxWordW = mm(fW - 3.6);
   fitTextFont(ctx, 'MIDO', maxWordW, mm(3.55 * s), mm(2.0), 700, DISPLAY_FONT);
-  ctx.fillText('MIDO', centerX, mm(fH * 0.495), maxWordW);
+  ctx.fillText('MIDO', centerX, mm(fH * 0.475), maxWordW);
   fitTextFont(ctx, 'OPTICS', maxWordW, mm(2.85 * s), mm(1.6), 700, DISPLAY_FONT);
-  ctx.fillText('OPTICS', centerX, mm(fH * 0.615), maxWordW);
+  ctx.fillText('OPTICS', centerX, mm(fH * 0.595), maxWordW);
   ctx.restore();
 
   // Subtle decorative divider line
@@ -373,19 +376,26 @@ function drawBackFace(
   ctx.strokeStyle = theme.backDividerColor;
   ctx.lineWidth = Math.max(1, mm(0.16));
   ctx.beginPath();
-  ctx.moveTo(mm(fW * 0.21), mm(fH * 0.70));
-  ctx.lineTo(mm(fW * 0.79), mm(fH * 0.70));
+  ctx.moveTo(mm(fW * 0.21), mm(fH * 0.685));
+  ctx.lineTo(mm(fW * 0.79), mm(fH * 0.685));
   ctx.stroke();
   ctx.restore();
 
-  // Tagline below divider
+  // Two-line tagline below divider
   ctx.save();
   ctx.fillStyle = theme.taglineColor;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.direction = 'ltr';
-  fitTextFont(ctx, 'SEE THE DIFFERENCE', maxWordW, mm(1.22 * s), mm(0.9), 700, FONT_STACK);
-  ctx.fillText('SEE THE DIFFERENCE', centerX, mm(fH * 0.775), maxWordW);
+  const taglineLine1 = EYEWEAR_TAG_TAGLINE_LINES[0];
+  const taglineLine2 = EYEWEAR_TAG_TAGLINE_LINES[1];
+  const taglineMaxW = mm(fW - 3.4);
+  const f1 = fitTextFont(ctx, taglineLine1, taglineMaxW, mm(1.08 * s), mm(0.75), 700, FONT_STACK);
+  const f2 = fitTextFont(ctx, taglineLine2, taglineMaxW, mm(1.08 * s), mm(0.75), 700, FONT_STACK);
+  const taglinePx = Math.min(f1, f2);
+  ctx.font = `700 ${taglinePx}px ${FONT_STACK}`;
+  ctx.fillText(taglineLine1, centerX, mm(fH * 0.758), taglineMaxW);
+  ctx.fillText(taglineLine2, centerX, mm(fH * 0.822), taglineMaxW);
   ctx.restore();
 }
 
@@ -405,66 +415,75 @@ function drawFrontFace(
   const qrSizeMm = Math.min(dims.qrSizeMm, maxDrawableQr);
   const isOversizedQr = qrSizeMm > fH - 13;
   const s = Math.min(fW, fH) / 20;
+  const inkBlack = '#111827';
 
   // White crisp front face fill
   ctx.save();
-  drawRoundedRectPath(ctx, mm(0.35), mm(0.35), mm(fW - 0.7), mm(fH - 0.7), mm(0.55));
+  drawRoundedRectPath(ctx, mm(0.16), mm(0.16), mm(fW - 0.32), mm(fH - 0.32), mm(0.55));
   ctx.fillStyle = theme.frontBg;
   ctx.fill();
   ctx.restore();
 
-  // Subtle outer gold/theme front border
-  ctx.save();
-  drawRoundedRectPath(ctx, mm(0.55), mm(0.55), mm(fW - 1.1), mm(fH - 1.1), mm(0.45));
-  ctx.strokeStyle = theme.frontBorderOuter;
-  ctx.lineWidth = Math.max(1.2, mm(0.22));
-  ctx.stroke();
-  ctx.restore();
-
   // QR placement near top (closest to bridge when folded!)
   const qrXMm = (fW - qrSizeMm) / 2;
-  const qrYMm = Math.max(isOversizedQr ? 0.95 : 1.2, Math.min(2.0, (fH - qrSizeMm) * 0.095));
+  const isEdgeToEdgeQr = qrXMm < 1.15;
+  const frameInset = isEdgeToEdgeQr ? 0.16 : 0.5;
+  const frameStroke = isEdgeToEdgeQr ? 0.18 : 0.28;
+  const frameRadius = isEdgeToEdgeQr ? 0.35 : 0.55;
+  const qrYMm = isEdgeToEdgeQr
+    ? Math.max(0.32, Math.min(0.65, (fH - qrSizeMm) * 0.045))
+    : Math.max(isOversizedQr ? 0.95 : 1.25, Math.min(2.05, (fH - qrSizeMm) * 0.095));
   const qrCanvas = createCrispQrCanvas(tag.qrPayload, Math.round(mm(qrSizeMm)));
   ctx.save();
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(qrCanvas, mm(qrXMm), mm(qrYMm), mm(qrSizeMm), mm(qrSizeMm));
   ctx.restore();
 
-  // Re-stroke outer front border crisply on top so large QR white padding never erases it
-  ctx.save();
-  drawRoundedRectPath(ctx, mm(0.55), mm(0.55), mm(fW - 1.1), mm(fH - 1.1), mm(0.45));
-  ctx.strokeStyle = theme.frontBorderOuter;
-  ctx.lineWidth = Math.max(1.2, mm(0.22));
-  ctx.stroke();
-  ctx.restore();
-
-  // Delicate luxury corner brackets around the QR box (clamped inside outer frame)
-  const bracketPad = qrXMm < 1.1 ? Math.max(0.12, Math.min(0.28, qrXMm - 0.72)) : 0.35;
-  drawCornerOrnaments(
-    ctx,
-    mm(qrXMm - bracketPad),
-    mm(qrYMm - bracketPad),
-    mm(qrSizeMm + bracketPad * 2),
-    mm(qrSizeMm + bracketPad * 2),
-    mm(1.25 * s),
-    theme.qrCornerColor,
-    Math.max(1, mm(0.18))
-  );
+  // Sleek black corner brackets around QR when there is comfortable margin
+  if (!isEdgeToEdgeQr) {
+    const bracketPad = 0.32;
+    drawCornerOrnaments(
+      ctx,
+      mm(qrXMm - bracketPad),
+      mm(qrYMm - bracketPad),
+      mm(qrSizeMm + bracketPad * 2),
+      mm(qrSizeMm + bracketPad * 2),
+      mm(1.25 * s),
+      inkBlack,
+      Math.max(1.1, mm(0.2))
+    );
+  }
 
   // Remaining vertical budget below QR for Brand + (optional Model) + Color + Price + Barcode/SKU
-  const infoStartY = qrYMm + qrSizeMm + (isOversizedQr ? 0.65 : 0.85);
-  const infoEndY = fH - (isOversizedQr ? 0.9 : 1.15);
+  const dividerY = qrYMm + qrSizeMm + (isEdgeToEdgeQr ? 0.3 : 0.68);
+  const infoStartY = dividerY + (isEdgeToEdgeQr ? 0.3 : 0.35);
+  const infoEndY = fH - (isOversizedQr ? 0.78 : 1.08);
   const infoSpan = Math.max(6.5, infoEndY - infoStartY);
   const centerX = mm(fW / 2);
   const textMaxW = mm(fW - 3.0);
 
-  // Subtle divider line separating QR from details
+  // Full-width crisp black divider splitting QR box (top) and Info box (bottom)
   ctx.save();
-  ctx.strokeStyle = theme.frontBorderInner;
-  ctx.lineWidth = Math.max(1, mm(0.15));
+  ctx.strokeStyle = inkBlack;
+  ctx.lineWidth = Math.max(1.1, mm(isEdgeToEdgeQr ? 0.18 : 0.24));
   ctx.beginPath();
-  ctx.moveTo(mm(2.1), mm(infoStartY - 0.35));
-  ctx.lineTo(mm(fW - 2.1), mm(infoStartY - 0.35));
+  ctx.moveTo(mm(frameInset), mm(dividerY));
+  ctx.lineTo(mm(fW - frameInset), mm(dividerY));
+  ctx.stroke();
+  ctx.restore();
+
+  // Crisp outer black frame enclosing BOTH QR and info boxes
+  ctx.save();
+  drawRoundedRectPath(
+    ctx,
+    mm(frameInset),
+    mm(frameInset),
+    mm(fW - frameInset * 2),
+    mm(fH - frameInset * 2),
+    mm(frameRadius)
+  );
+  ctx.strokeStyle = inkBlack;
+  ctx.lineWidth = Math.max(1.1, mm(frameStroke));
   ctx.stroke();
   ctx.restore();
 
@@ -474,13 +493,13 @@ function drawFrontFace(
   const codeText = (tag.qrPayload || tag.sku).trim();
   const showSubSku = Boolean(tag.sku) && tag.sku.toUpperCase() !== codeText.toUpperCase();
 
-  // Relative vertical slots inside infoSpan
-  const brandY = infoStartY + infoSpan * (hasModel ? 0.11 : 0.11);
-  const modelY = infoStartY + infoSpan * 0.28;
-  const colorY = infoStartY + infoSpan * (hasModel ? 0.44 : 0.32);
-  const priceY = infoStartY + infoSpan * (hasModel ? 0.65 : 0.58);
-  const codeY = infoStartY + infoSpan * (showSubSku ? 0.83 : 0.86);
-  const subSkuY = infoStartY + infoSpan * 0.97;
+  // Relative vertical slots inside infoSpan (balanced for prominent luxury price plaque)
+  const brandY = infoStartY + infoSpan * (hasModel ? 0.11 : 0.122);
+  const modelY = infoStartY + infoSpan * 0.275;
+  const colorY = infoStartY + infoSpan * (hasModel ? 0.43 : 0.308);
+  const priceY = infoStartY + infoSpan * (hasModel ? 0.65 : 0.568);
+  const codeY = infoStartY + infoSpan * (showSubSku ? 0.825 : 0.855);
+  const subSkuY = infoStartY + infoSpan * 0.948;
 
   // Brand (uppercase bold)
   const brandLabel = (tag.brand || 'MIDO').toUpperCase();
@@ -490,8 +509,8 @@ function drawFrontFace(
     ctx,
     brandLabel,
     textMaxW,
-    mm(Math.min(isOversizedQr ? 2.0 : 2.4, 2.05 * s)),
-    mm(1.1),
+    mm(Math.min(isOversizedQr ? 1.95 : 2.35, 2.05 * s)),
+    mm(1.08),
     800,
     FONT_STACK
   );
@@ -501,87 +520,208 @@ function drawFrontFace(
   if (hasModel) {
     const isModelArabic = /[\u0600-\u06FF]/.test(tag.modelName);
     ctx.direction = isModelArabic ? 'rtl' : 'ltr';
-    ctx.fillStyle = theme.modelColor;
-    fitTextFont(ctx, tag.modelName, textMaxW, mm(Math.min(1.85, 1.55 * s)), mm(1.0), 700, FONT_STACK);
+    ctx.fillStyle = inkBlack;
+    fitTextFont(ctx, tag.modelName, textMaxW, mm(Math.min(1.8, 1.55 * s)), mm(1.0), 700, FONT_STACK);
     ctx.fillText(tag.modelName, centerX, mm(modelY), textMaxW);
   }
 
   // Color name (Arabic RTL-aware)
   const isColorArabic = /[\u0600-\u06FF]/.test(tag.colorName);
   ctx.direction = isColorArabic ? 'rtl' : 'ltr';
-  ctx.fillStyle = theme.colorTextColor;
+  ctx.fillStyle = inkBlack;
   fitTextFont(
     ctx,
     tag.colorName,
     textMaxW,
-    mm(Math.min(isOversizedQr ? 1.75 : 2.1, 1.75 * s)),
-    mm(1.0),
+    mm(Math.min(isOversizedQr ? 1.7 : 2.0, 1.7 * s)),
+    mm(0.98),
     700,
     FONT_STACK
   );
   ctx.fillText(tag.colorName, centerX, mm(colorY), textMaxW);
 
-  // Price badge: solid rounded pill (Modern Navy / Minimal Black / Sky Pearl) OR gold-lined band (Classic Gold / Ivory)
-  const priceBoxH = Math.max(2.3, Math.min(isOversizedQr ? 3.2 : 4.0, infoSpan * 0.24));
-  const priceBoxW = fW - 3.2;
+  // Luxury themed price plaque (harmonized across all 5 themes)
+  const priceBoxH = Math.max(2.6, Math.min(isOversizedQr ? 3.35 : 4.15, infoSpan * 0.275));
+  const priceBoxW = fW - 2.6;
+  const px = mm((fW - priceBoxW) / 2);
+  const py = mm(priceY - priceBoxH / 2);
+  const pw = mm(priceBoxW);
+  const ph = mm(priceBoxH);
+  const { amount: priceAmount, currency: priceCurrency } = splitPriceParts(tag.priceFormatted);
+
+  const badgeSpec: Record<
+    EyewearTagThemeSpec['id'],
+    {
+      gradTop: string;
+      gradBottom: string;
+      outerStroke: string;
+      innerStroke: string;
+      accent: string;
+      amountColor: string;
+      currencyColor: string;
+      radiusMm: number;
+      ornament: 'diamond' | 'dot';
+      isDark: boolean;
+    }
+  > = {
+    classic_gold: {
+      gradTop: '#FFFDF5',
+      gradBottom: '#F5E3B3',
+      outerStroke: '#B88F32',
+      innerStroke: '#DFC075',
+      accent: '#C9A24B',
+      amountColor: '#0F172A',
+      currencyColor: '#8B651E',
+      radiusMm: 0.72,
+      ornament: 'diamond',
+      isDark: false,
+    },
+    modern_navy: {
+      gradTop: '#1A3152',
+      gradBottom: '#0D1A2D',
+      outerStroke: '#0F1E33',
+      innerStroke: '#D4AF5A',
+      accent: '#E5C36D',
+      amountColor: '#FFFFFF',
+      currencyColor: '#E5C36D',
+      radiusMm: priceBoxH * 0.48,
+      ornament: 'dot',
+      isDark: true,
+    },
+    minimal_black: {
+      gradTop: '#242C3A',
+      gradBottom: '#0B0F17',
+      outerStroke: '#111827',
+      innerStroke: '#E2C275',
+      accent: '#E2C275',
+      amountColor: '#FFFFFF',
+      currencyColor: '#F3DC9B',
+      radiusMm: priceBoxH * 0.48,
+      ornament: 'diamond',
+      isDark: true,
+    },
+    sky_pearl: {
+      gradTop: '#F0F9FF',
+      gradBottom: '#BAE6FD',
+      outerStroke: '#0284C7',
+      innerStroke: '#FFFFFF',
+      accent: '#0284C7',
+      amountColor: '#0C4A6E',
+      currencyColor: '#0369A1',
+      radiusMm: priceBoxH * 0.46,
+      ornament: 'dot',
+      isDark: false,
+    },
+    ivory_editorial: {
+      gradTop: '#FFFDF8',
+      gradBottom: '#EFE0BA',
+      outerStroke: '#A67C2E',
+      innerStroke: '#D6B772',
+      accent: '#A67C2E',
+      amountColor: '#3B2809',
+      currencyColor: '#8B651E',
+      radiusMm: 0.45,
+      ornament: 'diamond',
+      isDark: false,
+    },
+  };
+
+  const b = badgeSpec[theme.id];
   ctx.direction = 'ltr';
   ctx.save();
-  if (theme.priceStyle === 'pill') {
-    drawRoundedRectPath(
-      ctx,
-      mm((fW - priceBoxW) / 2),
-      mm(priceY - priceBoxH / 2),
-      mm(priceBoxW),
-      mm(priceBoxH),
-      mm(0.85)
-    );
-    ctx.fillStyle = theme.priceBg;
-    ctx.fill();
-    if (theme.priceBorder && theme.priceBorder !== theme.priceBg) {
-      ctx.strokeStyle = theme.priceBorder;
-      ctx.lineWidth = Math.max(1, mm(0.14));
-      ctx.stroke();
-    }
-  } else {
-    ctx.fillStyle = theme.priceBg;
-    ctx.fillRect(
-      mm((fW - priceBoxW) / 2),
-      mm(priceY - priceBoxH / 2),
-      mm(priceBoxW),
-      mm(priceBoxH)
-    );
-    ctx.strokeStyle = theme.priceBorder;
-    ctx.lineWidth = Math.max(1, mm(0.16));
+  // Soft drop elevation for tactile print depth
+  const grad = ctx.createLinearGradient(0, py, 0, py + ph);
+  grad.addColorStop(0, b.gradTop);
+  grad.addColorStop(1, b.gradBottom);
+  drawRoundedRectPath(ctx, px, py, pw, ph, mm(b.radiusMm));
+  ctx.fillStyle = grad;
+  ctx.fill();
+  ctx.strokeStyle = b.outerStroke;
+  ctx.lineWidth = Math.max(1.1, mm(0.2));
+  ctx.stroke();
+
+  // Inner metallic hairline border for luxury hangtag finish
+  const insetPx = mm(0.32);
+  drawRoundedRectPath(
+    ctx,
+    px + insetPx,
+    py + insetPx,
+    pw - insetPx * 2,
+    ph - insetPx * 2,
+    Math.max(1, mm(Math.max(0.2, b.radiusMm - 0.24)))
+  );
+  ctx.strokeStyle = b.innerStroke;
+  ctx.lineWidth = Math.max(0.9, mm(0.11));
+  ctx.stroke();
+
+  // Subtle side ornaments (flanking diamonds or dots)
+  const ornOffsetX = mm(1.3);
+  const ornR = mm(0.28);
+  const cy = mm(priceY);
+  ctx.fillStyle = b.accent;
+  for (const ox of [px + ornOffsetX, px + pw - ornOffsetX]) {
     ctx.beginPath();
-    ctx.moveTo(mm((fW - priceBoxW) / 2), mm(priceY - priceBoxH / 2));
-    ctx.lineTo(mm((fW + priceBoxW) / 2), mm(priceY - priceBoxH / 2));
-    ctx.moveTo(mm((fW - priceBoxW) / 2), mm(priceY + priceBoxH / 2));
-    ctx.lineTo(mm((fW + priceBoxW) / 2), mm(priceY + priceBoxH / 2));
-    ctx.stroke();
+    if (b.ornament === 'diamond') {
+      ctx.moveTo(ox, cy - ornR);
+      ctx.lineTo(ox + ornR, cy);
+      ctx.lineTo(ox, cy + ornR);
+      ctx.lineTo(ox - ornR, cy);
+      ctx.closePath();
+    } else {
+      ctx.arc(ox, cy, ornR * 0.85, 0, Math.PI * 2);
+    }
+    ctx.fill();
   }
   ctx.restore();
 
-  ctx.fillStyle = theme.priceTextColor;
-  fitTextFont(
-    ctx,
-    tag.priceFormatted,
-    mm(priceBoxW - 1.2),
-    mm(Math.min(2.65, priceBoxH * 0.72)),
-    mm(1.2),
-    900,
-    FONT_STACK
-  );
-  ctx.fillText(tag.priceFormatted, centerX, mm(priceY + 0.05), mm(priceBoxW - 1.2));
+  // Two-tone typographic lockup: BOLD amount + refined smaller currency
+  const innerAvailW = Math.max(mm(6), pw - mm(3.6));
+  const amtTarget = mm(Math.min(2.7, priceBoxH * 0.68));
+  const curTarget = amtTarget * 0.62;
+  const gapPx = priceCurrency ? mm(0.42) : 0;
 
-  // Barcode / QR payload line
-  ctx.fillStyle = theme.codeColor;
+  let amtSize = amtTarget;
+  let curSize = curTarget;
+  while (amtSize > mm(1.15)) {
+    ctx.font = `900 ${amtSize}px ${FONT_STACK}`;
+    const wAmt = ctx.measureText(priceAmount).width;
+    ctx.font = `800 ${curSize}px ${FONT_STACK}`;
+    const wCur = priceCurrency ? ctx.measureText(priceCurrency).width : 0;
+    if (wAmt + gapPx + wCur <= innerAvailW) break;
+    amtSize *= 0.94;
+    curSize = amtSize * 0.62;
+  }
+
+  ctx.font = `900 ${amtSize}px ${FONT_STACK}`;
+  const finalAmtW = ctx.measureText(priceAmount).width;
+  ctx.font = `800 ${curSize}px ${FONT_STACK}`;
+  const finalCurW = priceCurrency ? ctx.measureText(priceCurrency).width : 0;
+  const totalTextW = finalAmtW + gapPx + finalCurW;
+  const startX = centerX - totalTextW / 2;
+
+  ctx.save();
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.font = `900 ${amtSize}px ${FONT_STACK}`;
+  ctx.fillStyle = b.amountColor;
+  ctx.fillText(priceAmount, startX, cy + mm(0.03));
+
+  if (priceCurrency) {
+    ctx.font = `800 ${curSize}px ${FONT_STACK}`;
+    ctx.fillStyle = b.currencyColor;
+    ctx.fillText(priceCurrency, startX + finalAmtW + gapPx, cy + mm(0.11));
+  }
+  ctx.restore();
+
+  // Barcode / QR payload line in crisp black monospace
+  ctx.fillStyle = inkBlack;
   fitTextFont(ctx, codeText, textMaxW, mm(Math.min(1.8, 1.55 * s)), mm(0.95), 700, MONO_FONT);
   ctx.fillText(codeText, centerX, mm(codeY), textMaxW);
 
   // Subtle SKU line beneath barcode when distinct (like TR320 beneath MO00000002 in attached PDFs)
   if (showSubSku) {
-    ctx.fillStyle = '#94A3B8';
-    fitTextFont(ctx, tag.sku, textMaxW, mm(Math.min(1.25, 1.08 * s)), mm(0.8), 600, MONO_FONT);
+    ctx.fillStyle = '#64748B';
+    fitTextFont(ctx, tag.sku, textMaxW, mm(Math.min(1.22, 1.05 * s)), mm(0.78), 600, MONO_FONT);
     ctx.fillText(tag.sku, centerX, mm(subSkuY), textMaxW);
   }
 }
