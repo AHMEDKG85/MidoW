@@ -24,6 +24,7 @@ export interface InvDictionary {
     movements: string;
     counting: string;
     labels: string;
+    eyewear_tags: string;
     excel: string;
     github: string;
     reports: string;
@@ -130,6 +131,7 @@ const AR: InvDictionary = {
     movements: 'حركات المخزون',
     counting: 'الجرد الذكي',
     labels: 'ملصقات الباركود',
+    eyewear_tags: 'ملصقات النظارات',
     excel: 'إكسل استيراد/تصدير',
     github: 'استيراد GitHub',
     reports: 'التقارير',
@@ -236,6 +238,7 @@ const EN: InvDictionary = {
     movements: 'Movements',
     counting: 'Smart Counting',
     labels: 'Barcode Labels',
+    eyewear_tags: 'Eyewear Tags',
     excel: 'Excel Import/Export',
     github: 'GitHub Import',
     reports: 'Reports',

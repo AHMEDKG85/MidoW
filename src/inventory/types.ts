@@ -31,6 +31,7 @@ export type InvSectionTab =
   | 'movements'
   | 'counting'
   | 'labels'
+  | 'eyewear_tags'
   | 'excel'
   | 'github'
   | 'reports'

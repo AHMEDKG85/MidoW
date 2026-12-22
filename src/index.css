@@ -270,6 +270,99 @@
     color: #000000 !important;
     border-color: #000000 !important;
   }
+
+  /* Eyewear Tags – A4 100% Actual Size isolated direct printing */
+  @page eyewear-tags-a4 {
+    size: A4 portrait;
+    margin: 0;
+  }
+
+  body.printing-eyewear-tags > *:not(.eyewear-tags-print-root) {
+    display: none !important;
+  }
+
+  html:has(body.printing-eyewear-tags),
+  body.printing-eyewear-tags {
+    width: 210mm !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body.printing-eyewear-tags .eyewear-tags-print-root {
+    display: block !important;
+    page: eyewear-tags-a4;
+    width: 210mm !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+  }
+
+  body.printing-eyewear-tags .eyewear-tags-a4-page {
+    position: relative !important;
+    width: 210mm !important;
+    height: 297mm !important;
+    overflow: hidden !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    page-break-after: always;
+    break-after: page;
+  }
+
+  body.printing-eyewear-tags .eyewear-tags-a4-page:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+
+  body.printing-eyewear-tags .eyewear-tags-a4-header {
+    position: absolute;
+    left: 14mm;
+    right: 14mm;
+    top: 8.5mm;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    font-size: 7pt;
+    color: #64748b;
+  }
+
+  body.printing-eyewear-tags .eyewear-tags-a4-header strong {
+    color: #785610;
+    font-size: 7.5pt;
+  }
+
+  body.printing-eyewear-tags .eyewear-tags-a4-footer {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 6mm;
+    text-align: center;
+    font-size: 6.5pt;
+    color: #94a3b8;
+  }
+
+  body.printing-eyewear-tags .eyewear-tag-print-slot {
+    position: absolute !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+  }
+
+  body.printing-eyewear-tags .eyewear-tag-print-img {
+    display: block !important;
+    width: 100% !important;
+    height: 100% !important;
+    object-fit: fill !important;
+    image-rendering: -webkit-optimize-contrast;
+    image-rendering: crisp-edges;
+  }
+}
+
+.eyewear-tags-print-root {
+  display: none;
 }
 
 .lens-inventory-root input[type="number"]::-webkit-inner-spin-button,

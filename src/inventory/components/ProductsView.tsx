@@ -9,6 +9,7 @@ import {
   Printer,
   Share2,
   SlidersHorizontal,
+  Tag,
   Trash2,
   X,
 } from 'lucide-react';
@@ -82,6 +83,7 @@ interface ProductsViewProps {
   onToast: (msg: string) => void;
   shopName?: string;
   onShareProductCard?: (input: ProductShareCardInput) => void;
+  onOpenEyewearTag?: (variantId: string) => void;
   recentlyCreatedVariants?: InvVariant[];
   onClearRecentlyCreated?: () => void;
 }
@@ -110,6 +112,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
   onToast,
   shopName = 'Mido Optics',
   onShareProductCard,
+  onOpenEyewearTag,
   recentlyCreatedVariants = [],
   onClearRecentlyCreated,
 }) => {
@@ -369,6 +372,16 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
               <Printer className="w-4 h-4" />
               <span>{lang === 'en' ? 'Open Print PDF' : 'فتح للطباعة'}</span>
             </button>
+            {onOpenEyewearTag && recentlyCreatedVariants[0] && (
+              <button
+                type="button"
+                onClick={() => onOpenEyewearTag(recentlyCreatedVariants[0].id)}
+                className="min-h-[38px] px-3.5 rounded-xl border border-sky-300 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/40 text-sky-800 dark:text-sky-300 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Tag className="w-4 h-4" />
+                <span>{lang === 'en' ? 'Open Eyewear Tag' : 'إنشاء تاج النظارة'}</span>
+              </button>
+            )}
             {onClearRecentlyCreated && (
               <button
                 type="button"
@@ -683,6 +696,16 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
                                 >
                                   <Printer className="w-3.5 h-3.5" />
                                 </button>
+                                {onOpenEyewearTag && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onOpenEyewearTag(v.id)}
+                                    title={lang === 'en' ? 'Create / Preview Eyewear Tag' : 'إنشاء ومعاينة تاج النظارة'}
+                                    className="min-h-[30px] px-2 rounded-lg border border-[#c9a24b]/60 bg-[#fbf6ea] dark:bg-[#1f2c39] text-[#8f6c1e] dark:text-[#e8cf8b] cursor-pointer hover:border-[#c9a24b]"
+                                  >
+                                    <Tag className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
                                 {onShareProductCard && (
                                   <button
                                     type="button"

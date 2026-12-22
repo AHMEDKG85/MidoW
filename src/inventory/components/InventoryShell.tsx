@@ -18,6 +18,7 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  Tag,
   Wifi,
   WifiOff,
 } from 'lucide-react';
@@ -33,6 +34,7 @@ import { CategoriesView } from './CategoriesView';
 import { CountingView } from './CountingView';
 import { DashboardView } from './DashboardView';
 import { ExcelView } from './ExcelView';
+import { EyewearTagsView } from './EyewearTagsView';
 import { GitHubImportView } from './GitHubImportView';
 import { LabelsView } from './LabelsView';
 import { MovementsView } from './MovementsView';
@@ -80,6 +82,7 @@ export const InventoryShell: React.FC<InventoryShellProps> = ({
   const [editingModel, setEditingModel] = useState<InvModel | null>(null);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [recentlyCreatedVariants, setRecentlyCreatedVariants] = useState<InvVariant[]>([]);
+  const [focusedTagVariantId, setFocusedTagVariantId] = useState<string | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const navRef = useRef<HTMLElement | null>(null);
@@ -486,6 +489,7 @@ export const InventoryShell: React.FC<InventoryShellProps> = ({
     { id: 'movements', label: dict.nav.movements, icon: History },
     { id: 'counting', label: dict.nav.counting, icon: ClipboardCheck },
     { id: 'labels', label: dict.nav.labels, icon: Printer },
+    { id: 'eyewear_tags', label: dict.nav.eyewear_tags, icon: Tag },
     { id: 'excel', label: dict.nav.excel, icon: FileSpreadsheet },
     { id: 'github', label: dict.nav.github, icon: FolderGit2 },
     { id: 'reports', label: dict.nav.reports, icon: BarChart3 },
@@ -763,6 +767,10 @@ export const InventoryShell: React.FC<InventoryShellProps> = ({
           shopName={shopName}
           onShareProductCard={onShareProductCard}
           onToast={onToast}
+          onOpenEyewearTag={(variantId) => {
+            setFocusedTagVariantId(variantId);
+            setActiveTab('eyewear_tags');
+          }}
           recentlyCreatedVariants={recentlyCreatedVariants}
           onClearRecentlyCreated={() => setRecentlyCreatedVariants([])}
         />
@@ -849,6 +857,17 @@ export const InventoryShell: React.FC<InventoryShellProps> = ({
           variants={store.variants}
           settings={store.settings}
           onUpdateSettings={store.updateSettings}
+          onToast={onToast}
+        />
+      )}
+
+      {activeTab === 'eyewear_tags' && (
+        <EyewearTagsView
+          lang={lang}
+          models={store.models}
+          variants={store.variants}
+          initialFocusVariantId={focusedTagVariantId}
+          onClearInitialFocus={() => setFocusedTagVariantId(null)}
           onToast={onToast}
         />
       )}
