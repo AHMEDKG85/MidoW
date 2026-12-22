@@ -13,6 +13,7 @@ import {
   EYEWEAR_TAG_THEME_LIST,
   filterEyewearTags,
   getEyewearTagStatus,
+  getMaxDrawableQrSizeMm,
   groupPlacementsByPage,
   markTagsGenerated,
   normalizeEyewearTagConfig,
@@ -350,24 +351,53 @@ test('all 5 tag themes, dimension normalization/clamping, and all 4 size presets
   assert.ok(themeIds.has('sky_pearl'));
   assert.ok(themeIds.has('ivory_editorial'));
 
-  // Extreme out-of-range dimensions must be safely clamped to physically printable values
-  const clamped = normalizeEyewearTagConfig({
+  // All 5 dimension fields accept arbitrary positive integers & decimals as typed
+  const custom = normalizeEyewearTagConfig({
     themeId: 'modern_navy',
-    frontWidthMm: 5, // below min 16 -> 16
-    faceHeightMm: 120, // above max 60 -> 60
-    bridgeWidthMm: 30, // wider than width - 2 -> 14
-    bridgeHeightMm: 99, // above max 45 -> 45
-    qrSizeMm: 40, // wider than faceWidth - 3 -> 13
+    frontWidthMm: 5,
+    faceHeightMm: 120,
+    bridgeWidthMm: 30,
+    bridgeHeightMm: 99,
+    qrSizeMm: 40,
   });
-  assert.equal(clamped.frontWidthMm, 16);
-  assert.equal(clamped.faceHeightMm, 60);
-  assert.equal(clamped.bridgeWidthMm, 14);
-  assert.equal(clamped.bridgeHeightMm, 45);
-  assert.equal(clamped.qrSizeMm, 13);
+  assert.equal(custom.frontWidthMm, 5);
+  assert.equal(custom.faceHeightMm, 120);
+  assert.equal(custom.bridgeWidthMm, 30);
+  assert.equal(custom.bridgeHeightMm, 99);
+  assert.equal(custom.qrSizeMm, 40);
 
-  const dims = deriveTagDimensions(clamped);
-  assert.equal(dims.totalHeightMm, 60 + 45 + 60);
-  assert.equal(dims.foldYMm, 60 + 22.5);
+  // Verify arbitrary decimals, small values, and invalid <= 0 fallbacks
+  const dec = normalizeEyewearTagConfig({
+    frontWidthMm: 23.75,
+    faceHeightMm: 31.25,
+    bridgeWidthMm: 6.5,
+    bridgeHeightMm: 18.4,
+    qrSizeMm: 14.25,
+  });
+  assert.equal(dec.frontWidthMm, 23.75);
+  assert.equal(dec.faceHeightMm, 31.25);
+  assert.equal(dec.bridgeWidthMm, 6.5);
+  assert.equal(dec.bridgeHeightMm, 18.4);
+  assert.equal(dec.qrSizeMm, 14.25);
+
+  assert.equal(normalizeEyewearTagConfig({ frontWidthMm: 0 }).frontWidthMm, DEFAULT_TAG_CONFIG.frontWidthMm);
+  assert.equal(normalizeEyewearTagConfig({ faceHeightMm: -2 }).faceHeightMm, DEFAULT_TAG_CONFIG.faceHeightMm);
+  assert.equal(normalizeEyewearTagConfig({ bridgeWidthMm: 0 }).bridgeWidthMm, DEFAULT_TAG_CONFIG.bridgeWidthMm);
+  assert.equal(normalizeEyewearTagConfig({ bridgeHeightMm: -10 }).bridgeHeightMm, DEFAULT_TAG_CONFIG.bridgeHeightMm);
+  assert.equal(normalizeEyewearTagConfig({ qrSizeMm: 0 }).qrSizeMm, DEFAULT_TAG_CONFIG.qrSizeMm);
+  assert.equal(normalizeEyewearTagConfig({ qrSizeMm: -5 }).qrSizeMm, DEFAULT_TAG_CONFIG.qrSizeMm);
+
+  const dims = deriveTagDimensions(custom);
+  assert.equal(dims.totalHeightMm, 120 + 99 + 120);
+  assert.equal(dims.foldYMm, 120 + 49.5);
+  // Contour bridge width is safely capped to card width so the tag path never inverts
+  assert.equal(dims.bridgeWidthMm, 5);
+  assert.equal(dims.bridgeXStartMm, 0);
+  assert.equal(getMaxDrawableQrSizeMm(dims, false), 3.2);
+  assert.equal(getMaxDrawableQrSizeMm(deriveTagDimensions(DEFAULT_TAG_CONFIG), false), 18.2);
+  // Extreme tag exceeding A4 height keeps non-negative margins
+  const hugeLayout = computeA4EyewearTagLayout(1, custom);
+  assert.ok(hugeLayout.marginXMm >= 0 && hugeLayout.marginYMm >= 0);
 
   const { models, variants } = build32DistinctEyewearFixtures();
   const tags = buildEyewearTagBatch(variants.slice(0, 12), models.slice(0, 12));

@@ -374,13 +374,18 @@ export const A4_TAG_SHEET = {
 export const EYEWEAR_TAG_REGISTRY_KEY = 'mido_eyewear_tags_registry_v1';
 export const EYEWEAR_TAG_CONFIG_KEY = 'mido_eyewear_tags_config_v1';
 
-function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
+function normalizePositiveMm(
+  value: unknown,
+  fallback: number,
+  min = 0.5,
+  max = 200
+): number {
   const num = Number(value);
-  if (!Number.isFinite(num)) return fallback;
-  return Math.round(Math.min(max, Math.max(min, num)) * 10) / 10;
+  if (!Number.isFinite(num) || num <= 0) return fallback;
+  return Math.round(Math.min(max, Math.max(min, num)) * 100) / 100;
 }
 
-/** Validates & clamps any partial custom tag configuration so dimensions are always physically printable. */
+/** Validates any custom tag configuration while preserving arbitrary positive numbers typed by the user. */
 export function normalizeEyewearTagConfig(
   input?: Partial<EyewearTagConfig> | null
 ): EyewearTagConfig {
@@ -395,17 +400,12 @@ export function normalizeEyewearTagConfig(
       ? input.orientation
       : base.orientation;
 
-  const frontWidthMm = clampNumber(input?.frontWidthMm, 16, 50, base.frontWidthMm);
-  const faceHeightMm = clampNumber(input?.faceHeightMm, 22, 60, base.faceHeightMm);
-  const maxBridgeWidth = Math.max(4, Math.round((frontWidthMm - 2) * 10) / 10);
-  const bridgeWidthMm = clampNumber(input?.bridgeWidthMm, 4, maxBridgeWidth, base.bridgeWidthMm);
-  const bridgeHeightMm = clampNumber(input?.bridgeHeightMm, 10, 45, base.bridgeHeightMm);
-
-  // Leave enough vertical room inside the face for brand + color + price + barcode/SKU
-  const maxQrByWidth = Math.max(8, frontWidthMm - 3);
-  const maxQrByHeight = Math.max(8, faceHeightMm - (input?.showModelName ? 13.5 : 11.5));
-  const maxQr = Math.round(Math.min(maxQrByWidth, maxQrByHeight) * 10) / 10;
-  const qrSizeMm = clampNumber(input?.qrSizeMm, 8, Math.max(8, maxQr), Math.min(base.qrSizeMm, maxQr));
+  const frontWidthMm = normalizePositiveMm(input?.frontWidthMm, base.frontWidthMm, 1, 190);
+  const faceHeightMm = normalizePositiveMm(input?.faceHeightMm, base.faceHeightMm, 1, 130);
+  const bridgeWidthMm = normalizePositiveMm(input?.bridgeWidthMm, base.bridgeWidthMm, 0.5, 190);
+  const bridgeHeightMm = normalizePositiveMm(input?.bridgeHeightMm, base.bridgeHeightMm, 0.5, 200);
+  // Renderers use getMaxDrawableQrSizeMm() to keep oversized QR codes inside the card boundary.
+  const qrSizeMm = normalizePositiveMm(input?.qrSizeMm, base.qrSizeMm, 0.5, 200);
 
   return {
     themeId,
@@ -430,7 +430,8 @@ export function deriveTagDimensions(
   const norm = normalizeEyewearTagConfig(config);
   const fW = norm.frontWidthMm;
   const fH = norm.faceHeightMm;
-  const bW = norm.bridgeWidthMm;
+  // Clamp drawn bridge width to card width so contour paths never invert when editing freely
+  const bW = Math.min(norm.bridgeWidthMm, fW);
   const bH = norm.bridgeHeightMm;
   const bridgeXStartMm = Math.round(((fW - bW) / 2) * 100) / 100;
   const bridgeXEndMm = Math.round((bridgeXStartMm + bW) * 100) / 100;
@@ -456,6 +457,16 @@ export function deriveTagDimensions(
     foldYMm,
     qrSizeMm: norm.qrSizeMm,
   };
+}
+
+/** Computes the maximum QR side length (mm) that physically fits inside the tag face without clipping text. */
+export function getMaxDrawableQrSizeMm(
+  dims: Pick<EyewearTagDimensions, 'frontWidthMm' | 'frontHeightMm'>,
+  showModelName = false
+): number {
+  const maxByWidth = dims.frontWidthMm - 1.8;
+  const maxByHeight = dims.frontHeightMm - (showModelName ? 10.6 : 9.8);
+  return Math.round(Math.max(2, Math.min(maxByWidth, maxByHeight)) * 100) / 100;
 }
 
 export function getEyewearTagTheme(
@@ -914,8 +925,8 @@ export function computeA4EyewearTagLayout(
     gapYMm = minGapY;
     const gridW = cols * dims.totalWidthMm + (cols - 1) * gapXMm;
     const gridH = rows * dims.totalHeightMm + (rows - 1) * gapYMm;
-    marginXMm = Math.round(((pageWidthMm - gridW) / 2) * 100) / 100;
-    marginYMm = Math.round(((pageHeightMm - gridH) / 2) * 100) / 100;
+    marginXMm = Math.max(0, Math.round(((pageWidthMm - gridW) / 2) * 100) / 100);
+    marginYMm = Math.max(0, Math.round(((pageHeightMm - gridH) / 2) * 100) / 100);
   }
 
   const perPage = cols * rows;

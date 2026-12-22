@@ -31,6 +31,7 @@ import {
   filterEyewearTags,
   getEyewearTagStatus,
   getEyewearTagTheme,
+  getMaxDrawableQrSizeMm,
   groupPlacementsByPage,
   loadEyewearTagConfig,
   loadEyewearTagRegistry,
@@ -59,6 +60,30 @@ interface EyewearTagsViewProps {
 
 type StatusFilter = 'all' | 'pending' | 'outdated' | 'generated' | 'needs_tag' | 'selected';
 type StudioPreviewTab = EyewearTagPreviewMode | 'a4_sheet';
+type TagDimField =
+  | 'frontWidthMm'
+  | 'faceHeightMm'
+  | 'bridgeWidthMm'
+  | 'bridgeHeightMm'
+  | 'qrSizeMm';
+
+const TAG_DIM_LIMITS: Record<TagDimField, { min: number; max: number }> = {
+  frontWidthMm: { min: 1, max: 190 },
+  faceHeightMm: { min: 1, max: 130 },
+  bridgeWidthMm: { min: 0.5, max: 190 },
+  bridgeHeightMm: { min: 0.5, max: 200 },
+  qrSizeMm: { min: 0.5, max: 200 },
+};
+
+function configToDimDrafts(cfg: EyewearTagConfig): Record<TagDimField, string> {
+  return {
+    frontWidthMm: String(cfg.frontWidthMm),
+    faceHeightMm: String(cfg.faceHeightMm),
+    bridgeWidthMm: String(cfg.bridgeWidthMm),
+    bridgeHeightMm: String(cfg.bridgeHeightMm),
+    qrSizeMm: String(cfg.qrSizeMm),
+  };
+}
 
 export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
   lang,
@@ -81,6 +106,9 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
 
   const [registry, setRegistry] = useState<EyewearTagRegistry>(() => loadEyewearTagRegistry());
   const [tagConfig, setTagConfig] = useState<EyewearTagConfig>(() => loadEyewearTagConfig());
+  const [dimDrafts, setDimDrafts] = useState<Record<TagDimField, string>>(() =>
+    configToDimDrafts(loadEyewearTagConfig())
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
@@ -89,7 +117,7 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
   const [previewVariantId, setPreviewVariantId] = useState<string | null>(
     () => initialFocusVariantId || allTags[0]?.variantId || null
   );
-  const [previewTab, setPreviewTab] = useState<StudioPreviewTab>('a4_sheet');
+  const [previewTab, setPreviewTab] = useState<StudioPreviewTab>('spread');
   const [a4PreviewScope, setA4PreviewScope] = useState<'selection' | 'model'>('selection');
   const [busyAction, setBusyAction] = useState<'pdf' | 'print' | 'preview' | null>(null);
   const [printPayload, setPrintPayload] = useState<
@@ -97,8 +125,34 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
   >([]);
 
   const dims = useMemo(() => deriveTagDimensions(tagConfig), [tagConfig]);
+  const maxDrawableQrMm = useMemo(
+    () => getMaxDrawableQrSizeMm(dims, tagConfig.showModelName),
+    [dims, tagConfig.showModelName]
+  );
   const activeTheme = useMemo(() => getEyewearTagTheme(tagConfig.themeId), [tagConfig.themeId]);
   const singlePageLayout = useMemo(() => computeA4EyewearTagLayout(1, tagConfig), [tagConfig]);
+
+  useEffect(() => {
+    setDimDrafts((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      (Object.keys(TAG_DIM_LIMITS) as TagDimField[]).forEach((field) => {
+        const cur = prev[field];
+        const parsed = Number(cur);
+        if (cur.trim() === '' || cur.endsWith('.')) return;
+        if (Number.isFinite(parsed) && Math.abs(parsed - tagConfig[field]) < 0.001) return;
+        next[field] = String(tagConfig[field]);
+        changed = true;
+      });
+      return changed ? next : prev;
+    });
+  }, [
+    tagConfig.frontWidthMm,
+    tagConfig.faceHeightMm,
+    tagConfig.bridgeWidthMm,
+    tagConfig.bridgeHeightMm,
+    tagConfig.qrSizeMm,
+  ]);
 
   const updateTagConfig = (patch: Partial<EyewearTagConfig>) => {
     setTagConfig((prev) => {
@@ -111,6 +165,7 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
   const resetTagConfig = () => {
     const next = normalizeEyewearTagConfig(DEFAULT_TAG_CONFIG);
     setTagConfig(next);
+    setDimDrafts(configToDimDrafts(next));
     saveEyewearTagConfig(next);
     onToast(isEn ? 'Reset tag design & dimensions to default.' : 'تمت استعادة التصميم والمقاسات الافتراضية.');
   };
@@ -693,15 +748,22 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
                   <button
                     key={preset.id}
                     type="button"
-                    onClick={() =>
+                    onClick={() => {
                       updateTagConfig({
                         frontWidthMm: preset.frontWidthMm,
                         faceHeightMm: preset.faceHeightMm,
                         bridgeWidthMm: preset.bridgeWidthMm,
                         bridgeHeightMm: preset.bridgeHeightMm,
                         qrSizeMm: preset.qrSizeMm,
-                      })
-                    }
+                      });
+                      setDimDrafts({
+                        frontWidthMm: String(preset.frontWidthMm),
+                        faceHeightMm: String(preset.faceHeightMm),
+                        bridgeWidthMm: String(preset.bridgeWidthMm),
+                        bridgeHeightMm: String(preset.bridgeHeightMm),
+                        qrSizeMm: String(preset.qrSizeMm),
+                      });
+                    }}
                     className={`px-2.5 py-1 rounded-lg border font-bold cursor-pointer transition-colors ${
                       isMatch
                         ? 'bg-[#c9a24b] border-[#a8832f] text-white'
@@ -728,33 +790,65 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
             {(
               [
-                ['frontWidthMm', isEn ? 'Width (mm)' : 'عرض التاج (مم)', 16, 50, 0.5],
-                ['faceHeightMm', isEn ? 'Face Height (mm)' : 'ارتفاع الوجه (مم)', 22, 60, 0.5],
-                ['bridgeWidthMm', isEn ? 'Bridge Width (mm)' : 'عرض الجسر (مم)', 4, 20, 0.5],
-                ['bridgeHeightMm', isEn ? 'Bridge Length (mm)' : 'طول الجسر (مم)', 10, 45, 0.5],
-                ['qrSizeMm', isEn ? 'QR Size (mm)' : 'حجم QR (مم)', 8, 26, 0.5],
+                ['frontWidthMm', isEn ? 'Width (mm)' : 'عرض التاج (مم)'],
+                ['faceHeightMm', isEn ? 'Face Height (mm)' : 'ارتفاع الوجه (مم)'],
+                ['bridgeWidthMm', isEn ? 'Bridge Width (mm)' : 'عرض الجسر (مم)'],
+                ['bridgeHeightMm', isEn ? 'Bridge Length (mm)' : 'طول الجسر (مم)'],
+                ['qrSizeMm', isEn ? 'QR Size (mm)' : 'حجم QR (مم)'],
               ] as const
-            ).map(([field, label, min, max, step]) => (
-              <label key={field} className="block space-y-1">
-                <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
-                  {label}
-                </span>
-                <input
-                  type="number"
-                  min={min}
-                  max={max}
-                  step={step}
-                  dir="ltr"
-                  value={tagConfig[field]}
-                  onChange={(e) => {
-                    const num = Number(e.target.value);
-                    if (!Number.isFinite(num)) return;
-                    updateTagConfig({ [field]: num });
-                  }}
-                  className="w-full min-h-[36px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#f8fafc] dark:bg-[#0d1722] font-mono-num font-bold text-xs focus:outline-none focus:border-[#c9a24b]"
-                />
-              </label>
-            ))}
+            ).map(([field, label]) => {
+              const limits = TAG_DIM_LIMITS[field];
+              return (
+                <label key={field} className="block space-y-1">
+                  <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                    {label}
+                  </span>
+                  <input
+                    type="number"
+                    step="any"
+                    inputMode="decimal"
+                    dir="ltr"
+                    value={dimDrafts[field]}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setDimDrafts((prev) => ({ ...prev, [field]: raw }));
+                      const trimmed = raw.trim();
+                      if (!trimmed || trimmed.endsWith('.')) return;
+                      const num = Number(trimmed);
+                      if (!Number.isFinite(num) || num <= 0) return;
+                      updateTagConfig({ [field]: num });
+                    }}
+                    onBlur={() => {
+                      const raw = dimDrafts[field].trim();
+                      const num = Number(raw);
+                      if (raw === '' || !Number.isFinite(num) || num <= 0) {
+                        setDimDrafts((prev) => ({ ...prev, [field]: String(tagConfig[field]) }));
+                      } else {
+                        const rounded =
+                          Math.round(Math.min(limits.max, Math.max(limits.min, num)) * 100) / 100;
+                        updateTagConfig({ [field]: rounded });
+                        setDimDrafts((prev) => ({ ...prev, [field]: String(rounded) }));
+                      }
+                    }}
+                    className="w-full min-h-[36px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#f8fafc] dark:bg-[#0d1722] font-mono-num font-bold text-xs focus:outline-none focus:border-[#c9a24b]"
+                  />
+                  {field === 'bridgeWidthMm' && tagConfig.bridgeWidthMm > tagConfig.frontWidthMm && (
+                    <span className="block text-[10px] text-amber-600 dark:text-amber-400 leading-tight">
+                      {isEn
+                        ? `Fits up to ${tagConfig.frontWidthMm} mm inside card`
+                        : `يتناسب داخل البطاقة حتى ${tagConfig.frontWidthMm} مم`}
+                    </span>
+                  )}
+                  {field === 'qrSizeMm' && tagConfig.qrSizeMm > maxDrawableQrMm && (
+                    <span className="block text-[10px] text-amber-600 dark:text-amber-400 leading-tight">
+                      {isEn
+                        ? `Fits up to ${maxDrawableQrMm} mm inside card`
+                        : `يتناسب داخل البطاقة حتى ${maxDrawableQrMm} مم`}
+                    </span>
+                  )}
+                </label>
+              );
+            })}
 
             <div className="rounded-xl border border-[#c9a24b]/40 bg-[#fbf6ea] dark:bg-[#1a2936] px-3 py-2 flex flex-col justify-center">
               <span className="text-[10px] font-bold text-[#8f6c1e] dark:text-[#e8cf8b]">
@@ -877,8 +971,8 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
           <div className="inline-flex flex-wrap rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0d1722] p-0.5 text-xs font-bold">
             {(
               [
-                ['a4_sheet', isEn ? 'A4 Sheet' : 'صفحة A4 كاملة'],
                 ['spread', isEn ? `Strip (${dims.totalWidthMm}×${dims.totalHeightMm})` : 'متصل للطي'],
+                ['a4_sheet', isEn ? 'A4 Sheet' : 'صفحة A4 كاملة'],
                 ['front', isEn ? 'Front' : 'الأمامي'],
                 ['back', isEn ? 'Back' : 'الخلفي'],
               ] as const

@@ -5,6 +5,7 @@ import {
   EyewearTagConfig,
   EyewearTagRecord,
   getEyewearTagTheme,
+  getMaxDrawableQrSizeMm,
   normalizeEyewearTagConfig,
 } from '../lib/eyewearTag';
 import { renderQrPayloadDataUrl } from '../lib/eyewearTagPdf';
@@ -119,18 +120,22 @@ export const EyewearTagPreview: React.FC<EyewearTagPreviewProps> = ({
 
   // Render Front Face in local box (0..fW × 0..fH)
   const renderFrontSvg = () => {
-    const qrX = (fW - qrSize) / 2;
-    const qrY = Math.max(1.2, Math.min(2.0, (fH - qrSize) * 0.095));
-    const infoStartY = qrY + qrSize + 0.85;
-    const infoEndY = fH - 1.15;
-    const infoSpan = Math.max(9.0, infoEndY - infoStartY);
-    const brandY = infoStartY + infoSpan * (hasModel ? 0.11 : 0.13);
+    const maxDrawableQr = getMaxDrawableQrSizeMm(dims, hasModel);
+    const drawQrSize = Math.min(qrSize, maxDrawableQr);
+    const isOversizedQr = drawQrSize > fH - 13;
+    const qrX = (fW - drawQrSize) / 2;
+    const qrY = Math.max(isOversizedQr ? 0.95 : 1.2, Math.min(2.0, (fH - drawQrSize) * 0.095));
+    const bracketPad = qrX < 1.1 ? Math.max(0.12, Math.min(0.28, qrX - 0.72)) : 0.35;
+    const infoStartY = qrY + drawQrSize + (isOversizedQr ? 0.65 : 0.85);
+    const infoEndY = fH - (isOversizedQr ? 0.9 : 1.15);
+    const infoSpan = Math.max(6.5, infoEndY - infoStartY);
+    const brandY = infoStartY + infoSpan * (hasModel ? 0.11 : 0.11);
     const modelY = infoStartY + infoSpan * 0.28;
-    const colorY = infoStartY + infoSpan * (hasModel ? 0.44 : 0.33);
-    const priceY = infoStartY + infoSpan * (hasModel ? 0.65 : 0.59);
-    const codeY = infoStartY + infoSpan * (showSubSku ? 0.83 : 0.87);
-    const subSkuY = infoStartY + infoSpan * 0.96;
-    const priceBoxH = Math.max(2.6, Math.min(4.0, infoSpan * 0.27));
+    const colorY = infoStartY + infoSpan * (hasModel ? 0.44 : 0.32);
+    const priceY = infoStartY + infoSpan * (hasModel ? 0.65 : 0.58);
+    const codeY = infoStartY + infoSpan * (showSubSku ? 0.83 : 0.86);
+    const subSkuY = infoStartY + infoSpan * 0.97;
+    const priceBoxH = Math.max(2.3, Math.min(isOversizedQr ? 3.2 : 4.0, infoSpan * 0.24));
     const priceBoxW = fW - 3.2;
 
     return (
@@ -159,16 +164,16 @@ export const EyewearTagPreview: React.FC<EyewearTagPreviewProps> = ({
             href={qrDataUrl}
             x={qrX}
             y={qrY}
-            width={qrSize}
-            height={qrSize}
+            width={drawQrSize}
+            height={drawQrSize}
             style={{ imageRendering: 'pixelated' }}
           />
         ) : (
           <rect
             x={qrX + 0.4}
             y={qrY + 0.4}
-            width={qrSize - 0.8}
-            height={qrSize - 0.8}
+            width={Math.max(1, drawQrSize - 0.8)}
+            height={Math.max(1, drawQrSize - 0.8)}
             fill="#F8FAFC"
             stroke="#CBD5E1"
             strokeWidth={0.2}
@@ -176,14 +181,25 @@ export const EyewearTagPreview: React.FC<EyewearTagPreviewProps> = ({
         )}
 
         {cornerMarks(
-          qrX - 0.35,
-          qrY - 0.35,
-          qrSize + 0.7,
-          qrSize + 0.7,
-          1.35 * s,
+          qrX - bracketPad,
+          qrY - bracketPad,
+          drawQrSize + bracketPad * 2,
+          drawQrSize + bracketPad * 2,
+          1.25 * s,
           theme.qrCornerColor,
           0.18
         )}
+
+        <rect
+          x={0.55}
+          y={0.55}
+          width={fW - 1.1}
+          height={fH - 1.1}
+          rx={0.45}
+          fill="none"
+          stroke={theme.frontBorderOuter}
+          strokeWidth={0.22}
+        />
 
         <line
           x1={2.1}

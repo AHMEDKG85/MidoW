@@ -10,6 +10,7 @@ import {
   EyewearTagRecord,
   EyewearTagThemeSpec,
   getEyewearTagTheme,
+  getMaxDrawableQrSizeMm,
   groupPlacementsByPage,
   normalizeEyewearTagConfig,
   sanitizeTagFilenameToken,
@@ -399,7 +400,10 @@ function drawFrontFace(
 ): void {
   const fW = dims.frontWidthMm;
   const fH = dims.frontHeightMm;
-  const qrSizeMm = dims.qrSizeMm;
+  const hasModel = config.showModelName && Boolean(tag.modelName.trim());
+  const maxDrawableQr = getMaxDrawableQrSizeMm(dims, hasModel);
+  const qrSizeMm = Math.min(dims.qrSizeMm, maxDrawableQr);
+  const isOversizedQr = qrSizeMm > fH - 13;
   const s = Math.min(fW, fH) / 20;
 
   // White crisp front face fill
@@ -419,29 +423,38 @@ function drawFrontFace(
 
   // QR placement near top (closest to bridge when folded!)
   const qrXMm = (fW - qrSizeMm) / 2;
-  const qrYMm = Math.max(1.2, Math.min(2.0, (fH - qrSizeMm) * 0.095));
+  const qrYMm = Math.max(isOversizedQr ? 0.95 : 1.2, Math.min(2.0, (fH - qrSizeMm) * 0.095));
   const qrCanvas = createCrispQrCanvas(tag.qrPayload, Math.round(mm(qrSizeMm)));
   ctx.save();
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(qrCanvas, mm(qrXMm), mm(qrYMm), mm(qrSizeMm), mm(qrSizeMm));
   ctx.restore();
 
-  // Delicate luxury corner brackets around the QR box (inspired by attached PDFs)
+  // Re-stroke outer front border crisply on top so large QR white padding never erases it
+  ctx.save();
+  drawRoundedRectPath(ctx, mm(0.55), mm(0.55), mm(fW - 1.1), mm(fH - 1.1), mm(0.45));
+  ctx.strokeStyle = theme.frontBorderOuter;
+  ctx.lineWidth = Math.max(1.2, mm(0.22));
+  ctx.stroke();
+  ctx.restore();
+
+  // Delicate luxury corner brackets around the QR box (clamped inside outer frame)
+  const bracketPad = qrXMm < 1.1 ? Math.max(0.12, Math.min(0.28, qrXMm - 0.72)) : 0.35;
   drawCornerOrnaments(
     ctx,
-    mm(qrXMm - 0.35),
-    mm(qrYMm - 0.35),
-    mm(qrSizeMm + 0.7),
-    mm(qrSizeMm + 0.7),
-    mm(1.35 * s),
+    mm(qrXMm - bracketPad),
+    mm(qrYMm - bracketPad),
+    mm(qrSizeMm + bracketPad * 2),
+    mm(qrSizeMm + bracketPad * 2),
+    mm(1.25 * s),
     theme.qrCornerColor,
     Math.max(1, mm(0.18))
   );
 
   // Remaining vertical budget below QR for Brand + (optional Model) + Color + Price + Barcode/SKU
-  const infoStartY = qrYMm + qrSizeMm + 0.85;
-  const infoEndY = fH - 1.15;
-  const infoSpan = Math.max(9.0, infoEndY - infoStartY);
+  const infoStartY = qrYMm + qrSizeMm + (isOversizedQr ? 0.65 : 0.85);
+  const infoEndY = fH - (isOversizedQr ? 0.9 : 1.15);
+  const infoSpan = Math.max(6.5, infoEndY - infoStartY);
   const centerX = mm(fW / 2);
   const textMaxW = mm(fW - 3.0);
 
@@ -458,23 +471,30 @@ function drawFrontFace(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
-  const hasModel = config.showModelName && Boolean(tag.modelName.trim());
   const codeText = (tag.qrPayload || tag.sku).trim();
   const showSubSku = Boolean(tag.sku) && tag.sku.toUpperCase() !== codeText.toUpperCase();
 
   // Relative vertical slots inside infoSpan
-  const brandY = infoStartY + infoSpan * (hasModel ? 0.11 : 0.13);
+  const brandY = infoStartY + infoSpan * (hasModel ? 0.11 : 0.11);
   const modelY = infoStartY + infoSpan * 0.28;
-  const colorY = infoStartY + infoSpan * (hasModel ? 0.44 : 0.33);
-  const priceY = infoStartY + infoSpan * (hasModel ? 0.65 : 0.59);
-  const codeY = infoStartY + infoSpan * (showSubSku ? 0.83 : 0.87);
-  const subSkuY = infoStartY + infoSpan * 0.96;
+  const colorY = infoStartY + infoSpan * (hasModel ? 0.44 : 0.32);
+  const priceY = infoStartY + infoSpan * (hasModel ? 0.65 : 0.58);
+  const codeY = infoStartY + infoSpan * (showSubSku ? 0.83 : 0.86);
+  const subSkuY = infoStartY + infoSpan * 0.97;
 
   // Brand (uppercase bold)
   const brandLabel = (tag.brand || 'MIDO').toUpperCase();
   ctx.direction = 'ltr';
   ctx.fillStyle = theme.brandColor;
-  fitTextFont(ctx, brandLabel, textMaxW, mm(Math.min(2.4, 2.05 * s)), mm(1.15), 800, FONT_STACK);
+  fitTextFont(
+    ctx,
+    brandLabel,
+    textMaxW,
+    mm(Math.min(isOversizedQr ? 2.0 : 2.4, 2.05 * s)),
+    mm(1.1),
+    800,
+    FONT_STACK
+  );
   ctx.fillText(brandLabel, centerX, mm(brandY), textMaxW);
 
   // Optional model name (OFF by default per user preference)
@@ -490,11 +510,19 @@ function drawFrontFace(
   const isColorArabic = /[\u0600-\u06FF]/.test(tag.colorName);
   ctx.direction = isColorArabic ? 'rtl' : 'ltr';
   ctx.fillStyle = theme.colorTextColor;
-  fitTextFont(ctx, tag.colorName, textMaxW, mm(Math.min(2.1, 1.75 * s)), mm(1.05), 700, FONT_STACK);
+  fitTextFont(
+    ctx,
+    tag.colorName,
+    textMaxW,
+    mm(Math.min(isOversizedQr ? 1.75 : 2.1, 1.75 * s)),
+    mm(1.0),
+    700,
+    FONT_STACK
+  );
   ctx.fillText(tag.colorName, centerX, mm(colorY), textMaxW);
 
   // Price badge: solid rounded pill (Modern Navy / Minimal Black / Sky Pearl) OR gold-lined band (Classic Gold / Ivory)
-  const priceBoxH = Math.max(2.6, Math.min(4.0, infoSpan * 0.27));
+  const priceBoxH = Math.max(2.3, Math.min(isOversizedQr ? 3.2 : 4.0, infoSpan * 0.24));
   const priceBoxW = fW - 3.2;
   ctx.direction = 'ltr';
   ctx.save();
