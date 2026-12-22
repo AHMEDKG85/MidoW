@@ -784,6 +784,7 @@ export const InventoryShell: React.FC<InventoryShellProps> = ({
           onAddBranch={store.addBranch}
           onUpdateBranch={store.updateBranch}
           onSoftDeleteBranch={store.softDeleteBranch}
+          onTransferAndDeleteBranch={store.transferAndDeleteBranch}
           onNavigateToProducts={() => setActiveTab('products')}
           onToast={onToast}
         />

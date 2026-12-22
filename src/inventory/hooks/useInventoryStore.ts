@@ -971,18 +971,23 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
   );
 
   const softDeleteBranch = useCallback(
-    async (branchId: string): Promise<void> => {
+    async (branchId: string, options?: { skipActiveStockCheck?: boolean }): Promise<void> => {
       assertOnlineForCloudMutation();
       const target = branches.find((b) => b.id === branchId);
       if (!target) throw new Error('الفرع غير موجود');
       if (target.isDefault || branchId === DEFAULT_MAIN_BRANCH_ID) {
         throw new Error('لا يمكن حذف الفرع الرئيسي الافتراضي');
       }
-      const stockUnits = branchStock
-        .filter((s) => s.branchId === branchId)
-        .reduce((sum, s) => sum + Math.max(0, Math.trunc(s.qty)), 0);
-      if (stockUnits > 0) {
-        throw new Error(`لا يمكن حذف الفرع لوجود ${stockUnits} قطعة مخزون به — حوّل الكميات أولاً`);
+      if (!options?.skipActiveStockCheck) {
+        const activeVariantIds = new Set(
+          variants.filter((v) => v.status === 'active').map((v) => v.id)
+        );
+        const stockUnits = branchStock
+          .filter((s) => s.branchId === branchId && activeVariantIds.has(s.variantId))
+          .reduce((sum, s) => sum + Math.max(0, Math.trunc(s.qty)), 0);
+        if (stockUnits > 0) {
+          throw new Error(`لا يمكن حذف الفرع لوجود ${stockUnits} قطعة مخزون نشطة به — انقل الكميات أولاً`);
+        }
       }
 
       const updated: InvBranch = { ...target, status: 'trashed', deletedAtMs: Date.now() };
@@ -996,10 +1001,26 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
         }));
       }
       if (activeBranchIdState === branchId) {
-        setActiveBranchId(DEFAULT_MAIN_BRANCH_ID);
+        const fallbackBranch =
+          branches.find(
+            (b) =>
+              b.status === 'active' &&
+              b.id !== branchId &&
+              (b.isDefault || b.id === DEFAULT_MAIN_BRANCH_ID)
+          ) || branches.find((b) => b.status === 'active' && b.id !== branchId);
+        setActiveBranchId(fallbackBranch ? fallbackBranch.id : ALL_BRANCHES_ID);
       }
     },
-    [activeBranchIdState, assertOnlineForCloudMutation, branchStock, branches, commitLocalState, isCloudActive, setActiveBranchId]
+    [
+      activeBranchIdState,
+      assertOnlineForCloudMutation,
+      branchStock,
+      branches,
+      commitLocalState,
+      isCloudActive,
+      setActiveBranchId,
+      variants,
+    ]
   );
 
   const restoreBranch = useCallback(
@@ -1030,8 +1051,11 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
         throw new Error('لا يمكن حذف الفرع الرئيسي نهائياً');
       }
       const stockRows = branchStock.filter((s) => s.branchId === branchId);
-      if (stockRows.some((s) => s.qty > 0)) {
-        throw new Error('لا يمكن حذف فرع يحتوي على كميات مخزون غير صفرية');
+      const activeVariantIds = new Set(
+        variants.filter((v) => v.status === 'active').map((v) => v.id)
+      );
+      if (stockRows.some((s) => activeVariantIds.has(s.variantId) && s.qty > 0)) {
+        throw new Error('لا يمكن حذف فرع يحتوي على كميات مخزون نشطة غير صفرية');
       }
       if (isCloudActive) {
         await permanentlyDeleteBranchInFirestore(
@@ -1047,7 +1071,7 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
         }));
       }
     },
-    [assertOnlineForCloudMutation, branchStock, branches, commitLocalState, isCloudActive]
+    [assertOnlineForCloudMutation, branchStock, branches, commitLocalState, isCloudActive, variants]
   );
 
   // --- Categories ---
@@ -2178,6 +2202,62 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
       ownerId,
       settings.language,
       source,
+    ]
+  );
+
+  const transferAndDeleteBranch = useCallback(
+    async (branchId: string, targetBranchId: string): Promise<{ movedUnits: number }> => {
+      assertOnlineForCloudMutation();
+      const sourceBranch = branches.find((b) => b.id === branchId);
+      if (!sourceBranch) throw new Error('الفرع غير موجود');
+      if (sourceBranch.isDefault || branchId === DEFAULT_MAIN_BRANCH_ID) {
+        throw new Error('لا يمكن حذف الفرع الرئيسي الافتراضي');
+      }
+      const destBranch = branches.find((b) => b.id === targetBranchId && b.status === 'active');
+      if (!destBranch || destBranch.id === branchId) {
+        throw new Error('يرجى اختيار فرع بديل صالح لنقل المخزون إليه');
+      }
+
+      const sourceName = getBranchDisplayName(sourceBranch, settings.language);
+      const destName = getBranchDisplayName(destBranch, settings.language);
+      const activeVariantsList = (isCloudActive ? variants : localStateRef.current.variants).filter(
+        (v) => v.status === 'active'
+      );
+      const stockSource = isCloudActive ? branchStock : localStateRef.current.branchStock;
+
+      let movedUnits = 0;
+      for (const variant of activeVariantsList) {
+        const qty = resolveVariantBranchQty({
+          variant,
+          branchId,
+          branchStock: stockSource,
+        });
+        if (qty <= 0) continue;
+        await transferStock({
+          fromVariantId: variant.id,
+          toVariantId: variant.id,
+          fromBranchId: branchId,
+          toBranchId: destBranch.id,
+          fromBranchName: sourceName,
+          toBranchName: destName,
+          quantity: qty,
+          reason: `نقل تلقائي قبل حذف فرع (${sourceName} → ${destName})`,
+        });
+        movedUnits += qty;
+      }
+
+      await softDeleteBranch(branchId, { skipActiveStockCheck: true });
+      return { movedUnits };
+    },
+    [
+      assertOnlineForCloudMutation,
+      branchStock,
+      branches,
+      isCloudActive,
+      settings.language,
+      softDeleteBranch,
+      transferStock,
+      variants,
     ]
   );
 
@@ -3515,6 +3595,7 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
     addBranch,
     updateBranch,
     softDeleteBranch,
+    transferAndDeleteBranch,
     restoreBranch,
     permanentDeleteBranch,
     addCategory,
