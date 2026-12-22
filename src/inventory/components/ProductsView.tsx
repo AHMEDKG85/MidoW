@@ -21,6 +21,15 @@ import {
   resolveVariantBranchQty,
 } from '../lib/branches';
 import { downloadBarcodeLabelsPdf, openBarcodeLabelsPrintWindow, variantsToPrintableLabels } from '../lib/labelPdf';
+import {
+  buildEyewearTagBatch,
+  expandEyewearTagsByQty,
+  loadEyewearTagConfig,
+  loadEyewearTagRegistry,
+  markTagsGenerated,
+  saveEyewearTagRegistry,
+} from '../lib/eyewearTag';
+import { downloadEyewearTagsA4Pdf } from '../lib/eyewearTagPdf';
 import { searchInventoryVariants } from '../lib/search';
 import {
   DEFAULT_MAIN_BRANCH_ID,
@@ -336,64 +345,113 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
     }
   };
 
+  /**
+   * Builds and downloads a dedicated A4 Eyewear Tags PDF containing ONLY the given model's
+   * color variants expanded by each color's quantity (e.g. Black qty 3 + Gray qty 4 = 7 tags).
+   */
+  const handleDownloadModelTagsPdf = (model: InvModel | undefined, vars: InvVariant[]) => {
+    if (vars.length === 0) return;
+    try {
+      const modelsList = model ? [model] : activeModels;
+      const baseTags = buildEyewearTagBatch(vars, modelsList);
+      const expanded = expandEyewearTagsByQty(baseTags);
+      const prefix = model?.sku || baseTags[0]?.sku || baseTags[0]?.brand || 'model';
+      const brandLabel = model?.brand || baseTags[0]?.brand || 'MIDO';
+      const config = loadEyewearTagConfig();
+      const res = downloadEyewearTagsA4Pdf(expanded, {
+        config,
+        filenamePrefix: prefix,
+        headerTitle: `${brandLabel} (${prefix}) — ${expanded.length} pcs`,
+      });
+      const updatedRegistry = markTagsGenerated(loadEyewearTagRegistry(), baseTags);
+      saveEyewearTagRegistry(updatedRegistry);
+      const colorSummary = vars.map((v) => `${v.colorName}: ${v.qty}`).join(' · ');
+      onToast(
+        lang === 'en'
+          ? `Dedicated PDF ready: ${res.tagCount} tag(s) (${colorSummary})`
+          : `تم تحميل PDF مخصص للنظارة: ${res.tagCount} تاج (${colorSummary})`
+      );
+    } catch (err) {
+      onToast(
+        err instanceof Error
+          ? err.message
+          : lang === 'en'
+          ? 'Failed to generate dedicated tags PDF'
+          : 'تعذر إنشاء ملف PDF المخصص للتاجات'
+      );
+    }
+  };
+
   return (
     <div className="space-y-4">
-      {/* Post-Add Auto Barcode PDF Prompt */}
-      {recentlyCreatedVariants.length > 0 && (
-        <div
-          role="region"
-          aria-label="Printable barcode PDF ready"
-          className="rounded-2xl border border-[#c9a24b] bg-[#fbf6ea] dark:bg-[#1a2936] p-4 flex flex-wrap items-center justify-between gap-3"
-        >
-          <div>
-            <p className="text-sm font-extrabold text-[#8f6c1e] dark:text-[#e8cf8b]">
-              {lang === 'en'
-                ? `Generated ${recentlyCreatedVariants.length} unique Code 128 barcode(s) — ready to print`
-                : `تم توليد ${recentlyCreatedVariants.length} باركود فريد جاهز للطباعة فوراً`}
-            </p>
-            <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5 font-mono-num">
-              {recentlyCreatedVariants.map((v) => `${v.colorName}: ${v.barcode}`).join(' · ')}
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => handlePrintVariantsPdf(recentlyCreatedVariants, false)}
-              className="min-h-[38px] px-3.5 rounded-xl bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Printer className="w-4 h-4" />
-              <span>{lang === 'en' ? 'Download Labels PDF' : 'تحميل PDF الملصقات'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handlePrintVariantsPdf(recentlyCreatedVariants, true)}
-              className="min-h-[38px] px-3.5 rounded-xl border border-[#c9a24b] bg-white dark:bg-[#15232f] text-[#8f6c1e] dark:text-[#e8cf8b] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Printer className="w-4 h-4" />
-              <span>{lang === 'en' ? 'Open Print PDF' : 'فتح للطباعة'}</span>
-            </button>
-            {onOpenEyewearTag && recentlyCreatedVariants[0] && (
+      {/* Post-Add Auto Barcode & Dedicated Multi-Color Eyewear Tags PDF Prompt */}
+      {recentlyCreatedVariants.length > 0 && (() => {
+        const createdModel = activeModels.find((m) => m.id === recentlyCreatedVariants[0].modelId);
+        const createdTotalQty = expandEyewearTagsByQty(
+          buildEyewearTagBatch(recentlyCreatedVariants, createdModel ? [createdModel] : activeModels)
+        ).length;
+        return (
+          <div
+            role="region"
+            aria-label="Printable barcode PDF ready"
+            className="rounded-2xl border border-[#c9a24b] bg-[#fbf6ea] dark:bg-[#1a2936] p-4 flex flex-wrap items-center justify-between gap-3"
+          >
+            <div>
+              <p className="text-sm font-extrabold text-[#8f6c1e] dark:text-[#e8cf8b]">
+                {lang === 'en'
+                  ? `Added ${recentlyCreatedVariants.length} color(s) (${createdTotalQty} total tags) — dedicated PDF ready`
+                  : `تمت إضافة ${recentlyCreatedVariants.length} لون (إجمالي ${createdTotalQty} تاج) — ملف PDF مخصص لهذه النظارة جاهز`}
+              </p>
+              <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5 font-mono-num">
+                {recentlyCreatedVariants
+                  .map((v) => `${v.colorName} (×${v.qty}): ${v.barcode}`)
+                  .join(' · ')}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => onOpenEyewearTag(recentlyCreatedVariants[0].id)}
-                className="min-h-[38px] px-3.5 rounded-xl border border-sky-300 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/40 text-sky-800 dark:text-sky-300 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                onClick={() => handleDownloadModelTagsPdf(createdModel, recentlyCreatedVariants)}
+                className="min-h-[38px] px-3.5 rounded-xl bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
               >
                 <Tag className="w-4 h-4" />
-                <span>{lang === 'en' ? 'Open Eyewear Tag' : 'إنشاء تاج النظارة'}</span>
+                <span>
+                  {lang === 'en'
+                    ? `Download Model Tags PDF (${createdTotalQty})`
+                    : `تحميل PDF مخصص للنظارة (${createdTotalQty} تاج)`}
+                </span>
               </button>
-            )}
-            {onClearRecentlyCreated && (
               <button
                 type="button"
-                onClick={onClearRecentlyCreated}
-                className="text-xs text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 px-2 py-1 cursor-pointer"
+                onClick={() => handlePrintVariantsPdf(recentlyCreatedVariants, false)}
+                className="min-h-[38px] px-3.5 rounded-xl border border-[#c9a24b] bg-white dark:bg-[#15232f] text-[#8f6c1e] dark:text-[#e8cf8b] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
               >
-                ✕
+                <Printer className="w-4 h-4" />
+                <span>{lang === 'en' ? 'Barcode Labels PDF' : 'ملصقات باركود'}</span>
               </button>
-            )}
+              {onOpenEyewearTag && recentlyCreatedVariants[0] && (
+                <button
+                  type="button"
+                  onClick={() => onOpenEyewearTag(recentlyCreatedVariants[0].id)}
+                  className="min-h-[38px] px-3.5 rounded-xl border border-sky-300 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/40 text-sky-800 dark:text-sky-300 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Tag className="w-4 h-4" />
+                  <span>{lang === 'en' ? 'Preview Tag' : 'معاينة التاج'}</span>
+                </button>
+              )}
+              {onClearRecentlyCreated && (
+                <button
+                  type="button"
+                  onClick={onClearRecentlyCreated}
+                  className="text-xs text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 px-2 py-1 cursor-pointer"
+                >
+                  ✕
+                </button>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Category Filter Bar + Add Button */}
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -538,14 +596,33 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
                       <span>{dict.actions.addVariant}</span>
                     </button>
                     {modelVariants.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => handlePrintVariantsPdf(modelVariants, false)}
-                        className="min-h-[36px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#f3f9fd] dark:bg-[#1b3042] text-xs font-bold text-[#8f6c1e] dark:text-[#e8cf8b] inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <Printer className="w-3.5 h-3.5" />
-                        <span>{dict.actions.printPdf}</span>
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadModelTagsPdf(model, modelVariants)}
+                          title={
+                            lang === 'en'
+                              ? 'Download dedicated A4 Eyewear Tags PDF for this model (expanded by each color qty)'
+                              : 'تحميل PDF مخصص لتاجات هذه النظارة فقط (مكرر حسب كمية كل لون)'
+                          }
+                          className="min-h-[36px] px-3 rounded-xl border border-[#c9a24b] bg-[#fbf6ea] dark:bg-[#1f2c39] text-xs font-bold text-[#8f6c1e] dark:text-[#e8cf8b] inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Tag className="w-3.5 h-3.5" />
+                          <span>
+                            {lang === 'en'
+                              ? `Tags PDF (${totalModelQty > 0 ? totalModelQty : modelVariants.length})`
+                              : `PDF التاجات (${totalModelQty > 0 ? totalModelQty : modelVariants.length})`}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handlePrintVariantsPdf(modelVariants, false)}
+                          className="min-h-[36px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#f3f9fd] dark:bg-[#1b3042] text-xs font-bold text-[#8f6c1e] dark:text-[#e8cf8b] inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Printer className="w-3.5 h-3.5" />
+                          <span>{dict.actions.printPdf}</span>
+                        </button>
+                      </>
                     )}
                     <button
                       type="button"

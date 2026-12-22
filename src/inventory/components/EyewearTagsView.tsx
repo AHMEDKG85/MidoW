@@ -7,7 +7,11 @@ import {
   Download,
   ExternalLink,
   Eye,
+  FileText,
+  Palette,
   Printer,
+  RotateCcw,
+  Ruler,
   Scissors,
   Search,
   Sparkles,
@@ -15,24 +19,33 @@ import {
 } from 'lucide-react';
 import { InvLanguage, InvModel, InvVariant } from '../types';
 import {
-  A4_TAG_SHEET,
   buildEyewearTagBatch,
   computeA4EyewearTagLayout,
+  DEFAULT_TAG_CONFIG,
+  deriveTagDimensions,
+  expandEyewearTagsByQty,
+  EYEWEAR_TAG_THEME_LIST,
+  EyewearTagConfig,
   EyewearTagRecord,
   EyewearTagRegistry,
   filterEyewearTags,
   getEyewearTagStatus,
+  getEyewearTagTheme,
   groupPlacementsByPage,
+  loadEyewearTagConfig,
   loadEyewearTagRegistry,
   markTagsGenerated,
+  normalizeEyewearTagConfig,
+  saveEyewearTagConfig,
   saveEyewearTagRegistry,
-  TAG_DIMS,
+  TAG_SIZE_PRESETS,
 } from '../lib/eyewearTag';
 import {
   downloadEyewearTagsA4Pdf,
   openEyewearTagsPdfPreview,
   renderEyewearTagSpreadDataUrl,
 } from '../lib/eyewearTagPdf';
+import { EyewearTagA4Preview } from './EyewearTagA4Preview';
 import { EyewearTagPreview, EyewearTagPreviewMode } from './EyewearTagPreview';
 
 interface EyewearTagsViewProps {
@@ -45,6 +58,7 @@ interface EyewearTagsViewProps {
 }
 
 type StatusFilter = 'all' | 'pending' | 'outdated' | 'generated' | 'needs_tag' | 'selected';
+type StudioPreviewTab = EyewearTagPreviewMode | 'a4_sheet';
 
 export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
   lang,
@@ -66,19 +80,40 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
   );
 
   const [registry, setRegistry] = useState<EyewearTagRegistry>(() => loadEyewearTagRegistry());
+  const [tagConfig, setTagConfig] = useState<EyewearTagConfig>(() => loadEyewearTagConfig());
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [useStockQty, setUseStockQty] = useState(false);
+  const [customCopies, setCustomCopies] = useState<Record<string, number>>({});
   const [previewVariantId, setPreviewVariantId] = useState<string | null>(
     () => initialFocusVariantId || allTags[0]?.variantId || null
   );
-  const [previewMode, setPreviewMode] = useState<EyewearTagPreviewMode>('spread');
-  const [showCutMarks, setShowCutMarks] = useState(true);
-  const [showFoldLine, setShowFoldLine] = useState(true);
+  const [previewTab, setPreviewTab] = useState<StudioPreviewTab>('a4_sheet');
+  const [a4PreviewScope, setA4PreviewScope] = useState<'selection' | 'model'>('selection');
   const [busyAction, setBusyAction] = useState<'pdf' | 'print' | 'preview' | null>(null);
   const [printPayload, setPrintPayload] = useState<
     Array<{ tag: EyewearTagRecord; dataUrl: string }>
   >([]);
+
+  const dims = useMemo(() => deriveTagDimensions(tagConfig), [tagConfig]);
+  const activeTheme = useMemo(() => getEyewearTagTheme(tagConfig.themeId), [tagConfig.themeId]);
+  const singlePageLayout = useMemo(() => computeA4EyewearTagLayout(1, tagConfig), [tagConfig]);
+
+  const updateTagConfig = (patch: Partial<EyewearTagConfig>) => {
+    setTagConfig((prev) => {
+      const next = normalizeEyewearTagConfig({ ...prev, ...patch });
+      saveEyewearTagConfig(next);
+      return next;
+    });
+  };
+
+  const resetTagConfig = () => {
+    const next = normalizeEyewearTagConfig(DEFAULT_TAG_CONFIG);
+    setTagConfig(next);
+    saveEyewearTagConfig(next);
+    onToast(isEn ? 'Reset tag design & dimensions to default.' : 'تمت استعادة التصميم والمقاسات الافتراضية.');
+  };
 
   // Sync focus when navigated directly from a product row or post-add banner
   useEffect(() => {
@@ -138,9 +173,66 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
     [allTags, previewVariantId]
   );
 
-  const selectedPageCount = selectedTags.length > 0
-    ? computeA4EyewearTagLayout(selectedTags.length).pageCount
-    : 0;
+  const previewModelTags = useMemo(() => {
+    if (!previewTag) return [];
+    return allTags.filter((t) => t.modelId === previewTag.modelId);
+  }, [allTags, previewTag]);
+
+  const previewModelExpanded = useMemo(
+    () => expandEyewearTagsByQty(previewModelTags),
+    [previewModelTags]
+  );
+
+  const resolveEffectiveCopies = (tag: EyewearTagRecord): number => {
+    if (Object.prototype.hasOwnProperty.call(customCopies, tag.variantId)) {
+      return Math.max(0, Math.min(200, Math.trunc(customCopies[tag.variantId] || 0)));
+    }
+    return useStockQty ? Math.max(1, tag.qty || 1) : 1;
+  };
+
+  const expandTargets = (targets: EyewearTagRecord[]): EyewearTagRecord[] => {
+    const map: Record<string, number> = {};
+    for (const t of targets) {
+      map[t.variantId] = resolveEffectiveCopies(t);
+    }
+    const expanded = expandEyewearTagsByQty(targets, map);
+    return expanded.length > 0 ? expanded : targets;
+  };
+
+  const expandedSelectedTags = useMemo(() => {
+    if (selectedTags.length === 0) return [];
+    const map: Record<string, number> = {};
+    for (const t of selectedTags) {
+      map[t.variantId] = Object.prototype.hasOwnProperty.call(customCopies, t.variantId)
+        ? Math.max(0, Math.min(200, Math.trunc(customCopies[t.variantId] || 0)))
+        : useStockQty
+        ? Math.max(1, t.qty || 1)
+        : 1;
+    }
+    const out = expandEyewearTagsByQty(selectedTags, map);
+    return out.length > 0 ? out : selectedTags;
+  }, [selectedTags, customCopies, useStockQty]);
+
+  const a4PreviewTags = useMemo(() => {
+    if (a4PreviewScope === 'model' && previewModelExpanded.length > 0) {
+      return previewModelExpanded;
+    }
+    if (expandedSelectedTags.length > 0) return expandedSelectedTags;
+    return previewTag ? [previewTag] : [];
+  }, [a4PreviewScope, previewModelExpanded, expandedSelectedTags, previewTag]);
+
+  const a4PreviewHeaderTitle = useMemo(() => {
+    if (a4PreviewScope === 'model' && previewTag) {
+      const baseSku = models.find((m) => m.id === previewTag.modelId)?.sku || previewTag.sku;
+      return `${previewTag.brand} (${baseSku}) — ${a4PreviewTags.length} pcs`;
+    }
+    return undefined;
+  }, [a4PreviewScope, previewTag, models, a4PreviewTags.length]);
+
+  const selectedPageCount =
+    expandedSelectedTags.length > 0
+      ? computeA4EyewearTagLayout(expandedSelectedTags.length, tagConfig).pageCount
+      : 0;
 
   const persistGenerated = (targets: EyewearTagRecord[]) => {
     if (targets.length === 0) return;
@@ -160,13 +252,9 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
     });
   };
 
-  const selectAllVisible = () => {
-    setSelectedIds(new Set(filteredTags.map((t) => t.variantId)));
-  };
-
-  const selectAllInventory = () => {
-    setSelectedIds(new Set(allTags.map((t) => t.variantId)));
-  };
+  const selectAllVisible = () => setSelectedIds(new Set(filteredTags.map((t) => t.variantId)));
+  const selectAllInventory = () => setSelectedIds(new Set(allTags.map((t) => t.variantId)));
+  const clearSelection = () => setSelectedIds(new Set());
 
   const selectAllUntagged = () => {
     const ids = allTags
@@ -190,8 +278,6 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
     }
   };
 
-  const clearSelection = () => setSelectedIds(new Set());
-
   const getTargetsOrToast = (): EyewearTagRecord[] | null => {
     const targets = selectedTags.length > 0 ? selectedTags : previewTag ? [previewTag] : [];
     if (targets.length === 0) {
@@ -213,26 +299,31 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
     });
     onToast(
       isEn
-        ? `Generated ${targets.length} unique eyewear tag(s) from live inventory.`
-        : `تم إنشاء ${targets.length} تاج فريد من بيانات المخزون الحقيقية بنجاح.`
+        ? `Generated ${targets.length} unique eyewear tag(s) (${activeTheme.nameEn}).`
+        : `تم إنشاء ${targets.length} تاج فريد بشكل «${activeTheme.nameAr}».`
     );
   };
 
-  const handleDownloadPdf = async (overrideTargets?: EyewearTagRecord[]) => {
-    const targets = overrideTargets ?? getTargetsOrToast();
-    if (!targets || targets.length === 0) return;
+  const handleDownloadPdf = async (
+    overrideTargets?: EyewearTagRecord[],
+    pdfMeta?: { filenamePrefix?: string; headerTitle?: string; skipExpand?: boolean }
+  ) => {
+    const rawTargets = overrideTargets ?? getTargetsOrToast();
+    if (!rawTargets || rawTargets.length === 0) return;
+    const targets = pdfMeta?.skipExpand ? rawTargets : expandTargets(rawTargets);
     setBusyAction('pdf');
     try {
       await new Promise((r) => setTimeout(r, 20));
       const res = downloadEyewearTagsA4Pdf(targets, {
-        showCutMarks,
-        showFoldLine,
+        config: tagConfig,
+        filenamePrefix: pdfMeta?.filenamePrefix,
+        headerTitle: pdfMeta?.headerTitle,
       });
-      persistGenerated(targets);
+      persistGenerated(rawTargets);
       onToast(
         isEn
-          ? `Downloaded A4 PDF: ${res.tagCount} unique tag(s) across ${res.pageCount} page(s).`
-          : `تم تحميل PDF مقاس A4: ${res.tagCount} تاج مختلف في ${res.pageCount} صفحة (100% Actual Size).`
+          ? `Downloaded A4 PDF (${activeTheme.nameEn}): ${res.tagCount} tag(s) · ${res.pageCount} page(s).`
+          : `تم تحميل PDF (${activeTheme.nameAr}): ${res.tagCount} تاج في ${res.pageCount} صفحة A4 (100% Actual Size).`
       );
     } catch (err) {
       onToast(
@@ -247,14 +338,27 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
     }
   };
 
+  const handleDownloadDedicatedModelPdf = async (modelTags: EyewearTagRecord[]) => {
+    if (modelTags.length === 0) return;
+    const expanded = expandEyewearTagsByQty(modelTags);
+    const first = modelTags[0];
+    const baseSku = models.find((m) => m.id === first.modelId)?.sku || first.sku;
+    await handleDownloadPdf(expanded, {
+      filenamePrefix: baseSku || first.brand,
+      headerTitle: `${first.brand} (${baseSku}) — ${expanded.length} pcs`,
+      skipExpand: true,
+    });
+  };
+
   const handleOpenPdfTab = async (overrideTargets?: EyewearTagRecord[]) => {
-    const targets = overrideTargets ?? getTargetsOrToast();
-    if (!targets || targets.length === 0) return;
+    const rawTargets = overrideTargets ?? getTargetsOrToast();
+    if (!rawTargets || rawTargets.length === 0) return;
+    const targets = expandTargets(rawTargets);
     setBusyAction('preview');
     try {
       await new Promise((r) => setTimeout(r, 20));
-      openEyewearTagsPdfPreview(targets, { showCutMarks, showFoldLine });
-      persistGenerated(targets);
+      openEyewearTagsPdfPreview(targets, { config: tagConfig });
+      persistGenerated(rawTargets);
     } catch (err) {
       onToast(
         err instanceof Error
@@ -269,22 +373,29 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
   };
 
   const handleDirectPrint = async (overrideTargets?: EyewearTagRecord[]) => {
-    const targets = overrideTargets ?? getTargetsOrToast();
-    if (!targets || targets.length === 0) return;
+    const rawTargets = overrideTargets ?? getTargetsOrToast();
+    if (!rawTargets || rawTargets.length === 0) return;
+    const targets = expandTargets(rawTargets);
     setBusyAction('print');
     try {
       await new Promise((r) => setTimeout(r, 20));
-      const rendered = targets.map((tag) => ({
-        tag,
-        dataUrl: renderEyewearTagSpreadDataUrl(tag, {
-          pxPerMm: 22,
-          showFoldLine,
-          showCutContour: showCutMarks,
-          format: 'png',
-        }),
-      }));
+      const dataUrlCache = new Map<string, string>();
+      const rendered = targets.map((tag) => {
+        let dataUrl = dataUrlCache.get(tag.variantId);
+        if (!dataUrl) {
+          dataUrl = renderEyewearTagSpreadDataUrl(tag, {
+            pxPerMm: 22,
+            showFoldLine: tagConfig.showFoldLine,
+            showCutContour: tagConfig.showCutMarks,
+            format: 'png',
+            config: tagConfig,
+          });
+          dataUrlCache.set(tag.variantId, dataUrl);
+        }
+        return { tag, dataUrl };
+      });
       setPrintPayload(rendered);
-      persistGenerated(targets);
+      persistGenerated(rawTargets);
 
       await new Promise((r) => setTimeout(r, 120));
       document.body.classList.add('printing-eyewear-tags');
@@ -295,7 +406,6 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
       };
       window.addEventListener('afterprint', cleanup);
       window.print();
-      // Fallback cleanup in case a browser doesn't fire afterprint reliably
       window.setTimeout(cleanup, 4000);
     } catch (err) {
       document.body.classList.remove('printing-eyewear-tags');
@@ -326,9 +436,9 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
 
   const printPages = useMemo(() => {
     if (printPayload.length === 0) return [];
-    const layout = computeA4EyewearTagLayout(printPayload.length);
+    const layout = computeA4EyewearTagLayout(printPayload.length, tagConfig);
     return groupPlacementsByPage(printPayload, layout);
-  }, [printPayload]);
+  }, [printPayload, tagConfig]);
 
   const statusBadge = (status: 'pending' | 'generated' | 'outdated') => {
     if (status === 'generated') {
@@ -355,9 +465,26 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
     );
   };
 
+  const samplePreviewTag: EyewearTagRecord = previewTag || {
+    variantId: 'sample_preview',
+    modelId: 'sample_model',
+    sku: 'TR-3209',
+    qrPayload: 'MO00000903',
+    brand: 'MIDO ROUND',
+    modelName: 'Classic Frame',
+    colorName: 'Black',
+    price: 450,
+    priceFormatted: '450 EGP',
+    size: '50-20-145',
+    qty: 1,
+    dataHash: 'sample00',
+    skuAutoGenerated: false,
+    qrAutoGenerated: false,
+  };
+
   return (
     <div className="space-y-4">
-      {/* Header & Summary */}
+      {/* Header & Main Actions */}
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#15232f] p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -367,8 +494,8 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               {isEn
-                ? 'Individual luxury horizontal tags linked directly to real inventory records (Front 30×20 mm · Bridge 25×7 mm · Back 30×20 mm).'
-                : 'تاج مستقل وفريد لكل نظارة مرتبط مباشرةً بقاعدة بيانات المخزون (أمامي 30×20 مم · جسر 25×7 مم · خلفي 30×20 مم).'}
+                ? 'Choose between 5 luxury tag styles, customize exact millimeter dimensions, and inspect the live A4 sheet before downloading.'
+                : 'اختر من بين 5 تصاميم فاخرة، وتحكم في مقاسات التاج بالمليمتر، وعاين صفحة A4 الكاملة قبل التحميل أو الطباعة.'}
             </p>
           </div>
 
@@ -383,24 +510,6 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
               {isEn ? `Needs Tag: ${counts.needsTag}` : `بانتظار التاج: ${counts.needsTag}`}
             </span>
           </div>
-        </div>
-
-        {/* Exact Specs & Windows Print Hint */}
-        <div className="rounded-xl border border-[#c9a24b]/35 bg-[#fbf6ea] dark:bg-[#1a2936] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#785610] dark:text-[#e8cf8b]">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-semibold">
-            <span>الوجه الأمامي: {TAG_DIMS.frontWidthMm}×{TAG_DIMS.frontHeightMm} مم</span>
-            <span>·</span>
-            <span>الجسر: {TAG_DIMS.bridgeWidthMm}×{TAG_DIMS.bridgeHeightMm} مم (خط طي بالمنتصف)</span>
-            <span>·</span>
-            <span>الوجه الخلفي: {TAG_DIMS.backWidthMm}×{TAG_DIMS.backHeightMm} مم</span>
-            <span>·</span>
-            <span>A4: تاجان بكل صف ({A4_TAG_SHEET.perPage} تاج/صفحة)</span>
-          </div>
-          <span className="font-bold">
-            {isEn
-              ? 'Print Setting: A4 · 100% Actual Size'
-              : 'إعداد الطباعة: A4 · 100% Actual Size (بدون تصغير)'}
-          </span>
         </div>
 
         {/* Action Toolbar */}
@@ -422,6 +531,19 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
           <button
             type="button"
             disabled={busyAction !== null || allTags.length === 0}
+            onClick={() => {
+              setA4PreviewScope('selection');
+              setPreviewTab('a4_sheet');
+            }}
+            className="min-h-[40px] px-4 rounded-xl border border-sky-300 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/30 text-sky-800 dark:text-sky-300 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+          >
+            <FileText className="w-4 h-4" />
+            <span>{isEn ? 'Preview A4 Sheet' : 'معاينة صفحة A4'}</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={busyAction !== null || allTags.length === 0}
             onClick={() => void handleDownloadPdf()}
             className="min-h-[40px] px-4 rounded-xl border border-[#c9a24b] bg-white dark:bg-[#0d1722] text-[#8f6c1e] dark:text-[#e8cf8b] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 hover:bg-[#fbf6ea] dark:hover:bg-[#1a2936]"
           >
@@ -432,8 +554,8 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
                   ? 'Building PDF...'
                   : 'جاري تجهيز PDF...'
                 : isEn
-                ? `Download A4 PDF${selectedTags.length > 0 ? ` (${selectedTags.length} · ${selectedPageCount}p)` : ''}`
-                : `تحميل PDF${selectedTags.length > 0 ? ` (${selectedTags.length} · ${selectedPageCount} ص)` : ''}`}
+                ? `Download A4 PDF${expandedSelectedTags.length > 0 ? ` (${expandedSelectedTags.length} · ${selectedPageCount}p)` : ''}`
+                : `تحميل PDF${expandedSelectedTags.length > 0 ? ` (${expandedSelectedTags.length} تاج · ${selectedPageCount} ص)` : ''}`}
             </span>
           </button>
 
@@ -470,122 +592,434 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
             type="button"
             disabled={busyAction !== null || counts.needsTag === 0}
             onClick={handlePrintAllUntagged}
-            className="min-h-[40px] px-3.5 rounded-xl border border-sky-300 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/30 text-sky-800 dark:text-sky-300 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            className="min-h-[40px] px-3.5 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
           >
             <Printer className="w-3.5 h-3.5" />
             <span>
               {isEn
                 ? `Print Untagged (${counts.needsTag})`
-                : `طباعة التي بدون تاج (${counts.needsTag})`}
+                : `طباعة بدون تاج (${counts.needsTag})`}
             </span>
           </button>
+        </div>
+      </div>
 
-          <div className="flex items-center gap-3 ms-auto text-xs">
+      {/* Design Style Picker & Custom Dimensions Studio */}
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#15232f] p-4 sm:p-5 space-y-5">
+        {/* 1. Theme / Shape Picker */}
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-extrabold flex items-center gap-2 text-slate-900 dark:text-white">
+              <Palette className="w-4 h-4 text-[#c9a24b]" />
+              <span>{isEn ? 'Choose Tag Style' : 'اختر شكل وتصميم التاج'}</span>
+            </h3>
+            <span className="text-[11px] font-bold text-[#8f6c1e] dark:text-[#e8cf8b]">
+              {isEn ? `Selected: ${activeTheme.nameEn}` : `التصميم المختار: ${activeTheme.nameAr}`}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+            {EYEWEAR_TAG_THEME_LIST.map((t) => {
+              const selected = tagConfig.themeId === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => updateTagConfig({ themeId: t.id })}
+                  className={`rounded-xl border p-2.5 text-start transition-all cursor-pointer flex flex-col gap-2 ${
+                    selected
+                      ? 'border-[#c9a24b] ring-2 ring-[#c9a24b]/35 bg-[#fbf6ea] dark:bg-[#1a2936]'
+                      : 'border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-[#0d1722] hover:border-[#c9a24b]/60'
+                  }`}
+                >
+                  {/* Real mini SVG back/front dual swatch */}
+                  <div className="flex items-center justify-center gap-1.5 bg-white/80 dark:bg-slate-900/50 rounded-lg p-1.5 border border-slate-100 dark:border-slate-800" dir="ltr">
+                    <div className="w-8">
+                      <EyewearTagPreview
+                        tag={samplePreviewTag}
+                        config={{ ...tagConfig, themeId: t.id }}
+                        mode="back"
+                        showDimensions={false}
+                        showShadow={false}
+                      />
+                    </div>
+                    <div className="w-8">
+                      <EyewearTagPreview
+                        tag={samplePreviewTag}
+                        config={{ ...tagConfig, themeId: t.id }}
+                        mode="front"
+                        showDimensions={false}
+                        showShadow={false}
+                      />
+                    </div>
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className="w-2.5 h-2.5 rounded-full border shrink-0"
+                        style={{ backgroundColor: t.swatchPrimary, borderColor: t.swatchAccent }}
+                      />
+                      <span className="text-xs font-extrabold truncate text-slate-900 dark:text-white">
+                        {isEn ? t.nameEn : t.nameAr}
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug line-clamp-1">
+                      {isEn ? t.descEn : t.descAr}
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* 2. Custom Tag Dimensions & Presets */}
+        <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-extrabold flex items-center gap-2 text-slate-900 dark:text-white">
+              <Ruler className="w-4 h-4 text-[#c9a24b]" />
+              <span>{isEn ? 'Customize Tag Dimensions (mm)' : 'التحكم في مقاسات التاج (بالمليمتر)'}</span>
+            </h3>
+
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              {TAG_SIZE_PRESETS.map((preset) => {
+                const isMatch =
+                  Math.abs(tagConfig.frontWidthMm - preset.frontWidthMm) < 0.05 &&
+                  Math.abs(tagConfig.faceHeightMm - preset.faceHeightMm) < 0.05 &&
+                  Math.abs(tagConfig.bridgeWidthMm - preset.bridgeWidthMm) < 0.05 &&
+                  Math.abs(tagConfig.bridgeHeightMm - preset.bridgeHeightMm) < 0.05 &&
+                  Math.abs(tagConfig.qrSizeMm - preset.qrSizeMm) < 0.05;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() =>
+                      updateTagConfig({
+                        frontWidthMm: preset.frontWidthMm,
+                        faceHeightMm: preset.faceHeightMm,
+                        bridgeWidthMm: preset.bridgeWidthMm,
+                        bridgeHeightMm: preset.bridgeHeightMm,
+                        qrSizeMm: preset.qrSizeMm,
+                      })
+                    }
+                    className={`px-2.5 py-1 rounded-lg border font-bold cursor-pointer transition-colors ${
+                      isMatch
+                        ? 'bg-[#c9a24b] border-[#a8832f] text-white'
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-slate-600 dark:text-slate-300 hover:border-[#c9a24b]'
+                    }`}
+                  >
+                    {isEn ? preset.labelEn : preset.labelAr}
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                onClick={resetTagConfig}
+                className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-slate-800 dark:hover:text-white inline-flex items-center gap-1 cursor-pointer"
+                title={isEn ? 'Reset defaults' : 'إرجاع الافتراضي'}
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>{isEn ? 'Reset' : 'افتراضي'}</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
+            {(
+              [
+                ['frontWidthMm', isEn ? 'Width (mm)' : 'عرض التاج (مم)', 16, 50, 0.5],
+                ['faceHeightMm', isEn ? 'Face Height (mm)' : 'ارتفاع الوجه (مم)', 22, 60, 0.5],
+                ['bridgeWidthMm', isEn ? 'Bridge Width (mm)' : 'عرض الجسر (مم)', 4, 20, 0.5],
+                ['bridgeHeightMm', isEn ? 'Bridge Length (mm)' : 'طول الجسر (مم)', 10, 45, 0.5],
+                ['qrSizeMm', isEn ? 'QR Size (mm)' : 'حجم QR (مم)', 8, 26, 0.5],
+              ] as const
+            ).map(([field, label, min, max, step]) => (
+              <label key={field} className="block space-y-1">
+                <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                  {label}
+                </span>
+                <input
+                  type="number"
+                  min={min}
+                  max={max}
+                  step={step}
+                  dir="ltr"
+                  value={tagConfig[field]}
+                  onChange={(e) => {
+                    const num = Number(e.target.value);
+                    if (!Number.isFinite(num)) return;
+                    updateTagConfig({ [field]: num });
+                  }}
+                  className="w-full min-h-[36px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#f8fafc] dark:bg-[#0d1722] font-mono-num font-bold text-xs focus:outline-none focus:border-[#c9a24b]"
+                />
+              </label>
+            ))}
+
+            <div className="rounded-xl border border-[#c9a24b]/40 bg-[#fbf6ea] dark:bg-[#1a2936] px-3 py-2 flex flex-col justify-center">
+              <span className="text-[10px] font-bold text-[#8f6c1e] dark:text-[#e8cf8b]">
+                {isEn ? 'A4 Auto-Fit' : 'السعة التلقائية A4'}
+              </span>
+              <span className="text-sm font-extrabold font-mono-num text-slate-900 dark:text-white" dir="ltr">
+                {singlePageLayout.cols}×{singlePageLayout.rows} = {singlePageLayout.perPage}
+              </span>
+              <span className="text-[10px] text-slate-500 dark:text-slate-400 font-mono-num" dir="ltr">
+                {dims.totalWidthMm}×{dims.totalHeightMm} mm
+              </span>
+            </div>
+          </div>
+
+          {/* Orientation & Print Options */}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-1 text-xs">
+            <label className="inline-flex items-center gap-1.5 font-semibold">
+              <span className="text-slate-500 dark:text-slate-400">
+                {isEn ? 'Orientation:' : 'الاتجاه:'}
+              </span>
+              <select
+                value={tagConfig.orientation}
+                onChange={(e) =>
+                  updateTagConfig({
+                    orientation: e.target.value as EyewearTagConfig['orientation'],
+                  })
+                }
+                className="min-h-[32px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-xs font-bold"
+              >
+                <option value="front_bottom_upright">
+                  {isEn ? 'Front upright (Bottom) · Back 180° (Top)' : 'الأمامي معدول بالأسفل · الخلفي مقلوب بالأعلى'}
+                </option>
+                <option value="back_bottom_upright">
+                  {isEn ? 'Back upright (Bottom) · Front 180° (Top)' : 'الخلفي معدول بالأسفل · الأمامي مقلوب بالأعلى'}
+                </option>
+              </select>
+            </label>
+
+            <label className="inline-flex items-center gap-1.5 cursor-pointer select-none font-bold text-[#8f6c1e] dark:text-[#e8cf8b]">
+              <input
+                type="checkbox"
+                checked={useStockQty}
+                onChange={(e) => {
+                  setUseStockQty(e.target.checked);
+                  setCustomCopies({});
+                }}
+              />
+              <span>{isEn ? 'Copies = Stock Qty' : 'تكرار حسب الكمية'}</span>
+            </label>
+
             <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
               <input
                 type="checkbox"
-                checked={showCutMarks}
-                onChange={(e) => setShowCutMarks(e.target.checked)}
+                checked={tagConfig.showModelName}
+                onChange={(e) => updateTagConfig({ showModelName: e.target.checked })}
+              />
+              <span>{isEn ? 'Show model name' : 'إظهار اسم الموديل'}</span>
+            </label>
+
+            <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={tagConfig.showCutMarks}
+                onChange={(e) => updateTagConfig({ showCutMarks: e.target.checked })}
               />
               <Scissors className="w-3.5 h-3.5 text-slate-400" />
               <span>{isEn ? 'Cut marks' : 'علامات القص'}</span>
             </label>
+
             <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
               <input
                 type="checkbox"
-                checked={showFoldLine}
-                onChange={(e) => setShowFoldLine(e.target.checked)}
+                checked={tagConfig.showFoldLine}
+                onChange={(e) => updateTagConfig({ showFoldLine: e.target.checked })}
               />
               <span>{isEn ? 'Fold line' : 'خط الطي'}</span>
+            </label>
+
+            <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={tagConfig.showFoldLabel}
+                onChange={(e) => updateTagConfig({ showFoldLabel: e.target.checked })}
+              />
+              <span>{isEn ? 'FOLD label' : 'كلمة FOLD'}</span>
+            </label>
+
+            <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={tagConfig.showScaleCheck}
+                onChange={(e) => updateTagConfig({ showScaleCheck: e.target.checked })}
+              />
+              <span>{isEn ? '50mm ruler' : 'مسطرة 50 مم'}</span>
             </label>
           </div>
         </div>
       </div>
 
-      {/* Live Preview Panel */}
-      {previewTag && (
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#15232f] p-4 sm:p-5 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <Eye className="w-4 h-4 text-[#c9a24b] shrink-0" />
-              <div className="min-w-0">
-                <h3 className="text-sm font-extrabold truncate">
-                  {isEn ? 'Live Tag Preview' : 'معاينة التاج الحقيقية'} · {previewTag.brand} {previewTag.modelName}
-                </h3>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono-num truncate">
-                  SKU: {previewTag.sku} · QR: {previewTag.qrPayload} · {previewTag.colorName} · {previewTag.priceFormatted}
-                </p>
-              </div>
-              {statusBadge(getEyewearTagStatus(previewTag, registry))}
+      {/* Live Preview Panel (Full A4 Sheet Preview + Single Tag Close-up Views) */}
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#15232f] p-4 sm:p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Eye className="w-4 h-4 text-[#c9a24b] shrink-0" />
+            <div className="min-w-0">
+              <h3 className="text-sm font-extrabold truncate">
+                {previewTab === 'a4_sheet'
+                  ? isEn
+                    ? 'A4 Sheet Preview (Before Download)'
+                    : 'معاينة صفحة A4 قبل التحميل'
+                  : `${isEn ? 'Live Tag Preview' : 'معاينة التاج'} · ${samplePreviewTag.brand} ${samplePreviewTag.colorName}`}
+              </h3>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono-num truncate">
+                {activeTheme.nameAr} · {dims.frontWidthMm}×{dims.frontHeightMm}mm · Bridge {dims.bridgeWidthMm}×{dims.bridgeHeightMm}mm · QR {dims.qrSizeMm}×{dims.qrSizeMm}mm
+              </p>
             </div>
-
-            <div className="inline-flex rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0d1722] p-0.5 text-xs font-bold">
-              {(
-                [
-                  ['spread', isEn ? 'Full Spread (85×20)' : 'متصل كامل (85×20)'],
-                  ['front', isEn ? 'Front (30×20)' : 'الأمامي (30×20)'],
-                  ['back', isEn ? 'Back (30×20)' : 'الخلفي (30×20)'],
-                ] as const
-              ).map(([m, label]) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => setPreviewMode(m)}
-                  className={`px-3 py-1.5 rounded-lg cursor-pointer transition-colors ${
-                    previewMode === m
-                      ? 'bg-[#c9a24b] text-white shadow-xs'
-                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            {previewTag && statusBadge(getEyewearTagStatus(previewTag, registry))}
           </div>
 
-          <div
-            dir="ltr"
-            className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-[#f8fafc] dark:bg-[#0d1722] p-4 sm:p-6 flex items-center justify-center overflow-x-auto"
-          >
-            <div
-              className={`w-full ${
-                previewMode === 'spread' ? 'max-w-[780px]' : 'max-w-[340px]'
-              }`}
-            >
-              <EyewearTagPreview
-                tag={previewTag}
-                mode={previewMode}
-                showDimensions
-                showFoldLine={showFoldLine}
-              />
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-            <span>
-              {isEn
-                ? 'Back face is identical & fixed across all glasses. Front face updates automatically from inventory.'
-                : 'الوجه الخلفي موحد وثابت لجميع النظارات. الوجه الأمامي يتغير تلقائياً حسب بيانات كل نظارة في المخزون.'}
-            </span>
-            <div className="flex items-center gap-2">
+          <div className="inline-flex flex-wrap rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0d1722] p-0.5 text-xs font-bold">
+            {(
+              [
+                ['a4_sheet', isEn ? 'A4 Sheet' : 'صفحة A4 كاملة'],
+                ['spread', isEn ? `Strip (${dims.totalWidthMm}×${dims.totalHeightMm})` : 'متصل للطي'],
+                ['front', isEn ? 'Front' : 'الأمامي'],
+                ['back', isEn ? 'Back' : 'الخلفي'],
+              ] as const
+            ).map(([m, label]) => (
               <button
+                key={m}
                 type="button"
-                onClick={() => handleGenerateTags([previewTag])}
-                className="px-2.5 py-1 rounded-lg border border-[#c9a24b] text-[#8f6c1e] dark:text-[#e8cf8b] font-bold cursor-pointer"
+                onClick={() => setPreviewTab(m)}
+                className={`px-3 py-1.5 rounded-lg cursor-pointer transition-colors ${
+                  previewTab === m
+                    ? 'bg-[#c9a24b] text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
               >
-                {isEn ? 'Generate This Tag' : 'إنشاء هذا التاج'}
+                {label}
               </button>
-              <button
-                type="button"
-                onClick={() => void handleDownloadPdf([previewTag])}
-                className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 font-bold cursor-pointer"
-              >
-                PDF
-              </button>
-            </div>
+            ))}
           </div>
         </div>
-      )}
+
+        {previewTab === 'a4_sheet' ? (
+          <div className="space-y-3">
+            {/* Scope toggle: Current selection vs Previewed Model (all colors × qty) */}
+            {previewTag && previewModelTags.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 overflow-hidden bg-slate-50 dark:bg-[#0d1722]">
+                  <button
+                    type="button"
+                    onClick={() => setA4PreviewScope('selection')}
+                    className={`px-3 py-1 font-bold cursor-pointer ${
+                      a4PreviewScope === 'selection'
+                        ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
+                        : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {isEn
+                      ? `Selected (${expandedSelectedTags.length || 1})`
+                      : `المحدد (${expandedSelectedTags.length || 1})`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setA4PreviewScope('model')}
+                    className={`px-3 py-1 font-bold cursor-pointer ${
+                      a4PreviewScope === 'model'
+                        ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
+                        : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {isEn
+                      ? `This Model × Qty (${previewModelExpanded.length})`
+                      : `هذا الموديل حسب الكمية (${previewModelExpanded.length})`}
+                  </button>
+                </div>
+
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {isEn
+                    ? 'Tip: Print A4 at 100% Actual Size and verify the 50 mm bar with a ruler.'
+                    : 'تأكد عند الطباعة من اختيار A4 بنسبة 100% Actual Size ومراجعة مسطرة الـ 50 مم.'}
+                </span>
+              </div>
+            )}
+
+            <EyewearTagA4Preview
+              tags={a4PreviewTags.length > 0 ? a4PreviewTags : [samplePreviewTag]}
+              config={tagConfig}
+              lang={lang}
+              headerTitle={a4PreviewHeaderTitle}
+              busy={busyAction !== null}
+              onDownloadPdf={() => {
+                if (a4PreviewScope === 'model' && previewModelTags.length > 0) {
+                  void handleDownloadDedicatedModelPdf(previewModelTags);
+                } else if (a4PreviewTags.length > 0) {
+                  void handleDownloadPdf(a4PreviewTags, { skipExpand: true });
+                }
+              }}
+            />
+          </div>
+        ) : (
+          <>
+            <div
+              dir="ltr"
+              className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-[#f8fafc] dark:bg-[#0d1722] p-4 sm:p-6 flex items-center justify-center overflow-x-auto"
+            >
+              <div
+                className={`w-full ${
+                  previewTab === 'spread' ? 'max-w-[290px]' : 'max-w-[290px]'
+                }`}
+              >
+                <EyewearTagPreview
+                  tag={samplePreviewTag}
+                  config={tagConfig}
+                  mode={previewTab}
+                  showDimensions
+                  showFoldLine={tagConfig.showFoldLine}
+                />
+              </div>
+            </div>
+
+            {previewTag && (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                <span>
+                  {isEn
+                    ? 'Back face is uniform across all glasses. Changes to style or dimensions update every preview & PDF instantly.'
+                    : 'الوجه الخلفي موحد لكل النظارات. أي تغيير في التصميم أو المقاسات يُطبق فوراً على المعاينة وملف PDF.'}
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  {previewModelTags.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={busyAction !== null}
+                      onClick={() => void handleDownloadDedicatedModelPdf(previewModelTags)}
+                      className="px-3 py-1.5 rounded-lg bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white font-bold cursor-pointer inline-flex items-center gap-1 disabled:opacity-50"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>
+                        {isEn
+                          ? `Model PDF (${previewModelExpanded.length} tags)`
+                          : `PDF مخصص للموديل (${previewModelExpanded.length} تاج)`}
+                      </span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleGenerateTags([previewTag])}
+                    className="px-2.5 py-1.5 rounded-lg border border-[#c9a24b] text-[#8f6c1e] dark:text-[#e8cf8b] font-bold cursor-pointer"
+                  >
+                    {isEn ? 'Generate This Tag' : 'إنشاء هذا التاج'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDownloadPdf([previewTag], { skipExpand: true })}
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 font-bold cursor-pointer"
+                  >
+                    {isEn ? '1 Tag PDF' : 'تاج واحد PDF'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </div>
 
       {/* Search, Filter & Selection Controls */}
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#15232f] overflow-hidden">
@@ -709,6 +1143,7 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
                   <th className="px-3 py-2.5 text-start">QR Code</th>
                   <th className="px-3 py-2.5 text-center">{isEn ? 'Price' : 'السعر'}</th>
                   <th className="px-3 py-2.5 text-center">{isEn ? 'Qty' : 'الكمية'}</th>
+                  <th className="px-3 py-2.5 text-center">{isEn ? 'Copies' : 'عدد النسخ'}</th>
                   <th className="px-3 py-2.5 text-center">{isEn ? 'Tag Status' : 'حالة التاج'}</th>
                   <th className="px-3 py-2.5 text-end">{isEn ? 'Actions' : 'إجراءات'}</th>
                 </tr>
@@ -764,6 +1199,23 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
                         {tag.priceFormatted}
                       </td>
                       <td className="px-3 py-2.5 text-center tabular-nums font-bold">{tag.qty}</td>
+                      <td
+                        className="px-3 py-2.5 text-center"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <input
+                          type="number"
+                          min={0}
+                          max={200}
+                          aria-label={`${isEn ? 'Copies for' : 'عدد نسخ'} ${tag.colorName}`}
+                          value={resolveEffectiveCopies(tag)}
+                          onChange={(e) => {
+                            const val = Math.max(0, Math.min(200, Math.trunc(Number(e.target.value) || 0)));
+                            setCustomCopies((prev) => ({ ...prev, [tag.variantId]: val }));
+                          }}
+                          className="w-14 min-h-[28px] px-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-center font-mono-num text-xs font-bold"
+                        />
+                      </td>
                       <td className="px-3 py-2.5 text-center">{statusBadge(status)}</td>
                       <td
                         className="px-3 py-2.5 text-end whitespace-nowrap"
@@ -774,7 +1226,7 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
                             type="button"
                             onClick={() => {
                               setPreviewVariantId(tag.variantId);
-                              setPreviewMode('spread');
+                              setPreviewTab('spread');
                             }}
                             title={isEn ? 'Preview Tag' : 'معاينة التاج'}
                             className="min-h-[30px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:border-[#c9a24b] cursor-pointer"
@@ -791,7 +1243,7 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
                           </button>
                           <button
                             type="button"
-                            onClick={() => void handleDownloadPdf([tag])}
+                            onClick={() => void handleDownloadPdf([tag], { skipExpand: true })}
                             title={isEn ? 'Download PDF' : 'تحميل PDF'}
                             className="min-h-[30px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-[#c9a24b] cursor-pointer"
                           >
@@ -816,7 +1268,7 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
         )}
       </div>
 
-      {/* Dedicated Hidden A4 Direct-Print Root (rendered via portal directly under body so @media print isolates it cleanly) */}
+      {/* Dedicated Hidden A4 Direct-Print Root */}
       {printPages.length > 0 &&
         typeof document !== 'undefined' &&
         createPortal(
@@ -824,13 +1276,15 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
             {printPages.map((pageEntries, pageIdx) => (
               <section key={pageIdx} className="eyewear-tags-a4-page">
                 <div className="eyewear-tags-a4-header">
-                  <strong>MIDO OPTICS | Eyewear Tags</strong>
-                  <span>Front 30×20mm · Bridge 25×7mm · Back 30×20mm · 100% Actual Size</span>
+                  <strong>MIDO OPTICS Eyewear Tags ({activeTheme.nameEn})</strong>
+                  <span>
+                    {dims.frontWidthMm}×{dims.frontHeightMm}mm · Bridge {dims.bridgeWidthMm}×{dims.bridgeHeightMm}mm · QR {dims.qrSizeMm}×{dims.qrSizeMm}mm · 100% Actual Size
+                  </span>
                 </div>
                 <div className="eyewear-tags-a4-grid">
-                  {pageEntries.map(({ item, placement }) => (
+                  {pageEntries.map(({ item, placement }, idx) => (
                     <div
-                      key={item.tag.variantId}
+                      key={`${item.tag.variantId}_${pageIdx}_${idx}`}
                       className="eyewear-tag-print-slot"
                       style={{
                         left: `${placement.xMm}mm`,
@@ -839,15 +1293,14 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
                         height: `${placement.heightMm}mm`,
                       }}
                     >
-                      <img
-                        src={item.dataUrl}
-                        alt=""
-                        className="eyewear-tag-print-img"
-                      />
+                      <img src={item.dataUrl} alt="" className="eyewear-tag-print-img" />
                     </div>
                   ))}
                 </div>
                 <div className="eyewear-tags-a4-footer">
+                  {tagConfig.showScaleCheck
+                    ? 'Scale check: 50 mm  ·  '
+                    : ''}
                   Page {pageIdx + 1} of {printPages.length} · {pageEntries.length} tag(s)
                 </div>
               </section>

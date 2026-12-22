@@ -1,38 +1,492 @@
 import type { InvModel, InvVariant } from '../types';
 import { normalizeSearchText, normalizeSku } from './search';
 
-/** Exact physical dimensions required by MIDO OPTICS Eyewear Tag spec (all values in mm). */
+export type EyewearTagThemeId =
+  | 'classic_gold'
+  | 'modern_navy'
+  | 'minimal_black'
+  | 'sky_pearl'
+  | 'ivory_editorial';
+
+export type EyewearTagOrientation =
+  | 'front_bottom_upright' // Matches attached PDFs: Back 180° on top, Front upright on bottom
+  | 'back_bottom_upright'; // Matches hand-drawn sketch: Front 180° on top, Back upright on bottom
+
+export interface EyewearTagThemeSpec {
+  id: EyewearTagThemeId;
+  nameAr: string;
+  nameEn: string;
+  descAr: string;
+  descEn: string;
+  swatchPrimary: string;
+  swatchAccent: string;
+  // Back face styling
+  backBg: string;
+  backBorderOuter: string;
+  backBorderInner: string;
+  backCornerAccent: string;
+  backCornerStyle: 'dots' | 'corners' | 'double';
+  glassesFill: string;
+  glassesStroke: string;
+  glassesBridge: string;
+  wordmarkColor: string;
+  taglineColor: string;
+  backDividerColor: string;
+  // Front face styling
+  frontBg: string;
+  frontBorderOuter: string;
+  frontBorderInner: string;
+  qrCornerColor: string;
+  brandColor: string;
+  modelColor: string;
+  colorTextColor: string;
+  priceBg: string;
+  priceBorder: string;
+  priceTextColor: string;
+  priceStyle: 'band' | 'pill';
+  codeColor: string;
+  // Bridge & fold styling
+  bridgeBg: string;
+  bridgeBorder: string;
+  foldLineColor: string;
+}
+
+export const EYEWEAR_TAG_THEMES: Record<EyewearTagThemeId, EyewearTagThemeSpec> = {
+  classic_gold: {
+    id: 'classic_gold',
+    nameAr: 'ذهبي كلاسيك',
+    nameEn: 'Classic Gold',
+    descAr: 'أبيض فاخر بإطار ذهبي مزدوج',
+    descEn: 'Crisp white with double gold frame',
+    swatchPrimary: '#FFFFFF',
+    swatchAccent: '#C9A24B',
+    backBg: '#FFFFFF',
+    backBorderOuter: '#C9A24B',
+    backBorderInner: '#E6CD8B',
+    backCornerAccent: '#C9A24B',
+    backCornerStyle: 'dots',
+    glassesFill: 'rgba(56, 189, 248, 0.22)',
+    glassesStroke: '#38BDF8',
+    glassesBridge: '#0EA5E9',
+    wordmarkColor: '#B88F32',
+    taglineColor: '#8B6B22',
+    backDividerColor: '#E6CD8B',
+    frontBg: '#FFFFFF',
+    frontBorderOuter: '#CBD5E1',
+    frontBorderInner: '#E6CD8B',
+    qrCornerColor: '#C9A24B',
+    brandColor: '#B88F32',
+    modelColor: '#0F172A',
+    colorTextColor: '#334155',
+    priceBg: '#FBF6EA',
+    priceBorder: '#E6CD8B',
+    priceTextColor: '#0F172A',
+    priceStyle: 'band',
+    codeColor: '#475569',
+    bridgeBg: '#FFFFFF',
+    bridgeBorder: '#C9A24B',
+    foldLineColor: '#B88F32',
+  },
+  modern_navy: {
+    id: 'modern_navy',
+    nameAr: 'كحلي مودرن',
+    nameEn: 'Modern Navy',
+    descAr: 'خلفية كحلي ملكي مع شريط سعر كحلي',
+    descEn: 'Royal navy back with dark price pill',
+    swatchPrimary: '#0F1E33',
+    swatchAccent: '#D4AF5A',
+    backBg: '#0F1E33',
+    backBorderOuter: '#D4AF5A',
+    backBorderInner: '#9A7830',
+    backCornerAccent: '#D4AF5A',
+    backCornerStyle: 'corners',
+    glassesFill: 'rgba(56, 189, 248, 0.26)',
+    glassesStroke: '#38BDF8',
+    glassesBridge: '#7DD3FC',
+    wordmarkColor: '#E5C36D',
+    taglineColor: '#CBD5E1',
+    backDividerColor: '#D4AF5A',
+    frontBg: '#FFFFFF',
+    frontBorderOuter: '#0F1E33',
+    frontBorderInner: '#CBD5E1',
+    qrCornerColor: '#D4AF5A',
+    brandColor: '#0F1E33',
+    modelColor: '#0F172A',
+    colorTextColor: '#334155',
+    priceBg: '#0F1E33',
+    priceBorder: '#0F1E33',
+    priceTextColor: '#FFFFFF',
+    priceStyle: 'pill',
+    codeColor: '#475569',
+    bridgeBg: '#FFFFFF',
+    bridgeBorder: '#94A3B8',
+    foldLineColor: '#B88F32',
+  },
+  minimal_black: {
+    id: 'minimal_black',
+    nameAr: 'أسود بوتيك',
+    nameEn: 'Minimal Black',
+    descAr: 'أسود مطفي فاخر بلمسات شامبين ذهبي',
+    descEn: 'Matte obsidian with champagne gold',
+    swatchPrimary: '#111827',
+    swatchAccent: '#E2C275',
+    backBg: '#111827',
+    backBorderOuter: '#E2C275',
+    backBorderInner: '#4B5563',
+    backCornerAccent: '#E2C275',
+    backCornerStyle: 'double',
+    glassesFill: 'rgba(56, 189, 248, 0.2)',
+    glassesStroke: '#38BDF8',
+    glassesBridge: '#38BDF8',
+    wordmarkColor: '#F3DC9B',
+    taglineColor: '#9CA3AF',
+    backDividerColor: '#E2C275',
+    frontBg: '#FFFFFF',
+    frontBorderOuter: '#111827',
+    frontBorderInner: '#E5E7EB',
+    qrCornerColor: '#111827',
+    brandColor: '#111827',
+    modelColor: '#111827',
+    colorTextColor: '#4B5563',
+    priceBg: '#111827',
+    priceBorder: '#111827',
+    priceTextColor: '#FFFFFF',
+    priceStyle: 'pill',
+    codeColor: '#6B7280',
+    bridgeBg: '#FFFFFF',
+    bridgeBorder: '#111827',
+    foldLineColor: '#9A7830',
+  },
+  sky_pearl: {
+    id: 'sky_pearl',
+    nameAr: 'لبني لؤلؤي',
+    nameEn: 'Sky Pearl',
+    descAr: 'هوية MIDO اللبني النقي مع ذهب ناعم',
+    descEn: 'Signature sky-pearl with subtle gold',
+    swatchPrimary: '#E0F2FE',
+    swatchAccent: '#0284C7',
+    backBg: '#F0F9FF',
+    backBorderOuter: '#0EA5E9',
+    backBorderInner: '#D4AF5A',
+    backCornerAccent: '#0284C7',
+    backCornerStyle: 'dots',
+    glassesFill: 'rgba(14, 165, 233, 0.26)',
+    glassesStroke: '#0284C7',
+    glassesBridge: '#0369A1',
+    wordmarkColor: '#0C4A6E',
+    taglineColor: '#9A7830',
+    backDividerColor: '#7DD3FC',
+    frontBg: '#FFFFFF',
+    frontBorderOuter: '#7DD3FC',
+    frontBorderInner: '#BAE6FD',
+    qrCornerColor: '#0284C7',
+    brandColor: '#0369A1',
+    modelColor: '#0F172A',
+    colorTextColor: '#334155',
+    priceBg: '#E0F2FE',
+    priceBorder: '#7DD3FC',
+    priceTextColor: '#0C4A6E',
+    priceStyle: 'pill',
+    codeColor: '#475569',
+    bridgeBg: '#FFFFFF',
+    bridgeBorder: '#38BDF8',
+    foldLineColor: '#0284C7',
+  },
+  ivory_editorial: {
+    id: 'ivory_editorial',
+    nameAr: 'عاجي ملكي',
+    nameEn: 'Ivory Editorial',
+    descAr: 'ورق عاجي دافئ مع إطار برونزي ذهبي',
+    descEn: 'Warm ivory paper with bronze gold',
+    swatchPrimary: '#FBF6EA',
+    swatchAccent: '#A67C2E',
+    backBg: '#FBF6EA',
+    backBorderOuter: '#A67C2E',
+    backBorderInner: '#DFC487',
+    backCornerAccent: '#A67C2E',
+    backCornerStyle: 'corners',
+    glassesFill: 'rgba(56, 189, 248, 0.22)',
+    glassesStroke: '#38BDF8',
+    glassesBridge: '#0EA5E9',
+    wordmarkColor: '#8B651E',
+    taglineColor: '#785610',
+    backDividerColor: '#DFC487',
+    frontBg: '#FFFFFF',
+    frontBorderOuter: '#DFC487',
+    frontBorderInner: '#F1E2BF',
+    qrCornerColor: '#A67C2E',
+    brandColor: '#8B651E',
+    modelColor: '#1E293B',
+    colorTextColor: '#475569',
+    priceBg: '#FBF6EA',
+    priceBorder: '#C9A24B',
+    priceTextColor: '#5C4010',
+    priceStyle: 'band',
+    codeColor: '#64748B',
+    bridgeBg: '#FBF6EA',
+    bridgeBorder: '#C9A24B',
+    foldLineColor: '#A67C2E',
+  },
+};
+
+export const EYEWEAR_TAG_THEME_LIST: EyewearTagThemeSpec[] = [
+  EYEWEAR_TAG_THEMES.classic_gold,
+  EYEWEAR_TAG_THEMES.modern_navy,
+  EYEWEAR_TAG_THEMES.minimal_black,
+  EYEWEAR_TAG_THEMES.sky_pearl,
+  EYEWEAR_TAG_THEMES.ivory_editorial,
+];
+
+export interface EyewearTagConfig {
+  themeId: EyewearTagThemeId;
+  orientation: EyewearTagOrientation;
+  frontWidthMm: number;
+  faceHeightMm: number;
+  bridgeWidthMm: number;
+  bridgeHeightMm: number;
+  qrSizeMm: number;
+  showCutMarks: boolean;
+  showFoldLine: boolean;
+  showFoldLabel: boolean;
+  showScaleCheck: boolean;
+  showModelName: boolean;
+}
+
+export interface EyewearTagDimensions {
+  frontWidthMm: number;
+  frontHeightMm: number;
+  bridgeWidthMm: number;
+  bridgeHeightMm: number;
+  backWidthMm: number;
+  backHeightMm: number;
+  totalWidthMm: number;
+  totalHeightMm: number;
+  bridgeXStartMm: number;
+  bridgeXEndMm: number;
+  bridgeYStartMm: number;
+  bridgeYEndMm: number;
+  backYStartMm: number;
+  foldYMm: number;
+  qrSizeMm: number;
+}
+
+export interface EyewearTagSizePreset {
+  id: 'compact' | 'standard' | 'large_qr' | 'wide_card';
+  labelAr: string;
+  labelEn: string;
+  frontWidthMm: number;
+  faceHeightMm: number;
+  bridgeWidthMm: number;
+  bridgeHeightMm: number;
+  qrSizeMm: number;
+}
+
+export const TAG_SIZE_PRESETS: EyewearTagSizePreset[] = [
+  {
+    id: 'compact',
+    labelAr: 'مضغوط (18×28)',
+    labelEn: 'Compact (18×28)',
+    frontWidthMm: 18,
+    faceHeightMm: 28,
+    bridgeWidthMm: 6,
+    bridgeHeightMm: 22,
+    qrSizeMm: 13.5,
+  },
+  {
+    id: 'standard',
+    labelAr: 'قياسي (20×30)',
+    labelEn: 'Standard (20×30)',
+    frontWidthMm: 20,
+    faceHeightMm: 30,
+    bridgeWidthMm: 8,
+    bridgeHeightMm: 25,
+    qrSizeMm: 15,
+  },
+  {
+    id: 'large_qr',
+    labelAr: 'QR مكبر (22×32)',
+    labelEn: 'Large QR (22×32)',
+    frontWidthMm: 22,
+    faceHeightMm: 32,
+    bridgeWidthMm: 7,
+    bridgeHeightMm: 25,
+    qrSizeMm: 17,
+  },
+  {
+    id: 'wide_card',
+    labelAr: 'عريض (28×38)',
+    labelEn: 'Wide Card (28×38)',
+    frontWidthMm: 28,
+    faceHeightMm: 38,
+    bridgeWidthMm: 10,
+    bridgeHeightMm: 26,
+    qrSizeMm: 20,
+  },
+];
+
+export const DEFAULT_TAG_CONFIG: EyewearTagConfig = {
+  themeId: 'classic_gold',
+  orientation: 'front_bottom_upright',
+  frontWidthMm: 20,
+  faceHeightMm: 30,
+  bridgeWidthMm: 8,
+  bridgeHeightMm: 25,
+  qrSizeMm: 15,
+  showCutMarks: true,
+  showFoldLine: true,
+  showFoldLabel: true,
+  showScaleCheck: true,
+  showModelName: false,
+};
+
+/** Exact default dimensions matching the MIDO OPTICS vertical connected tag (all values in mm). */
 export const TAG_DIMS = {
-  frontWidthMm: 30,
-  frontHeightMm: 20,
-  bridgeWidthMm: 25,
-  bridgeHeightMm: 7,
-  backWidthMm: 30,
-  backHeightMm: 20,
-  totalWidthMm: 85, // 30 + 25 + 30
-  totalHeightMm: 20,
-  bridgeXStartMm: 30,
-  bridgeXEndMm: 55,
-  bridgeYStartMm: 6.5, // (20 - 7) / 2
-  bridgeYEndMm: 13.5,
-  backXStartMm: 55,
-  foldXMm: 42.5, // exact middle of the 25mm bridge (30 + 12.5)
+  frontWidthMm: 20,
+  frontHeightMm: 30,
+  bridgeWidthMm: 8,
+  bridgeHeightMm: 25,
+  backWidthMm: 20,
+  backHeightMm: 30,
+  totalWidthMm: 20,
+  totalHeightMm: 85, // 30 + 25 + 30
+  bridgeXStartMm: 6, // (20 - 8) / 2
+  bridgeXEndMm: 14,
+  bridgeYStartMm: 30,
+  bridgeYEndMm: 55,
+  backYStartMm: 55,
+  foldYMm: 42.5, // exact horizontal middle of the 25mm bridge (30 + 12.5)
+  qrSizeMm: 15,
 } as const;
 
-/** A4 sheet geometry configured for exactly 2 connected horizontal tags per row. */
+/** Default A4 portrait sheet geometry for the standard 20×85 mm tag (8×3 = 24 tags/page). */
 export const A4_TAG_SHEET = {
   pageWidthMm: 210,
   pageHeightMm: 297,
-  cols: 2,
-  rows: 10,
-  perPage: 20,
-  gapXMm: 12,
+  cols: 8,
+  rows: 3,
+  perPage: 24,
+  gapXMm: 4,
   gapYMm: 6,
-  marginXMm: 14, // (210 - (2 * 85 + 12)) / 2 = 14
-  marginYMm: 21.5, // (297 - (10 * 20 + 9 * 6)) / 2 = 21.5
+  marginXMm: 11, // (210 - (8 * 20 + 7 * 4)) / 2 = 11
+  marginYMm: 15, // (297 - (3 * 85 + 2 * 6)) / 2 = 15
 } as const;
 
 export const EYEWEAR_TAG_REGISTRY_KEY = 'mido_eyewear_tags_registry_v1';
+export const EYEWEAR_TAG_CONFIG_KEY = 'mido_eyewear_tags_config_v1';
+
+function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.round(Math.min(max, Math.max(min, num)) * 10) / 10;
+}
+
+/** Validates & clamps any partial custom tag configuration so dimensions are always physically printable. */
+export function normalizeEyewearTagConfig(
+  input?: Partial<EyewearTagConfig> | null
+): EyewearTagConfig {
+  const base = DEFAULT_TAG_CONFIG;
+  const themeId: EyewearTagThemeId =
+    input?.themeId && Object.prototype.hasOwnProperty.call(EYEWEAR_TAG_THEMES, input.themeId)
+      ? input.themeId
+      : base.themeId;
+
+  const orientation: EyewearTagOrientation =
+    input?.orientation === 'back_bottom_upright' || input?.orientation === 'front_bottom_upright'
+      ? input.orientation
+      : base.orientation;
+
+  const frontWidthMm = clampNumber(input?.frontWidthMm, 16, 50, base.frontWidthMm);
+  const faceHeightMm = clampNumber(input?.faceHeightMm, 22, 60, base.faceHeightMm);
+  const maxBridgeWidth = Math.max(4, Math.round((frontWidthMm - 2) * 10) / 10);
+  const bridgeWidthMm = clampNumber(input?.bridgeWidthMm, 4, maxBridgeWidth, base.bridgeWidthMm);
+  const bridgeHeightMm = clampNumber(input?.bridgeHeightMm, 10, 45, base.bridgeHeightMm);
+
+  // Leave enough vertical room inside the face for brand + color + price + barcode/SKU
+  const maxQrByWidth = Math.max(8, frontWidthMm - 3);
+  const maxQrByHeight = Math.max(8, faceHeightMm - (input?.showModelName ? 13.5 : 11.5));
+  const maxQr = Math.round(Math.min(maxQrByWidth, maxQrByHeight) * 10) / 10;
+  const qrSizeMm = clampNumber(input?.qrSizeMm, 8, Math.max(8, maxQr), Math.min(base.qrSizeMm, maxQr));
+
+  return {
+    themeId,
+    orientation,
+    frontWidthMm,
+    faceHeightMm,
+    bridgeWidthMm,
+    bridgeHeightMm,
+    qrSizeMm,
+    showCutMarks: typeof input?.showCutMarks === 'boolean' ? input.showCutMarks : base.showCutMarks,
+    showFoldLine: typeof input?.showFoldLine === 'boolean' ? input.showFoldLine : base.showFoldLine,
+    showFoldLabel: typeof input?.showFoldLabel === 'boolean' ? input.showFoldLabel : base.showFoldLabel,
+    showScaleCheck: typeof input?.showScaleCheck === 'boolean' ? input.showScaleCheck : base.showScaleCheck,
+    showModelName: typeof input?.showModelName === 'boolean' ? input.showModelName : base.showModelName,
+  };
+}
+
+/** Derives exact contour & fold coordinates from any normalized EyewearTagConfig. */
+export function deriveTagDimensions(
+  config?: Partial<EyewearTagConfig> | null
+): EyewearTagDimensions {
+  const norm = normalizeEyewearTagConfig(config);
+  const fW = norm.frontWidthMm;
+  const fH = norm.faceHeightMm;
+  const bW = norm.bridgeWidthMm;
+  const bH = norm.bridgeHeightMm;
+  const bridgeXStartMm = Math.round(((fW - bW) / 2) * 100) / 100;
+  const bridgeXEndMm = Math.round((bridgeXStartMm + bW) * 100) / 100;
+  const bridgeYStartMm = fH;
+  const bridgeYEndMm = Math.round((fH + bH) * 100) / 100;
+  const totalHeightMm = Math.round((fH + bH + fH) * 100) / 100;
+  const foldYMm = Math.round((fH + bH / 2) * 100) / 100;
+
+  return {
+    frontWidthMm: fW,
+    frontHeightMm: fH,
+    bridgeWidthMm: bW,
+    bridgeHeightMm: bH,
+    backWidthMm: fW,
+    backHeightMm: fH,
+    totalWidthMm: fW,
+    totalHeightMm,
+    bridgeXStartMm,
+    bridgeXEndMm,
+    bridgeYStartMm,
+    bridgeYEndMm,
+    backYStartMm: bridgeYEndMm,
+    foldYMm,
+    qrSizeMm: norm.qrSizeMm,
+  };
+}
+
+export function getEyewearTagTheme(
+  themeId?: EyewearTagThemeId | null
+): EyewearTagThemeSpec {
+  if (themeId && Object.prototype.hasOwnProperty.call(EYEWEAR_TAG_THEMES, themeId)) {
+    return EYEWEAR_TAG_THEMES[themeId];
+  }
+  return EYEWEAR_TAG_THEMES.classic_gold;
+}
+
+export function loadEyewearTagConfig(): EyewearTagConfig {
+  try {
+    if (typeof localStorage === 'undefined') return { ...DEFAULT_TAG_CONFIG };
+    const raw = localStorage.getItem(EYEWEAR_TAG_CONFIG_KEY);
+    if (!raw) return { ...DEFAULT_TAG_CONFIG };
+    const parsed = JSON.parse(raw) as Partial<EyewearTagConfig>;
+    return normalizeEyewearTagConfig(parsed);
+  } catch {
+    return { ...DEFAULT_TAG_CONFIG };
+  }
+}
+
+export function saveEyewearTagConfig(config: EyewearTagConfig): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(EYEWEAR_TAG_CONFIG_KEY, JSON.stringify(normalizeEyewearTagConfig(config)));
+  } catch {
+    // ignore storage quota / privacy errors
+  }
+}
 
 export type EyewearTagStatus = 'pending' | 'generated' | 'outdated';
 
@@ -48,11 +502,9 @@ export interface EyewearTagRecord {
   priceFormatted: string;
   size: string;
   qty: number;
-  /** Deterministic fingerprint of tag content so edits to price/color/model trigger 'outdated'. */
+  /** Deterministic fingerprint of printed fields so edits to price/color/brand trigger 'outdated'. */
   dataHash: string;
-  /** True if SKU had to be auto-generated because the source item lacked one. */
   skuAutoGenerated: boolean;
-  /** True if QR payload fell back to SKU / generated code because barcode was empty. */
   qrAutoGenerated: boolean;
 }
 
@@ -74,12 +526,12 @@ export interface A4EyewearTagPlacement {
   yMm: number;
   widthMm: number;
   heightMm: number;
-  foldXAbsMm: number;
+  foldYAbsMm: number;
   bridgeStartXAbsMm: number;
   bridgeEndXAbsMm: number;
   bridgeStartYAbsMm: number;
   bridgeEndYAbsMm: number;
-  backStartXAbsMm: number;
+  backStartYAbsMm: number;
 }
 
 export interface A4EyewearTagLayout {
@@ -88,16 +540,20 @@ export interface A4EyewearTagLayout {
   cols: number;
   rows: number;
   perPage: number;
+  gapXMm: number;
+  gapYMm: number;
+  marginXMm: number;
+  marginYMm: number;
   pageCount: number;
+  dims: EyewearTagDimensions;
   placements: A4EyewearTagPlacement[];
 }
 
-/** Simple deterministic FNV-1a 32-bit hex hash (safe in Node and browser without crypto deps). */
+/** Simple deterministic FNV-1a 32-bit hex hash of the fields printed on the tag (no model name). */
 export function computeTagDataHash(fields: {
   sku: string;
   qrPayload: string;
   brand: string;
-  modelName: string;
   colorName: string;
   price: number;
 }): string {
@@ -105,7 +561,6 @@ export function computeTagDataHash(fields: {
     fields.sku.trim().toUpperCase(),
     fields.qrPayload.trim().toUpperCase(),
     fields.brand.trim(),
-    fields.modelName.trim(),
     fields.colorName.trim(),
     String(Math.round((Number(fields.price) || 0) * 100) / 100),
   ].join('|');
@@ -152,8 +607,6 @@ export function resolveUniqueTagSku(params: {
     return { sku: rawSku.toUpperCase(), autoGenerated: false };
   }
 
-  // If the same model has multiple color variants sharing one model SKU,
-  // derive a unique tag-level SKU code with a compact suffix while preserving the base SKU.
   if (normalizedBase) {
     const colorSuffix = sanitizeCodeToken(variant.colorName).slice(0, 4);
     const preferred = colorSuffix ? `${normalizedBase}-${colorSuffix}` : `${normalizedBase}-V${sequenceIndex + 1}`;
@@ -251,7 +704,6 @@ export function buildEyewearTagBatch(
       sku: skuRes.sku,
       qrPayload: qrRes.qrPayload,
       brand,
-      modelName,
       colorName,
       price,
     });
@@ -369,31 +821,113 @@ export function filterEyewearTags(params: {
 }
 
 /**
- * Computes exact millimeter coordinates for A4 portrait printing (2 tags per row, 10 rows per page).
- * Guaranteed zero overlap and full containment inside 210 × 297 mm.
+ * Expands a list of eyewear tags by each color variant's stock quantity (or explicit copy overrides).
+ * Example: Black qty 3 + Gray qty 4 → 7 tag records (3 Black + 4 Gray).
+ * If every variant in the batch has qty 0 and no override is provided, emits 1 copy per variant so
+ * the generated dedicated PDF is never empty.
  */
-export function computeA4EyewearTagLayout(tagCount: number): A4EyewearTagLayout {
-  const count = Math.max(0, Math.trunc(tagCount));
-  const {
-    pageWidthMm,
-    pageHeightMm,
-    cols,
-    rows,
-    perPage,
-    gapXMm,
-    gapYMm,
-    marginXMm,
-    marginYMm,
-  } = A4_TAG_SHEET;
+export function expandEyewearTagsByQty(
+  tags: EyewearTagRecord[],
+  copiesByVariantId?: Record<string, number>,
+  options?: { maxCopiesPerVariant?: number }
+): EyewearTagRecord[] {
+  if (tags.length === 0) return [];
+  const maxPerVariant = Math.max(1, options?.maxCopiesPerVariant ?? 200);
+  const allZeroQty =
+    !copiesByVariantId && tags.every((t) => Math.max(0, Math.trunc(Number(t.qty) || 0)) === 0);
 
+  const expanded: EyewearTagRecord[] = [];
+  for (const tag of tags) {
+    const rawCopies =
+      copiesByVariantId && Object.prototype.hasOwnProperty.call(copiesByVariantId, tag.variantId)
+        ? copiesByVariantId[tag.variantId]
+        : allZeroQty
+        ? 1
+        : tag.qty;
+    const count = Math.min(maxPerVariant, Math.max(0, Math.trunc(Number(rawCopies) || 0)));
+    for (let i = 0; i < count; i++) {
+      expanded.push(tag);
+    }
+  }
+  return expanded;
+}
+
+/** Sanitizes a model SKU or brand label into a safe PDF filename token. */
+export function sanitizeTagFilenameToken(raw: string): string {
+  return (
+    String(raw || 'model')
+      .trim()
+      .replace(/[^a-zA-Z0-9_-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 32) || 'model'
+  );
+}
+
+/**
+ * Dynamically computes optimal A4 portrait packing (210 × 297 mm) for ANY custom tag dimensions.
+ * Guarantees safe printer margins, zero overlap, room for header & 50 mm scale check ruler,
+ * and exact 8×3 = 24 packing for the default 20×85 mm tag.
+ */
+export function computeA4EyewearTagLayout(
+  tagCount: number,
+  configOrDims?: Partial<EyewearTagConfig> | EyewearTagDimensions | null
+): A4EyewearTagLayout {
+  const count = Math.max(0, Math.trunc(tagCount));
+  const pageWidthMm = 210;
+  const pageHeightMm = 297;
+
+  const dims: EyewearTagDimensions =
+    configOrDims && 'totalWidthMm' in configOrDims && 'totalHeightMm' in configOrDims
+      ? configOrDims
+      : deriveTagDimensions(configOrDims as Partial<EyewearTagConfig> | null | undefined);
+
+  const isStandardDefault =
+    Math.abs(dims.totalWidthMm - TAG_DIMS.totalWidthMm) < 0.01 &&
+    Math.abs(dims.totalHeightMm - TAG_DIMS.totalHeightMm) < 0.01;
+
+  let cols: number;
+  let rows: number;
+  let gapXMm: number;
+  let gapYMm: number;
+  let marginXMm: number;
+  let marginYMm: number;
+
+  if (isStandardDefault) {
+    cols = A4_TAG_SHEET.cols;
+    rows = A4_TAG_SHEET.rows;
+    gapXMm = A4_TAG_SHEET.gapXMm;
+    gapYMm = A4_TAG_SHEET.gapYMm;
+    marginXMm = A4_TAG_SHEET.marginXMm;
+    marginYMm = A4_TAG_SHEET.marginYMm;
+  } else {
+    const minMarginX = 9;
+    const minMarginY = 14; // leaves crisp room for sheet header & 50 mm scale check bar
+    const usableW = pageWidthMm - minMarginX * 2;
+    const usableH = pageHeightMm - minMarginY * 2;
+    const minGapX = 4;
+    const minGapY = 6;
+
+    cols = Math.max(1, Math.floor((usableW + minGapX) / (dims.totalWidthMm + minGapX)));
+    rows = Math.max(1, Math.floor((usableH + minGapY) / (dims.totalHeightMm + minGapY)));
+
+    gapXMm = minGapX;
+    gapYMm = minGapY;
+    const gridW = cols * dims.totalWidthMm + (cols - 1) * gapXMm;
+    const gridH = rows * dims.totalHeightMm + (rows - 1) * gapYMm;
+    marginXMm = Math.round(((pageWidthMm - gridW) / 2) * 100) / 100;
+    marginYMm = Math.round(((pageHeightMm - gridH) / 2) * 100) / 100;
+  }
+
+  const perPage = cols * rows;
   const placements: A4EyewearTagPlacement[] = [];
+
   for (let i = 0; i < count; i++) {
     const pageIndex = Math.floor(i / perPage);
     const indexOnPage = i % perPage;
     const row = Math.floor(indexOnPage / cols);
     const col = indexOnPage % cols;
-    const xMm = marginXMm + col * (TAG_DIMS.totalWidthMm + gapXMm);
-    const yMm = marginYMm + row * (TAG_DIMS.totalHeightMm + gapYMm);
+    const xMm = Math.round((marginXMm + col * (dims.totalWidthMm + gapXMm)) * 100) / 100;
+    const yMm = Math.round((marginYMm + row * (dims.totalHeightMm + gapYMm)) * 100) / 100;
 
     placements.push({
       pageIndex,
@@ -401,14 +935,14 @@ export function computeA4EyewearTagLayout(tagCount: number): A4EyewearTagLayout 
       col,
       xMm,
       yMm,
-      widthMm: TAG_DIMS.totalWidthMm,
-      heightMm: TAG_DIMS.totalHeightMm,
-      foldXAbsMm: xMm + TAG_DIMS.foldXMm,
-      bridgeStartXAbsMm: xMm + TAG_DIMS.bridgeXStartMm,
-      bridgeEndXAbsMm: xMm + TAG_DIMS.bridgeXEndMm,
-      bridgeStartYAbsMm: yMm + TAG_DIMS.bridgeYStartMm,
-      bridgeEndYAbsMm: yMm + TAG_DIMS.bridgeYEndMm,
-      backStartXAbsMm: xMm + TAG_DIMS.backXStartMm,
+      widthMm: dims.totalWidthMm,
+      heightMm: dims.totalHeightMm,
+      foldYAbsMm: Math.round((yMm + dims.foldYMm) * 100) / 100,
+      bridgeStartXAbsMm: Math.round((xMm + dims.bridgeXStartMm) * 100) / 100,
+      bridgeEndXAbsMm: Math.round((xMm + dims.bridgeXEndMm) * 100) / 100,
+      bridgeStartYAbsMm: Math.round((yMm + dims.bridgeYStartMm) * 100) / 100,
+      bridgeEndYAbsMm: Math.round((yMm + dims.bridgeYEndMm) * 100) / 100,
+      backStartYAbsMm: Math.round((yMm + dims.backYStartMm) * 100) / 100,
     });
   }
 
@@ -418,7 +952,12 @@ export function computeA4EyewearTagLayout(tagCount: number): A4EyewearTagLayout 
     cols,
     rows,
     perPage,
+    gapXMm,
+    gapYMm,
+    marginXMm,
+    marginYMm,
     pageCount: Math.max(1, Math.ceil(count / perPage)),
+    dims,
     placements,
   };
 }

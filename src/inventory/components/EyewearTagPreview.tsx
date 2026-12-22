@@ -1,95 +1,99 @@
 import React, { useMemo } from 'react';
-import { EyewearTagRecord, TAG_DIMS } from '../lib/eyewearTag';
+import {
+  DEFAULT_TAG_CONFIG,
+  deriveTagDimensions,
+  EyewearTagConfig,
+  EyewearTagRecord,
+  getEyewearTagTheme,
+  normalizeEyewearTagConfig,
+} from '../lib/eyewearTag';
 import { renderQrPayloadDataUrl } from '../lib/eyewearTagPdf';
 
 export type EyewearTagPreviewMode = 'spread' | 'front' | 'back';
 
 interface EyewearTagPreviewProps {
   tag: EyewearTagRecord;
+  config?: Partial<EyewearTagConfig>;
   mode?: EyewearTagPreviewMode;
   showDimensions?: boolean;
   showFoldLine?: boolean;
+  showShadow?: boolean;
   className?: string;
 }
 
 /**
- * Scalable SVG preview matching the exact 30×20 mm front + 25×7 mm bridge + 30×20 mm back
- * single-piece horizontal geometry and luxury MIDO OPTICS styling.
+ * Scalable SVG preview supporting all 5 luxury themes, arbitrary custom dimensions,
+ * both fold orientations (Front upright bottom or Back upright bottom), optional model name,
+ * and optional FOLD label beside the bridge.
  */
 export const EyewearTagPreview: React.FC<EyewearTagPreviewProps> = ({
   tag,
+  config: rawConfig,
   mode = 'spread',
   showDimensions = true,
-  showFoldLine = true,
+  showFoldLine,
+  showShadow = true,
   className = '',
 }) => {
-  const qrDataUrl = useMemo(() => renderQrPayloadDataUrl(tag.qrPayload, 340), [tag.qrPayload]);
+  const config = useMemo(
+    () => normalizeEyewearTagConfig(rawConfig ?? DEFAULT_TAG_CONFIG),
+    [rawConfig]
+  );
+  const theme = useMemo(() => getEyewearTagTheme(config.themeId), [config.themeId]);
+  const dims = useMemo(() => deriveTagDimensions(config), [config]);
+  const qrDataUrl = useMemo(() => renderQrPayloadDataUrl(tag.qrPayload, 320), [tag.qrPayload]);
 
-  const fW = TAG_DIMS.frontWidthMm;
-  const fH = TAG_DIMS.frontHeightMm;
-  const bStartX = TAG_DIMS.bridgeXStartMm;
-  const bEndX = TAG_DIMS.bridgeXEndMm;
-  const bTopY = TAG_DIMS.bridgeYStartMm;
-  const bBotY = TAG_DIMS.bridgeYEndMm;
-  const totalW = TAG_DIMS.totalWidthMm;
-  const foldX = TAG_DIMS.foldXMm;
+  const fW = dims.frontWidthMm;
+  const fH = dims.frontHeightMm;
+  const bStartX = dims.bridgeXStartMm;
+  const bEndX = dims.bridgeXEndMm;
+  const bStartY = dims.bridgeYStartMm;
+  const bEndY = dims.bridgeYEndMm;
+  const totalH = dims.totalHeightMm;
+  const backY = dims.backYStartMm;
+  const foldY = dims.foldYMm;
+  const qrSize = dims.qrSizeMm;
+  const s = Math.min(fW, fH) / 20;
+  const effectiveFoldLine = showFoldLine ?? config.showFoldLine;
 
   const connectedPath = [
     `M 0 0`,
     `H ${fW}`,
-    `V ${bTopY}`,
+    `V ${bStartY}`,
     `H ${bEndX}`,
-    `V 0`,
-    `H ${totalW}`,
-    `V ${fH}`,
-    `H ${bEndX}`,
-    `V ${bBotY}`,
-    `H ${bStartX}`,
-    `V ${fH}`,
+    `V ${bEndY}`,
+    `H ${fW}`,
+    `V ${totalH}`,
     `H 0`,
-    `Z`,
-  ].join(' ');
-
-  const innerInset = 0.55;
-  const innerConnectedPath = [
-    `M ${innerInset} ${innerInset}`,
-    `H ${fW - innerInset}`,
-    `V ${bTopY + innerInset}`,
-    `H ${bEndX + innerInset}`,
-    `V ${innerInset}`,
-    `H ${totalW - innerInset}`,
-    `V ${fH - innerInset}`,
-    `H ${bEndX + innerInset}`,
-    `V ${bBotY - innerInset}`,
-    `H ${bStartX - innerInset}`,
-    `V ${fH - innerInset}`,
-    `H ${innerInset}`,
+    `V ${bEndY}`,
+    `H ${bStartX}`,
+    `V ${bStartY}`,
+    `H 0`,
     `Z`,
   ].join(' ');
 
   const viewBox =
     mode === 'front'
       ? showDimensions
-        ? `-2 -4.5 ${fW + 4} ${fH + 9}`
+        ? `-6 -4.5 ${fW + 12} ${fH + 9.5}`
         : `0 0 ${fW} ${fH}`
       : mode === 'back'
       ? showDimensions
-        ? `${bEndX - 2} -4.5 ${fW + 4} ${fH + 9}`
-        : `${bEndX} 0 ${fW} ${fH}`
+        ? `-6 -4.5 ${fW + 12} ${fH + 9}`
+        : `0 0 ${fW} ${fH}`
       : showDimensions
-      ? `-3 -5.5 ${totalW + 6} ${fH + 11.5}`
-      : `0 0 ${totalW} ${fH}`;
+      ? `-10.5 -4.5 ${fW + 21} ${totalH + 9.5}`
+      : `0 0 ${fW} ${totalH}`;
 
-  const modelLines = useMemo(() => {
-    const clean = (tag.modelName || '').trim();
-    if (clean.length <= 12) return [clean];
-    const parts = clean.split(/\s+/);
-    if (parts.length === 1) return [clean.slice(0, 14)];
-    const mid = Math.ceil(parts.length / 2);
-    return [parts.slice(0, mid).join(' '), parts.slice(mid).join(' ')];
-  }, [tag.modelName]);
-
-  const cornerMarks = (ox: number, oy: number, w: number, h: number, len: number, color: string, sw: number) => (
+  const cornerMarks = (
+    ox: number,
+    oy: number,
+    w: number,
+    h: number,
+    len: number,
+    color: string,
+    sw: number
+  ) => (
     <g stroke={color} strokeWidth={sw} fill="none">
       <path d={`M ${ox} ${oy + len} V ${oy} H ${ox + len}`} />
       <path d={`M ${ox + w - len} ${oy} H ${ox + w} V ${oy + len}`} />
@@ -98,276 +102,485 @@ export const EyewearTagPreview: React.FC<EyewearTagPreviewProps> = ({
     </g>
   );
 
-  return (
-    <svg
-      viewBox={viewBox}
-      className={`w-full h-auto block select-none ${className}`}
-      role="img"
-      aria-label={`Eyewear tag preview for ${tag.brand} ${tag.modelName} (${tag.sku})`}
-    >
-      <defs>
-        <filter id={`tag-shadow-${tag.variantId}`} x="-4%" y="-10%" width="108%" height="130%">
-          <feDropShadow dx="0" dy="0.45" stdDeviation="0.55" floodColor="#0f172a" floodOpacity="0.16" />
-        </filter>
-      </defs>
+  const cornerDots = (ox: number, oy: number, w: number, h: number, r: number, color: string) => (
+    <g fill={color}>
+      <circle cx={ox} cy={oy} r={r} />
+      <circle cx={ox + w} cy={oy} r={r} />
+      <circle cx={ox + w} cy={oy + h} r={r} />
+      <circle cx={ox} cy={oy + h} r={r} />
+    </g>
+  );
 
-      {/* Main connected horizontal tag piece */}
-      <g filter={`url(#tag-shadow-${tag.variantId})`}>
-        <path d={connectedPath} fill="#FFFFFF" stroke="#CBD5E1" strokeWidth="0.16" />
-        <path d={innerConnectedPath} fill="none" stroke="#C9A24B" strokeWidth="0.28" />
-      </g>
+  const filterId = `tag-sh-${tag.variantId}-${config.themeId}-${mode}`;
+  const codeText = (tag.qrPayload || tag.sku).trim();
+  const brandText = (tag.brand || 'MIDO').toUpperCase();
+  const hasModel = config.showModelName && Boolean(tag.modelName.trim());
+  const showSubSku = Boolean(tag.sku) && tag.sku.toUpperCase() !== codeText.toUpperCase();
 
-      {/* FRONT FACE (0..30 × 0..20 mm) */}
+  // Render Front Face in local box (0..fW × 0..fH)
+  const renderFrontSvg = () => {
+    const qrX = (fW - qrSize) / 2;
+    const qrY = Math.max(1.2, Math.min(2.0, (fH - qrSize) * 0.095));
+    const infoStartY = qrY + qrSize + 0.85;
+    const infoEndY = fH - 1.15;
+    const infoSpan = Math.max(9.0, infoEndY - infoStartY);
+    const brandY = infoStartY + infoSpan * (hasModel ? 0.11 : 0.13);
+    const modelY = infoStartY + infoSpan * 0.28;
+    const colorY = infoStartY + infoSpan * (hasModel ? 0.44 : 0.33);
+    const priceY = infoStartY + infoSpan * (hasModel ? 0.65 : 0.59);
+    const codeY = infoStartY + infoSpan * (showSubSku ? 0.83 : 0.87);
+    const subSkuY = infoStartY + infoSpan * 0.96;
+    const priceBoxH = Math.max(2.6, Math.min(4.0, infoSpan * 0.27));
+    const priceBoxW = fW - 3.2;
+
+    return (
       <g>
-        {cornerMarks(1.05, 1.05, fW - 2.1, fH - 2.1, 1.8, '#E6CD8B', 0.18)}
+        <rect
+          x={0.35}
+          y={0.35}
+          width={fW - 0.7}
+          height={fH - 0.7}
+          rx={0.55}
+          fill={theme.frontBg}
+        />
+        <rect
+          x={0.55}
+          y={0.55}
+          width={fW - 1.1}
+          height={fH - 1.1}
+          rx={0.45}
+          fill="none"
+          stroke={theme.frontBorderOuter}
+          strokeWidth={0.22}
+        />
 
         {qrDataUrl ? (
           <image
             href={qrDataUrl}
-            x={1.2}
-            y={1.45}
-            width={14.4}
-            height={14.4}
+            x={qrX}
+            y={qrY}
+            width={qrSize}
+            height={qrSize}
             style={{ imageRendering: 'pixelated' }}
           />
         ) : (
           <rect
-            x={1.6}
-            y={1.85}
-            width={13.6}
-            height={13.6}
+            x={qrX + 0.4}
+            y={qrY + 0.4}
+            width={qrSize - 0.8}
+            height={qrSize - 0.8}
             fill="#F8FAFC"
             stroke="#CBD5E1"
             strokeWidth={0.2}
           />
         )}
 
-        <text
-          x={8.4}
-          y={17.55}
-          textAnchor="middle"
-          dominantBaseline="middle"
-          fontSize="2.0"
-          fontWeight="800"
-          fill="#0F172A"
-          letterSpacing="0.22"
-          fontFamily="Cairo, Segoe UI, Arial, sans-serif"
-        >
-          SCAN
-        </text>
+        {cornerMarks(
+          qrX - 0.35,
+          qrY - 0.35,
+          qrSize + 0.7,
+          qrSize + 0.7,
+          1.35 * s,
+          theme.qrCornerColor,
+          0.18
+        )}
 
-        {/* Gold vertical separator */}
-        <line x1={16.0} y1={2.2} x2={16.0} y2={17.8} stroke="#E6CD8B" strokeWidth="0.2" />
+        <line
+          x1={2.1}
+          y1={infoStartY - 0.35}
+          x2={fW - 2.1}
+          y2={infoStartY - 0.35}
+          stroke={theme.frontBorderInner}
+          strokeWidth={0.15}
+        />
 
-        {/* Details column (x: 16.7..28.7 mm) */}
         <g fontFamily="Cairo, Segoe UI, Arial, sans-serif" textAnchor="middle">
           <text
-            x={22.7}
-            y={2.9}
+            x={fW / 2}
+            y={brandY}
             dominantBaseline="middle"
-            fontSize="1.75"
+            fontSize={Math.min(2.3, 1.9 * s)}
             fontWeight="800"
-            fill="#B88F32"
+            fill={theme.brandColor}
             lengthAdjust="spacingAndGlyphs"
-            textLength={tag.brand.length > 9 ? 11.4 : undefined}
+            textLength={brandText.length > 10 ? fW - 3.6 : undefined}
           >
-            {(tag.brand || 'MIDO').toUpperCase()}
+            {brandText}
           </text>
 
-          {modelLines.length >= 2 ? (
-            <>
-              <text
-                x={22.7}
-                y={5.15}
-                dominantBaseline="middle"
-                fontSize="1.45"
-                fontWeight="800"
-                fill="#0F172A"
-              >
-                {modelLines[0]}
-              </text>
-              <text
-                x={22.7}
-                y={7.05}
-                dominantBaseline="middle"
-                fontSize="1.45"
-                fontWeight="800"
-                fill="#0F172A"
-              >
-                {modelLines[1]}
-              </text>
-            </>
-          ) : (
+          {hasModel && (
             <text
-              x={22.7}
-              y={6.1}
+              x={fW / 2}
+              y={modelY}
               dominantBaseline="middle"
-              fontSize="1.75"
-              fontWeight="800"
-              fill="#0F172A"
+              fontSize={Math.min(1.65, 1.35 * s)}
+              fontWeight="700"
+              fill={theme.modelColor}
             >
-              {modelLines[0]}
+              {tag.modelName}
             </text>
           )}
 
           <text
-            x={22.7}
-            y={9.85}
+            x={fW / 2}
+            y={colorY}
             dominantBaseline="middle"
-            fontSize="1.5"
+            fontSize={Math.min(2.0, 1.65 * s)}
             fontWeight="700"
-            fill="#334155"
+            fill={theme.colorTextColor}
+            lengthAdjust="spacingAndGlyphs"
+            textLength={tag.colorName.length > 13 ? fW - 3.6 : undefined}
           >
             {tag.colorName}
           </text>
 
-          <rect x={16.7} y={11.8} width={12.0} height={3.6} fill="#FBF6EA" />
-          <line x1={16.7} y1={11.8} x2={28.7} y2={11.8} stroke="#E6CD8B" strokeWidth="0.18" />
-          <line x1={16.7} y1={15.4} x2={28.7} y2={15.4} stroke="#E6CD8B" strokeWidth="0.18" />
+          {theme.priceStyle === 'pill' ? (
+            <rect
+              x={(fW - priceBoxW) / 2}
+              y={priceY - priceBoxH / 2}
+              width={priceBoxW}
+              height={priceBoxH}
+              rx={0.85}
+              fill={theme.priceBg}
+              stroke={theme.priceBorder !== theme.priceBg ? theme.priceBorder : undefined}
+              strokeWidth={theme.priceBorder !== theme.priceBg ? 0.14 : 0}
+            />
+          ) : (
+            <>
+              <rect
+                x={(fW - priceBoxW) / 2}
+                y={priceY - priceBoxH / 2}
+                width={priceBoxW}
+                height={priceBoxH}
+                fill={theme.priceBg}
+              />
+              <line
+                x1={(fW - priceBoxW) / 2}
+                y1={priceY - priceBoxH / 2}
+                x2={(fW + priceBoxW) / 2}
+                y2={priceY - priceBoxH / 2}
+                stroke={theme.priceBorder}
+                strokeWidth={0.16}
+              />
+              <line
+                x1={(fW - priceBoxW) / 2}
+                y1={priceY + priceBoxH / 2}
+                x2={(fW + priceBoxW) / 2}
+                y2={priceY + priceBoxH / 2}
+                stroke={theme.priceBorder}
+                strokeWidth={0.16}
+              />
+            </>
+          )}
+
           <text
-            x={22.7}
-            y={13.65}
+            x={fW / 2}
+            y={priceY + 0.05}
             dominantBaseline="middle"
-            fontSize="1.95"
+            fontSize={Math.min(2.45, priceBoxH * 0.68)}
             fontWeight="900"
-            fill="#0F172A"
+            fill={theme.priceTextColor}
           >
             {tag.priceFormatted}
           </text>
 
           <text
-            x={22.7}
-            y={17.35}
+            x={fW / 2}
+            y={codeY}
             dominantBaseline="middle"
-            fontSize="1.35"
+            fontSize={Math.min(1.65, 1.42 * s)}
             fontWeight="700"
-            fill="#475569"
+            fill={theme.codeColor}
             fontFamily="JetBrains Mono, ui-monospace, monospace"
+            lengthAdjust="spacingAndGlyphs"
+            textLength={codeText.length > 13 ? fW - 3.6 : undefined}
           >
-            {tag.sku}
+            {codeText}
           </text>
+
+          {showSubSku && (
+            <text
+              x={fW / 2}
+              y={subSkuY}
+              dominantBaseline="middle"
+              fontSize={Math.min(1.15, 0.98 * s)}
+              fontWeight="600"
+              fill="#94A3B8"
+              fontFamily="JetBrains Mono, ui-monospace, monospace"
+            >
+              {tag.sku}
+            </text>
+          )}
         </g>
       </g>
+    );
+  };
 
-      {/* CONNECTING BRIDGE FOLD LINE */}
-      {showFoldLine && (
+  // Render fixed Back Face in local box (0..fW × 0..fH)
+  const renderBackSvg = () => (
+    <g>
+      <rect
+        x={0.35}
+        y={0.35}
+        width={fW - 0.7}
+        height={fH - 0.7}
+        rx={0.6}
+        fill={theme.backBg}
+      />
+      <rect
+        x={0.55}
+        y={0.55}
+        width={fW - 1.1}
+        height={fH - 1.1}
+        rx={0.5}
+        fill="none"
+        stroke={theme.backBorderOuter}
+        strokeWidth={0.28}
+      />
+      <rect
+        x={1.15}
+        y={1.15}
+        width={fW - 2.3}
+        height={fH - 2.3}
+        rx={0.35}
+        fill="none"
+        stroke={theme.backBorderInner}
+        strokeWidth={0.16}
+      />
+
+      {theme.backCornerStyle === 'dots'
+        ? cornerDots(1.15, 1.15, fW - 2.3, fH - 2.3, 0.3, theme.backCornerAccent)
+        : cornerMarks(1.6, 1.6, fW - 3.2, fH - 3.2, 1.55 * s, theme.backCornerAccent, 0.22)}
+
+      {/* Light-blue eyeglasses icon scaled to face width */}
+      <g
+        transform={`translate(${fW / 2}, ${fH * 0.275}) scale(${s})`}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <rect
+          x={-6.2}
+          y={-1.82}
+          width={5.3}
+          height={3.65}
+          rx={1.35}
+          fill={theme.glassesFill}
+          stroke={theme.glassesStroke}
+          strokeWidth={0.52}
+        />
+        <rect
+          x={0.9}
+          y={-1.82}
+          width={5.3}
+          height={3.65}
+          rx={1.35}
+          fill={theme.glassesFill}
+          stroke={theme.glassesStroke}
+          strokeWidth={0.52}
+        />
+        <path
+          d="M -0.95 -0.75 Q 0 -1.75 0.95 -0.75"
+          fill="none"
+          stroke={theme.glassesBridge}
+          strokeWidth={0.46}
+        />
+        <line x1={-6.2} y1={-0.95} x2={-7.55} y2={-1.35} stroke={theme.glassesBridge} strokeWidth={0.44} />
+        <line x1={6.2} y1={-0.95} x2={7.55} y2={-1.35} stroke={theme.glassesBridge} strokeWidth={0.44} />
+        <line x1={-5.2} y1={0.4} x2={-4.3} y2={-0.85} stroke="#FFFFFF" strokeWidth={0.24} opacity="0.88" />
+        <line x1={1.9} y1={0.4} x2={2.8} y2={-0.85} stroke="#FFFFFF" strokeWidth={0.24} opacity="0.88" />
+      </g>
+
+      <text
+        x={fW / 2}
+        y={fH * 0.495}
+        textAnchor="middle"
+        dominantBaseline="middle"
+        fontSize={3.45 * s}
+        fontWeight="700"
+        fill={theme.wordmarkColor}
+        fontFamily='Georgia, "Times New Roman", serif'
+        letterSpacing="0.18"
+      >
+        MIDO
+      </text>
+      <text
+        x={fW / 2}
+        y={fH * 0.615}
+        textAnchor="middle"
+        dominantBaseline="middle"
+        fontSize={2.75 * s}
+        fontWeight="700"
+        fill={theme.wordmarkColor}
+        fontFamily='Georgia, "Times New Roman", serif'
+        letterSpacing="0.15"
+      >
+        OPTICS
+      </text>
+
+      <line
+        x1={fW * 0.21}
+        y1={fH * 0.70}
+        x2={fW * 0.79}
+        y2={fH * 0.70}
+        stroke={theme.backDividerColor}
+        strokeWidth={0.16}
+      />
+
+      <text
+        x={fW / 2}
+        y={fH * 0.775}
+        textAnchor="middle"
+        dominantBaseline="middle"
+        fontSize={1.08 * s}
+        fontWeight="700"
+        fill={theme.taglineColor}
+        letterSpacing="0.2"
+        fontFamily="Cairo, Segoe UI, Arial, sans-serif"
+      >
+        SEE THE DIFFERENCE
+      </text>
+    </g>
+  );
+
+  const isFrontBottom = config.orientation === 'front_bottom_upright';
+
+  return (
+    <svg
+      viewBox={viewBox}
+      className={`w-full h-auto block select-none ${className}`}
+      role="img"
+      aria-label={`Eyewear tag preview (${theme.nameEn}) for ${tag.brand} ${tag.colorName} (${codeText})`}
+    >
+      {showShadow && (
+        <defs>
+          <filter id={filterId} x="-20%" y="-8%" width="140%" height="120%">
+            <feDropShadow dx="0" dy="0.5" stdDeviation="0.6" floodColor="#0f172a" floodOpacity="0.14" />
+          </filter>
+        </defs>
+      )}
+
+      {mode === 'front' ? (
+        <g filter={showShadow ? `url(#${filterId})` : undefined}>
+          {renderFrontSvg()}
+        </g>
+      ) : mode === 'back' ? (
+        <g filter={showShadow ? `url(#${filterId})` : undefined}>
+          {renderBackSvg()}
+        </g>
+      ) : (
+        <g filter={showShadow ? `url(#${filterId})` : undefined}>
+          {/* Connected outer silhouette */}
+          <path d={connectedPath} fill={theme.bridgeBg} stroke="#CBD5E1" strokeWidth="0.16" />
+
+          {/* Bridge vertical edge accents */}
+          <line
+            x1={bStartX + 0.55}
+            y1={bStartY - 0.5}
+            x2={bStartX + 0.55}
+            y2={bEndY + 0.5}
+            stroke={theme.bridgeBorder}
+            strokeWidth={0.22}
+          />
+          <line
+            x1={bEndX - 0.55}
+            y1={bStartY - 0.5}
+            x2={bEndX - 0.55}
+            y2={bEndY + 0.5}
+            stroke={theme.bridgeBorder}
+            strokeWidth={0.22}
+          />
+
+          {/* Top face rotated 180° */}
+          <g transform={`rotate(180 ${fW / 2} ${fH / 2})`}>
+            {isFrontBottom ? renderBackSvg() : renderFrontSvg()}
+          </g>
+
+          {/* Bottom face upright */}
+          <g transform={`translate(0 ${backY})`}>
+            {isFrontBottom ? renderFrontSvg() : renderBackSvg()}
+          </g>
+        </g>
+      )}
+
+      {/* Bridge dashed fold line & optional FOLD label */}
+      {mode === 'spread' && effectiveFoldLine && (
         <g>
           <line
-            x1={foldX}
-            y1={bTopY + 0.35}
-            x2={foldX}
-            y2={bBotY - 0.35}
-            stroke="#B88F32"
+            x1={bStartX + 0.25}
+            y1={foldY}
+            x2={bEndX - 0.25}
+            y2={foldY}
+            stroke={theme.foldLineColor}
             strokeWidth="0.24"
-            strokeDasharray="0.9 0.6"
+            strokeDasharray="0.85 0.6"
           />
-          {showDimensions && (
-            <>
-              <path d={`M ${foldX - 0.6} ${bTopY - 1.1} L ${foldX} ${bTopY - 0.35} L ${foldX + 0.6} ${bTopY - 1.1}`} fill="none" stroke="#B88F32" strokeWidth="0.2" />
-              <path d={`M ${foldX - 0.6} ${bBotY + 1.1} L ${foldX} ${bBotY + 0.35} L ${foldX + 0.6} ${bBotY + 1.1}`} fill="none" stroke="#B88F32" strokeWidth="0.2" />
-            </>
+          {config.showFoldLabel && bStartX >= 3.2 && (
+            <text
+              x={bStartX - 1.0}
+              y={foldY - 0.55}
+              textAnchor="end"
+              fontSize="1.35"
+              fontWeight="700"
+              fill="#948256"
+              fontFamily="Cairo, Segoe UI, Arial, sans-serif"
+            >
+              FOLD
+            </text>
           )}
         </g>
       )}
 
-      {/* BACK FACE (55..85 × 0..20 mm) — UNIFORM FIXED DESIGN */}
-      <g>
-        <rect
-          x={bEndX + 1.35}
-          y={1.35}
-          width={fW - 2.7}
-          height={fH - 2.7}
-          fill="none"
-          stroke="#E6CD8B"
-          strokeWidth="0.18"
-        />
-        {cornerMarks(bEndX + 1.85, 1.85, fW - 3.7, fH - 3.7, 1.8, '#C9A24B', 0.22)}
-
-        {/* Light-blue (لبني) eyeglasses icon */}
-        <g transform={`translate(${bEndX + 15}, 6.85)`} strokeLinecap="round" strokeLinejoin="round">
-          <rect
-            x={-7.3}
-            y={-2.05}
-            width={6.2}
-            height={4.1}
-            rx={1.5}
-            fill="rgba(56, 189, 248, 0.22)"
-            stroke="#38BDF8"
-            strokeWidth="0.56"
-          />
-          <rect
-            x={1.1}
-            y={-2.05}
-            width={6.2}
-            height={4.1}
-            rx={1.5}
-            fill="rgba(56, 189, 248, 0.22)"
-            stroke="#38BDF8"
-            strokeWidth="0.56"
-          />
-          <path d="M -1.15 -0.85 Q 0 -1.9 1.15 -0.85" fill="none" stroke="#0EA5E9" strokeWidth="0.5" />
-          <line x1={-7.3} y1={-1.05} x2={-9.05} y2={-1.5} stroke="#0EA5E9" strokeWidth="0.48" />
-          <line x1={7.3} y1={-1.05} x2={9.05} y2={-1.5} stroke="#0EA5E9" strokeWidth="0.48" />
-          <line x1={-6.0} y1={0.45} x2={-5.0} y2={-0.95} stroke="#FFFFFF" strokeWidth="0.26" opacity="0.9" />
-          <line x1={2.4} y1={0.45} x2={3.4} y2={-0.95} stroke="#FFFFFF" strokeWidth="0.26" opacity="0.9" />
-        </g>
-
-        <text
-          x={bEndX + 15}
-          y={12.65}
-          textAnchor="middle"
-          dominantBaseline="middle"
-          fontSize="2.75"
-          fontWeight="700"
-          fill="#B88F32"
-          fontFamily='Georgia, "Times New Roman", serif'
-          letterSpacing="0.18"
-        >
-          MIDO OPTICS
-        </text>
-        <line x1={bEndX + 6.5} y1={14.35} x2={bEndX + 23.5} y2={14.35} stroke="#E6CD8B" strokeWidth="0.16" />
-        <text
-          x={bEndX + 15}
-          y={15.95}
-          textAnchor="middle"
-          dominantBaseline="middle"
-          fontSize="1.15"
-          fontWeight="700"
-          fill="#8B6B22"
-          letterSpacing="0.34"
-          fontFamily="Cairo, Segoe UI, Arial, sans-serif"
-        >
-          SEE THE DIFFERENCE
-        </text>
-      </g>
-
       {/* Dimension callouts */}
       {showDimensions && (
-        <g fontFamily="JetBrains Mono, ui-monospace, monospace" fontSize="1.55" fill="#64748B" textAnchor="middle">
-          {mode !== 'back' && (
-            <>
-              <line x1={0} y1={-1.6} x2={fW} y2={-1.6} stroke="#94A3B8" strokeWidth="0.16" />
-              <line x1={0} y1={-2.3} x2={0} y2={-0.9} stroke="#94A3B8" strokeWidth="0.16" />
-              <line x1={fW} y1={-2.3} x2={fW} y2={-0.9} stroke="#94A3B8" strokeWidth="0.16" />
-              <text x={fW / 2} y={-2.45}>30 × 20 mm</text>
-            </>
-          )}
+        <g fontFamily="JetBrains Mono, ui-monospace, monospace" fontSize="1.45" fill="#64748B" textAnchor="middle">
           {mode === 'spread' && (
             <>
-              <line x1={bStartX} y1={-1.6} x2={bEndX} y2={-1.6} stroke="#B88F32" strokeWidth="0.16" />
-              <text x={foldX} y={-2.45} fill="#B88F32">25 × 7 mm (FOLD)</text>
-              <line x1={0} y1={fH + 2.1} x2={totalW} y2={fH + 2.1} stroke="#94A3B8" strokeWidth="0.16" />
-              <line x1={0} y1={fH + 1.3} x2={0} y2={fH + 2.8} stroke="#94A3B8" strokeWidth="0.16" />
-              <line x1={totalW} y1={fH + 1.3} x2={totalW} y2={fH + 2.8} stroke="#94A3B8" strokeWidth="0.16" />
-              <text x={totalW / 2} y={fH + 4.05}>Total 85 × 20 mm · Fold @ 42.5 mm</text>
+              <line x1={0} y1={-1.5} x2={fW} y2={-1.5} stroke="#94A3B8" strokeWidth="0.15" />
+              <text x={fW / 2} y={-2.3}>{fW} mm</text>
+
+              <text x={-4.9} y={fH / 2} transform={`rotate(-90 -4.9 ${fH / 2})`}>{fH} mm</text>
+              <text x={-4.9} y={foldY} fill={theme.foldLineColor} transform={`rotate(-90 -4.9 ${foldY})`}>
+                {dims.bridgeWidthMm}×{dims.bridgeHeightMm}
+              </text>
+              <text x={-4.9} y={backY + fH / 2} transform={`rotate(-90 -4.9 ${backY + fH / 2})`}>{fH} mm</text>
+
+              <text
+                x={fW + 4.9}
+                y={fH / 2}
+                fontSize="1.15"
+                fill="#64748B"
+                transform={`rotate(90 ${fW + 4.9} ${fH / 2})`}
+              >
+                {isFrontBottom ? '180° BACK' : '180° FRONT'}
+              </text>
+              <text
+                x={fW + 4.9}
+                y={backY + fH / 2}
+                fontSize="1.15"
+                fill="#0EA5E9"
+                transform={`rotate(90 ${fW + 4.9} ${backY + fH / 2})`}
+              >
+                {isFrontBottom ? 'UPRIGHT FRONT' : 'FIXED BACK'}
+              </text>
+
+              <text x={fW / 2} y={totalH + 2.8} fontSize="1.3">
+                {fW}×{totalH} mm · QR {qrSize}×{qrSize}
+              </text>
             </>
           )}
-          {mode !== 'front' && (
+          {mode === 'front' && (
             <>
-              <line x1={bEndX} y1={-1.6} x2={totalW} y2={-1.6} stroke="#94A3B8" strokeWidth="0.16" />
-              <line x1={bEndX} y1={-2.3} x2={bEndX} y2={-0.9} stroke="#94A3B8" strokeWidth="0.16" />
-              <line x1={totalW} y1={-2.3} x2={totalW} y2={-0.9} stroke="#94A3B8" strokeWidth="0.16" />
-              <text x={bEndX + fW / 2} y={-2.45}>30 × 20 mm</text>
+              <line x1={0} y1={-1.5} x2={fW} y2={-1.5} stroke="#94A3B8" strokeWidth="0.15" />
+              <text x={fW / 2} y={-2.2}>{fW} × {fH} mm</text>
+              <text x={fW / 2} y={fH + 2.7} fill="#0EA5E9" fontSize="1.3">
+                QR {qrSize}×{qrSize} mm
+              </text>
+            </>
+          )}
+          {mode === 'back' && (
+            <>
+              <line x1={0} y1={-1.5} x2={fW} y2={-1.5} stroke="#94A3B8" strokeWidth="0.15" />
+              <text x={fW / 2} y={-2.2}>{fW} × {fH} mm (Fixed)</text>
             </>
           )}
         </g>

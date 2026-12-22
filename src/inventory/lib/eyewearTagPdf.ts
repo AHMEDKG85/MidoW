@@ -1,26 +1,23 @@
 import { jsPDF } from 'jspdf';
 import QRCode from 'qrcode';
 import {
-  A4_TAG_SHEET,
   A4EyewearTagLayout,
   computeA4EyewearTagLayout,
+  DEFAULT_TAG_CONFIG,
+  deriveTagDimensions,
+  EyewearTagConfig,
+  EyewearTagDimensions,
   EyewearTagRecord,
+  EyewearTagThemeSpec,
+  getEyewearTagTheme,
   groupPlacementsByPage,
-  TAG_DIMS,
+  normalizeEyewearTagConfig,
+  sanitizeTagFilenameToken,
 } from './eyewearTag';
 
 const FONT_STACK = '"Cairo", "Segoe UI", Tahoma, Arial, sans-serif';
 const DISPLAY_FONT = 'Georgia, "Times New Roman", serif';
 const MONO_FONT = '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
-
-const GOLD_PRIMARY = '#B88F32';
-const GOLD_BRIGHT = '#C9A24B';
-const GOLD_LIGHT = '#E6CD8B';
-const SKY_BLUE = '#38BDF8';
-const SKY_BLUE_DEEP = '#0EA5E9';
-const INK_DARK = '#0F172A';
-const INK_MID = '#334155';
-const INK_MUTED = '#475569';
 
 export interface RenderEyewearTagOptions {
   pxPerMm?: number;
@@ -28,6 +25,17 @@ export interface RenderEyewearTagOptions {
   showCutContour?: boolean;
   format?: 'png' | 'jpeg';
   quality?: number;
+  config?: Partial<EyewearTagConfig>;
+}
+
+export interface EyewearTagsPdfOptions {
+  showCutMarks?: boolean;
+  showFoldLine?: boolean;
+  pxPerMm?: number;
+  preRenderedDataUrls?: Record<string, string>;
+  filenamePrefix?: string;
+  headerTitle?: string;
+  config?: Partial<EyewearTagConfig>;
 }
 
 export interface BuiltEyewearTagsPdf {
@@ -36,6 +44,7 @@ export interface BuiltEyewearTagsPdf {
   pageCount: number;
   tagCount: number;
   layout: A4EyewearTagLayout;
+  config: EyewearTagConfig;
 }
 
 function fitTextFont(
@@ -51,57 +60,43 @@ function fitTextFont(
   while (size > minPx) {
     ctx.font = `${weight} ${size}px ${family}`;
     if (ctx.measureText(text).width <= maxWidth) break;
-    size -= 1;
+    size -= 0.8;
   }
   const finalSize = Math.max(minPx, size);
   ctx.font = `${weight} ${finalSize}px ${family}`;
   return finalSize;
 }
 
-/** Wraps text into at most 2 lines, truncating gracefully with ellipsis if still wider than maxWidth. */
-function wrapTwoLines(
+function drawRoundedRectPath(
   ctx: CanvasRenderingContext2D,
-  text: string,
-  maxWidth: number
-): string[] {
-  const clean = text.trim();
-  if (!clean) return [];
-  if (ctx.measureText(clean).width <= maxWidth) return [clean];
-
-  const words = clean.split(/\s+/);
-  if (words.length <= 1) {
-    let out = clean;
-    while (out.length > 2 && ctx.measureText(`${out}…`).width > maxWidth) {
-      out = out.slice(0, -1);
-    }
-    return [out.length < clean.length ? `${out}…` : out];
-  }
-
-  let line1 = words[0];
-  let i = 1;
-  while (i < words.length && ctx.measureText(`${line1} ${words[i]}`).width <= maxWidth) {
-    line1 += ` ${words[i]}`;
-    i += 1;
-  }
-  if (i >= words.length) return [line1];
-
-  let line2 = words.slice(i).join(' ');
-  if (ctx.measureText(line2).width > maxWidth) {
-    while (line2.length > 2 && ctx.measureText(`${line2}…`).width > maxWidth) {
-      line2 = line2.slice(0, -1);
-    }
-    line2 = `${line2}…`;
-  }
-  return [line1, line2];
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+): void {
+  const rad = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.lineTo(x + w - rad, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+  ctx.lineTo(x + w, y + h - rad);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+  ctx.lineTo(x + rad, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+  ctx.lineTo(x, y + rad);
+  ctx.quadraticCurveTo(x, y, x + rad, y);
+  ctx.closePath();
 }
 
-/** Generates a crisp pure-black-on-white QR code canvas with a full 4-module quiet zone. */
+/** Generates a crisp pure-black-on-white QR code canvas. */
 export function createCrispQrCanvas(payload: string, targetSizePx: number): HTMLCanvasElement {
   const clean = String(payload || '').trim();
   if (!clean) throw new Error('QR payload is required');
   const ecl: 'M' | 'L' = clean.length <= 16 ? 'M' : 'L';
   const qr = QRCode.create(clean, { errorCorrectionLevel: ecl });
-  const quietZone = 4;
+  // Inside a white-padded tag slot, a 2-module internal quiet zone maximizes module size & readability.
+  const quietZone = 2;
   const totalModules = qr.modules.size + quietZone * 2;
   const size = Math.max(totalModules, Math.trunc(targetSizePx));
   const scale = Math.max(1, Math.floor(size / totalModules));
@@ -133,8 +128,8 @@ export function createCrispQrCanvas(payload: string, targetSizePx: number): HTML
   return canvas;
 }
 
-/** Generates a small crisp data URL for SVG/HTML live preview components. */
-export function renderQrPayloadDataUrl(payload: string, sizePx = 320): string {
+/** Generates a crisp data URL for SVG/HTML live preview components. */
+export function renderQrPayloadDataUrl(payload: string, sizePx = 360): string {
   if (typeof document === 'undefined') return '';
   try {
     return createCrispQrCanvas(payload, sizePx).toDataURL('image/png');
@@ -143,41 +138,42 @@ export function renderQrPayloadDataUrl(payload: string, sizePx = 320): string {
   }
 }
 
-/** Draws the light-blue (لبني) eyeglasses icon on the fixed back face using exact mm coordinates. */
+/** Draws the light-blue eyeglasses icon scaled proportionally to the face width. */
 function drawLightBlueGlasses(
   ctx: CanvasRenderingContext2D,
   centerX: number,
   centerY: number,
+  scaleMm: number,
+  theme: EyewearTagThemeSpec,
   mm: (val: number) => number
 ): void {
   ctx.save();
   ctx.translate(centerX, centerY);
-  ctx.strokeStyle = SKY_BLUE_DEEP;
-  ctx.fillStyle = 'rgba(56, 189, 248, 0.22)';
-  ctx.lineWidth = Math.max(2, mm(0.58));
+  const s = scaleMm / 20; // calibrated for 20 mm width
+  ctx.fillStyle = theme.glassesFill;
+  ctx.lineWidth = Math.max(1.8, mm(0.52 * s));
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  const lensW = mm(6.2);
-  const lensH = mm(4.1);
-  const gap = mm(2.2);
-  const rx = mm(1.7);
+  const lensW = mm(5.3 * s);
+  const lensH = mm(3.65 * s);
+  const gap = mm(1.8 * s);
+  const rx = mm(1.45 * s);
 
-  // Subtle translucent sky-blue lens fill + crisp sky-blue frame stroke
   const drawRoundedLens = (x: number, y: number) => {
     ctx.beginPath();
     ctx.moveTo(x + rx, y);
     ctx.lineTo(x + lensW - rx, y);
     ctx.quadraticCurveTo(x + lensW, y, x + lensW, y + rx);
     ctx.lineTo(x + lensW, y + lensH - rx * 1.05);
-    ctx.quadraticCurveTo(x + lensW, y + lensH, x + lensW - rx * 1.25, y + lensH);
-    ctx.lineTo(x + rx * 1.25, y + lensH);
+    ctx.quadraticCurveTo(x + lensW, y + lensH, x + lensW - rx * 1.2, y + lensH);
+    ctx.lineTo(x + rx * 1.2, y + lensH);
     ctx.quadraticCurveTo(x, y + lensH, x, y + lensH - rx * 1.05);
     ctx.lineTo(x, y + rx);
     ctx.quadraticCurveTo(x, y, x + rx, y);
     ctx.closePath();
     ctx.fill();
-    ctx.strokeStyle = SKY_BLUE;
+    ctx.strokeStyle = theme.glassesStroke;
     ctx.stroke();
   };
 
@@ -189,72 +185,65 @@ function drawLightBlueGlasses(
 
   // Nose bridge arch
   ctx.beginPath();
-  ctx.strokeStyle = SKY_BLUE_DEEP;
-  ctx.lineWidth = Math.max(2, mm(0.52));
-  ctx.moveTo(leftX + lensW - mm(0.15), topY + mm(1.2));
-  ctx.quadraticCurveTo(0, topY + mm(0.15), rightX + mm(0.15), topY + mm(1.2));
+  ctx.strokeStyle = theme.glassesBridge;
+  ctx.lineWidth = Math.max(1.6, mm(0.46 * s));
+  ctx.moveTo(leftX + lensW - mm(0.1 * s), topY + mm(1.05 * s));
+  ctx.quadraticCurveTo(0, topY + mm(0.05 * s), rightX + mm(0.1 * s), topY + mm(1.05 * s));
   ctx.stroke();
 
-  // Short temple tips for unmistakable eyewear silhouette
+  // Short temple tips
   ctx.beginPath();
-  ctx.moveTo(leftX, topY + mm(0.95));
-  ctx.lineTo(leftX - mm(1.75), topY + mm(0.55));
-  ctx.moveTo(rightX + lensW, topY + mm(0.95));
-  ctx.lineTo(rightX + lensW + mm(1.75), topY + mm(0.55));
+  ctx.moveTo(leftX, topY + mm(0.85 * s));
+  ctx.lineTo(leftX - mm(1.35 * s), topY + mm(0.45 * s));
+  ctx.moveTo(rightX + lensW, topY + mm(0.85 * s));
+  ctx.lineTo(rightX + lensW + mm(1.35 * s), topY + mm(0.45 * s));
   ctx.stroke();
 
-  // Tiny lens sheen diagonal highlights
+  // Subtle lens sheen diagonal highlight
   ctx.beginPath();
-  ctx.strokeStyle = 'rgba(255,255,255,0.85)';
-  ctx.lineWidth = Math.max(1.2, mm(0.28));
-  ctx.moveTo(leftX + mm(1.2), topY + mm(2.5));
-  ctx.lineTo(leftX + mm(2.2), topY + mm(1.1));
-  ctx.moveTo(rightX + mm(1.2), topY + mm(2.5));
-  ctx.lineTo(rightX + mm(2.2), topY + mm(1.1));
+  ctx.strokeStyle = 'rgba(255,255,255,0.82)';
+  ctx.lineWidth = Math.max(1.1, mm(0.24 * s));
+  ctx.moveTo(leftX + mm(1.0 * s), topY + mm(2.2 * s));
+  ctx.lineTo(leftX + mm(1.9 * s), topY + mm(0.95 * s));
+  ctx.moveTo(rightX + mm(1.0 * s), topY + mm(2.2 * s));
+  ctx.lineTo(rightX + mm(1.9 * s), topY + mm(0.95 * s));
   ctx.stroke();
 
   ctx.restore();
 }
 
-/** Traces the exact connected single-piece tag contour (30×20 front + 25×7 bridge + 30×20 back). */
+/** Traces the exact connected vertical tag contour for any custom EyewearTagDimensions. */
 function traceConnectedTagContour(
   ctx: CanvasRenderingContext2D,
+  dims: EyewearTagDimensions,
   mm: (val: number) => number,
   insetMm = 0
 ): void {
   const i = insetMm;
-  const fW = TAG_DIMS.frontWidthMm;
-  const fH = TAG_DIMS.frontHeightMm;
-  const bStartX = TAG_DIMS.bridgeXStartMm;
-  const bEndX = TAG_DIMS.bridgeXEndMm;
-  const bTopY = TAG_DIMS.bridgeYStartMm;
-  const bBotY = TAG_DIMS.bridgeYEndMm;
-  const totalW = TAG_DIMS.totalWidthMm;
+  const fW = dims.frontWidthMm;
+  const bStartX = dims.bridgeXStartMm;
+  const bEndX = dims.bridgeXEndMm;
+  const bStartY = dims.bridgeYStartMm;
+  const bEndY = dims.bridgeYEndMm;
+  const totalH = dims.totalHeightMm;
 
   ctx.beginPath();
-  // Start top-left of front face
   ctx.moveTo(mm(i), mm(i));
   ctx.lineTo(mm(fW - i), mm(i));
-  // Step down into top edge of bridge
-  ctx.lineTo(mm(bStartX - i), mm(bTopY + i));
-  ctx.lineTo(mm(bEndX + i), mm(bTopY + i));
-  // Step up to top of back face
-  ctx.lineTo(mm(bEndX + i), mm(i));
-  ctx.lineTo(mm(totalW - i), mm(i));
-  // Right edge of back face
-  ctx.lineTo(mm(totalW - i), mm(fH - i));
-  // Bottom of back face
-  ctx.lineTo(mm(bEndX + i), mm(fH - i));
-  // Step up to bottom of bridge
-  ctx.lineTo(mm(bEndX + i), mm(bBotY - i));
-  ctx.lineTo(mm(bStartX - i), mm(bBotY - i));
-  // Step down to bottom of front face
-  ctx.lineTo(mm(fW - i), mm(fH - i));
-  ctx.lineTo(mm(i), mm(fH - i));
+  ctx.lineTo(mm(fW - i), mm(bStartY - i));
+  ctx.lineTo(mm(bEndX - i), mm(bStartY - i));
+  ctx.lineTo(mm(bEndX - i), mm(bEndY + i));
+  ctx.lineTo(mm(fW - i), mm(bEndY + i));
+  ctx.lineTo(mm(fW - i), mm(totalH - i));
+  ctx.lineTo(mm(i), mm(totalH - i));
+  ctx.lineTo(mm(i), mm(bEndY + i));
+  ctx.lineTo(mm(bStartX + i), mm(bEndY + i));
+  ctx.lineTo(mm(bStartX + i), mm(bStartY - i));
+  ctx.lineTo(mm(i), mm(bStartY - i));
   ctx.closePath();
 }
 
-/** Draws subtle luxury corner accent L-marks inside a face rectangle. */
+/** Draws crisp corner L-brackets around a rectangle (used for back frame & QR frame ticks). */
 function drawCornerOrnaments(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -269,19 +258,15 @@ function drawCornerOrnaments(
   ctx.strokeStyle = color;
   ctx.lineWidth = lineWidth;
   ctx.beginPath();
-  // top-left
   ctx.moveTo(x, y + len);
   ctx.lineTo(x, y);
   ctx.lineTo(x + len, y);
-  // top-right
   ctx.moveTo(x + w - len, y);
   ctx.lineTo(x + w, y);
   ctx.lineTo(x + w, y + len);
-  // bottom-right
   ctx.moveTo(x + w, y + h - len);
   ctx.lineTo(x + w, y + h);
   ctx.lineTo(x + w - len, y + h);
-  // bottom-left
   ctx.moveTo(x + len, y + h);
   ctx.lineTo(x, y + h);
   ctx.lineTo(x, y + h - len);
@@ -289,18 +274,305 @@ function drawCornerOrnaments(
   ctx.restore();
 }
 
+/** Draws small decorative corner dots on classic gold / sky pearl frames (matching attached Gold PDF). */
+function drawCornerDots(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  radius: number,
+  color: string
+): void {
+  ctx.save();
+  ctx.fillStyle = color;
+  for (const [cx, cy] of [
+    [x, y],
+    [x + w, y],
+    [x + w, y + h],
+    [x, y + h],
+  ]) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/** Draws the uniform fixed MIDO OPTICS Back Face inside the local box (0..fW × 0..fH). */
+function drawBackFace(
+  ctx: CanvasRenderingContext2D,
+  dims: EyewearTagDimensions,
+  theme: EyewearTagThemeSpec,
+  mm: (val: number) => number
+): void {
+  const fW = dims.frontWidthMm;
+  const fH = dims.frontHeightMm;
+  const minDim = Math.min(fW, fH);
+  const s = minDim / 20;
+
+  // Back panel background fill
+  ctx.save();
+  drawRoundedRectPath(ctx, mm(0.35), mm(0.35), mm(fW - 0.7), mm(fH - 0.7), mm(0.6));
+  ctx.fillStyle = theme.backBg;
+  ctx.fill();
+  ctx.restore();
+
+  // Outer border strictly around back panel
+  ctx.save();
+  drawRoundedRectPath(ctx, mm(0.55), mm(0.55), mm(fW - 1.1), mm(fH - 1.1), mm(0.5));
+  ctx.strokeStyle = theme.backBorderOuter;
+  ctx.lineWidth = Math.max(1.4, mm(0.28));
+  ctx.stroke();
+  ctx.restore();
+
+  // Inner hairline border
+  ctx.save();
+  drawRoundedRectPath(ctx, mm(1.15), mm(1.15), mm(fW - 2.3), mm(fH - 2.3), mm(0.35));
+  ctx.strokeStyle = theme.backBorderInner;
+  ctx.lineWidth = Math.max(1, mm(0.16));
+  ctx.stroke();
+  ctx.restore();
+
+  if (theme.backCornerStyle === 'dots') {
+    drawCornerDots(ctx, mm(1.15), mm(1.15), mm(fW - 2.3), mm(fH - 2.3), Math.max(1.6, mm(0.3)), theme.backCornerAccent);
+  } else {
+    drawCornerOrnaments(
+      ctx,
+      mm(1.6),
+      mm(1.6),
+      mm(fW - 3.2),
+      mm(fH - 3.2),
+      mm(1.55 * s),
+      theme.backCornerAccent,
+      Math.max(1, mm(0.22))
+    );
+  }
+
+  const centerX = mm(fW / 2);
+
+  // Light-blue glasses icon proportionally centered in upper area
+  drawLightBlueGlasses(ctx, centerX, mm(fH * 0.275), minDim, theme, mm);
+
+  // Stacked gold "MIDO / OPTICS" wordmark
+  ctx.save();
+  ctx.fillStyle = theme.wordmarkColor;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.direction = 'ltr';
+  const maxWordW = mm(fW - 4.0);
+  fitTextFont(ctx, 'MIDO', maxWordW, mm(3.55 * s), mm(2.0), 700, DISPLAY_FONT);
+  ctx.fillText('MIDO', centerX, mm(fH * 0.495), maxWordW);
+  fitTextFont(ctx, 'OPTICS', maxWordW, mm(2.85 * s), mm(1.6), 700, DISPLAY_FONT);
+  ctx.fillText('OPTICS', centerX, mm(fH * 0.615), maxWordW);
+  ctx.restore();
+
+  // Subtle decorative divider line
+  ctx.save();
+  ctx.strokeStyle = theme.backDividerColor;
+  ctx.lineWidth = Math.max(1, mm(0.16));
+  ctx.beginPath();
+  ctx.moveTo(mm(fW * 0.21), mm(fH * 0.70));
+  ctx.lineTo(mm(fW * 0.79), mm(fH * 0.70));
+  ctx.stroke();
+  ctx.restore();
+
+  // Tagline below divider
+  ctx.save();
+  ctx.fillStyle = theme.taglineColor;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.direction = 'ltr';
+  fitTextFont(ctx, 'SEE THE DIFFERENCE', maxWordW, mm(1.22 * s), mm(0.9), 700, FONT_STACK);
+  ctx.fillText('SEE THE DIFFERENCE', centerX, mm(fH * 0.775), maxWordW);
+  ctx.restore();
+}
+
+/** Draws the variable live-inventory Front Face inside the local box (0..fW × 0..fH). */
+function drawFrontFace(
+  ctx: CanvasRenderingContext2D,
+  tag: EyewearTagRecord,
+  dims: EyewearTagDimensions,
+  config: EyewearTagConfig,
+  theme: EyewearTagThemeSpec,
+  mm: (val: number) => number
+): void {
+  const fW = dims.frontWidthMm;
+  const fH = dims.frontHeightMm;
+  const qrSizeMm = dims.qrSizeMm;
+  const s = Math.min(fW, fH) / 20;
+
+  // White crisp front face fill
+  ctx.save();
+  drawRoundedRectPath(ctx, mm(0.35), mm(0.35), mm(fW - 0.7), mm(fH - 0.7), mm(0.55));
+  ctx.fillStyle = theme.frontBg;
+  ctx.fill();
+  ctx.restore();
+
+  // Subtle outer gold/theme front border
+  ctx.save();
+  drawRoundedRectPath(ctx, mm(0.55), mm(0.55), mm(fW - 1.1), mm(fH - 1.1), mm(0.45));
+  ctx.strokeStyle = theme.frontBorderOuter;
+  ctx.lineWidth = Math.max(1.2, mm(0.22));
+  ctx.stroke();
+  ctx.restore();
+
+  // QR placement near top (closest to bridge when folded!)
+  const qrXMm = (fW - qrSizeMm) / 2;
+  const qrYMm = Math.max(1.2, Math.min(2.0, (fH - qrSizeMm) * 0.095));
+  const qrCanvas = createCrispQrCanvas(tag.qrPayload, Math.round(mm(qrSizeMm)));
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(qrCanvas, mm(qrXMm), mm(qrYMm), mm(qrSizeMm), mm(qrSizeMm));
+  ctx.restore();
+
+  // Delicate luxury corner brackets around the QR box (inspired by attached PDFs)
+  drawCornerOrnaments(
+    ctx,
+    mm(qrXMm - 0.35),
+    mm(qrYMm - 0.35),
+    mm(qrSizeMm + 0.7),
+    mm(qrSizeMm + 0.7),
+    mm(1.35 * s),
+    theme.qrCornerColor,
+    Math.max(1, mm(0.18))
+  );
+
+  // Remaining vertical budget below QR for Brand + (optional Model) + Color + Price + Barcode/SKU
+  const infoStartY = qrYMm + qrSizeMm + 0.85;
+  const infoEndY = fH - 1.15;
+  const infoSpan = Math.max(9.0, infoEndY - infoStartY);
+  const centerX = mm(fW / 2);
+  const textMaxW = mm(fW - 3.0);
+
+  // Subtle divider line separating QR from details
+  ctx.save();
+  ctx.strokeStyle = theme.frontBorderInner;
+  ctx.lineWidth = Math.max(1, mm(0.15));
+  ctx.beginPath();
+  ctx.moveTo(mm(2.1), mm(infoStartY - 0.35));
+  ctx.lineTo(mm(fW - 2.1), mm(infoStartY - 0.35));
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  const hasModel = config.showModelName && Boolean(tag.modelName.trim());
+  const codeText = (tag.qrPayload || tag.sku).trim();
+  const showSubSku = Boolean(tag.sku) && tag.sku.toUpperCase() !== codeText.toUpperCase();
+
+  // Relative vertical slots inside infoSpan
+  const brandY = infoStartY + infoSpan * (hasModel ? 0.11 : 0.13);
+  const modelY = infoStartY + infoSpan * 0.28;
+  const colorY = infoStartY + infoSpan * (hasModel ? 0.44 : 0.33);
+  const priceY = infoStartY + infoSpan * (hasModel ? 0.65 : 0.59);
+  const codeY = infoStartY + infoSpan * (showSubSku ? 0.83 : 0.87);
+  const subSkuY = infoStartY + infoSpan * 0.96;
+
+  // Brand (uppercase bold)
+  const brandLabel = (tag.brand || 'MIDO').toUpperCase();
+  ctx.direction = 'ltr';
+  ctx.fillStyle = theme.brandColor;
+  fitTextFont(ctx, brandLabel, textMaxW, mm(Math.min(2.4, 2.05 * s)), mm(1.15), 800, FONT_STACK);
+  ctx.fillText(brandLabel, centerX, mm(brandY), textMaxW);
+
+  // Optional model name (OFF by default per user preference)
+  if (hasModel) {
+    const isModelArabic = /[\u0600-\u06FF]/.test(tag.modelName);
+    ctx.direction = isModelArabic ? 'rtl' : 'ltr';
+    ctx.fillStyle = theme.modelColor;
+    fitTextFont(ctx, tag.modelName, textMaxW, mm(Math.min(1.85, 1.55 * s)), mm(1.0), 700, FONT_STACK);
+    ctx.fillText(tag.modelName, centerX, mm(modelY), textMaxW);
+  }
+
+  // Color name (Arabic RTL-aware)
+  const isColorArabic = /[\u0600-\u06FF]/.test(tag.colorName);
+  ctx.direction = isColorArabic ? 'rtl' : 'ltr';
+  ctx.fillStyle = theme.colorTextColor;
+  fitTextFont(ctx, tag.colorName, textMaxW, mm(Math.min(2.1, 1.75 * s)), mm(1.05), 700, FONT_STACK);
+  ctx.fillText(tag.colorName, centerX, mm(colorY), textMaxW);
+
+  // Price badge: solid rounded pill (Modern Navy / Minimal Black / Sky Pearl) OR gold-lined band (Classic Gold / Ivory)
+  const priceBoxH = Math.max(2.6, Math.min(4.0, infoSpan * 0.27));
+  const priceBoxW = fW - 3.2;
+  ctx.direction = 'ltr';
+  ctx.save();
+  if (theme.priceStyle === 'pill') {
+    drawRoundedRectPath(
+      ctx,
+      mm((fW - priceBoxW) / 2),
+      mm(priceY - priceBoxH / 2),
+      mm(priceBoxW),
+      mm(priceBoxH),
+      mm(0.85)
+    );
+    ctx.fillStyle = theme.priceBg;
+    ctx.fill();
+    if (theme.priceBorder && theme.priceBorder !== theme.priceBg) {
+      ctx.strokeStyle = theme.priceBorder;
+      ctx.lineWidth = Math.max(1, mm(0.14));
+      ctx.stroke();
+    }
+  } else {
+    ctx.fillStyle = theme.priceBg;
+    ctx.fillRect(
+      mm((fW - priceBoxW) / 2),
+      mm(priceY - priceBoxH / 2),
+      mm(priceBoxW),
+      mm(priceBoxH)
+    );
+    ctx.strokeStyle = theme.priceBorder;
+    ctx.lineWidth = Math.max(1, mm(0.16));
+    ctx.beginPath();
+    ctx.moveTo(mm((fW - priceBoxW) / 2), mm(priceY - priceBoxH / 2));
+    ctx.lineTo(mm((fW + priceBoxW) / 2), mm(priceY - priceBoxH / 2));
+    ctx.moveTo(mm((fW - priceBoxW) / 2), mm(priceY + priceBoxH / 2));
+    ctx.lineTo(mm((fW + priceBoxW) / 2), mm(priceY + priceBoxH / 2));
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  ctx.fillStyle = theme.priceTextColor;
+  fitTextFont(
+    ctx,
+    tag.priceFormatted,
+    mm(priceBoxW - 1.2),
+    mm(Math.min(2.65, priceBoxH * 0.72)),
+    mm(1.2),
+    900,
+    FONT_STACK
+  );
+  ctx.fillText(tag.priceFormatted, centerX, mm(priceY + 0.05), mm(priceBoxW - 1.2));
+
+  // Barcode / QR payload line
+  ctx.fillStyle = theme.codeColor;
+  fitTextFont(ctx, codeText, textMaxW, mm(Math.min(1.8, 1.55 * s)), mm(0.95), 700, MONO_FONT);
+  ctx.fillText(codeText, centerX, mm(codeY), textMaxW);
+
+  // Subtle SKU line beneath barcode when distinct (like TR320 beneath MO00000002 in attached PDFs)
+  if (showSubSku) {
+    ctx.fillStyle = '#94A3B8';
+    fitTextFont(ctx, tag.sku, textMaxW, mm(Math.min(1.25, 1.08 * s)), mm(0.8), 600, MONO_FONT);
+    ctx.fillText(tag.sku, centerX, mm(subSkuY), textMaxW);
+  }
+}
+
 /**
- * Renders the full connected 85 mm × 20 mm eyewear tag spread at high DPI
- * (default 24 px/mm ≈ 610 DPI) for crystal-clear printing & QR scanning.
+ * Renders the full connected vertical eyewear tag spread at high DPI (default 24 px/mm ≈ 610 DPI).
+ * Supports all 5 themes, arbitrary custom dimensions, and both fold orientations.
  */
 export function renderEyewearTagSpreadCanvas(
   tag: EyewearTagRecord,
   options?: RenderEyewearTagOptions
 ): HTMLCanvasElement {
+  const config = normalizeEyewearTagConfig(options?.config ?? DEFAULT_TAG_CONFIG);
+  const theme = getEyewearTagTheme(config.themeId);
+  const dims = deriveTagDimensions(config);
   const pxPerMm = Math.max(12, options?.pxPerMm ?? 24);
   const mm = (val: number) => val * pxPerMm;
-  const widthPx = Math.round(mm(TAG_DIMS.totalWidthMm));
-  const heightPx = Math.round(mm(TAG_DIMS.totalHeightMm));
+  const widthPx = Math.round(mm(dims.totalWidthMm));
+  const heightPx = Math.round(mm(dims.totalHeightMm));
 
   const canvas = document.createElement('canvas');
   canvas.width = widthPx;
@@ -312,209 +584,69 @@ export function renderEyewearTagSpreadCanvas(
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, widthPx, heightPx);
 
-  // Fill exact connected tag shape in crisp white
+  // Connected tag white/bridge base
   ctx.save();
-  traceConnectedTagContour(ctx, mm, 0);
-  ctx.fillStyle = '#FFFFFF';
+  traceConnectedTagContour(ctx, dims, mm, 0);
+  ctx.fillStyle = theme.bridgeBg;
   ctx.fill();
   ctx.restore();
 
-  // Optional subtle outer cut contour (vector cut line is also drawn on PDF directly)
   if (options?.showCutContour) {
     ctx.save();
-    traceConnectedTagContour(ctx, mm, 0);
+    traceConnectedTagContour(ctx, dims, mm, 0);
     ctx.strokeStyle = '#CBD5E1';
     ctx.lineWidth = Math.max(1, mm(0.14));
     ctx.stroke();
     ctx.restore();
   }
 
-  // Connected luxury gold inner border tracing along front, bridge, and back as one continuous frame
+  // Continuous bridge inner border tracing connecting both faces
   ctx.save();
-  traceConnectedTagContour(ctx, mm, 0.55);
-  ctx.strokeStyle = GOLD_BRIGHT;
-  ctx.lineWidth = Math.max(1.5, mm(0.28));
-  ctx.stroke();
-  ctx.restore();
-
-  // =========================================================================
-  // 1) FRONT FACE (0..30 mm × 0..20 mm): Unique QR + SCAN + Brand/Model/Color/Price/SKU
-  // =========================================================================
-  drawCornerOrnaments(
-    ctx,
-    mm(1.05),
-    mm(1.05),
-    mm(TAG_DIMS.frontWidthMm - 2.1),
-    mm(TAG_DIMS.frontHeightMm - 2.1),
-    mm(1.8),
-    GOLD_LIGHT,
-    Math.max(1, mm(0.18))
-  );
-
-  // Crisp QR code with full 4-module quiet zone (14.4 × 14.4 mm)
-  const qrSizeMm = 14.4;
-  const qrXMm = 1.2;
-  const qrYMm = 1.45;
-  const qrCanvas = createCrispQrCanvas(tag.qrPayload, Math.round(mm(qrSizeMm)));
-  ctx.save();
-  ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(qrCanvas, mm(qrXMm), mm(qrYMm), mm(qrSizeMm), mm(qrSizeMm));
-  ctx.restore();
-
-  // "SCAN" label centered directly below the QR code
-  ctx.save();
-  ctx.fillStyle = INK_DARK;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.font = `800 ${Math.round(mm(2.05))}px ${FONT_STACK}`;
-  ctx.fillText('SCAN', mm(qrXMm + qrSizeMm / 2), mm(17.45));
-  ctx.restore();
-
-  // Fine vertical gold separator outside the QR quiet zone
-  ctx.save();
-  ctx.strokeStyle = GOLD_LIGHT;
-  ctx.lineWidth = Math.max(1, mm(0.2));
+  ctx.strokeStyle = theme.bridgeBorder;
+  ctx.lineWidth = Math.max(1.2, mm(0.22));
   ctx.beginPath();
-  ctx.moveTo(mm(16.0), mm(2.2));
-  ctx.lineTo(mm(16.0), mm(17.8));
+  ctx.moveTo(mm(dims.bridgeXStartMm + 0.55), mm(dims.bridgeYStartMm - 0.5));
+  ctx.lineTo(mm(dims.bridgeXStartMm + 0.55), mm(dims.bridgeYEndMm + 0.5));
+  ctx.moveTo(mm(dims.bridgeXEndMm - 0.55), mm(dims.bridgeYStartMm - 0.5));
+  ctx.lineTo(mm(dims.bridgeXEndMm - 0.55), mm(dims.bridgeYEndMm + 0.5));
   ctx.stroke();
   ctx.restore();
 
-  // Right product details column (x: 16.6..28.8 mm, width 12.2 mm)
-  const colCenterX = mm(22.7);
-  const colMaxW = mm(12.0);
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-
-  // Brand (gold, uppercase)
-  const brandLabel = (tag.brand || 'MIDO').toUpperCase();
-  ctx.fillStyle = GOLD_PRIMARY;
-  ctx.direction = 'ltr';
-  fitTextFont(ctx, brandLabel, colMaxW, mm(2.0), mm(1.3), 800, FONT_STACK);
-  ctx.fillText(brandLabel, colCenterX, mm(2.9), colMaxW);
-
-  // Model name (dark navy, up to 2 lines with generous breathing room above Color)
-  const isModelArabic = /[\u0600-\u06FF]/.test(tag.modelName);
-  ctx.direction = isModelArabic ? 'rtl' : 'ltr';
-  ctx.fillStyle = INK_DARK;
-  fitTextFont(ctx, tag.modelName, colMaxW, mm(2.0), mm(1.25), 800, FONT_STACK);
-  const modelLines = wrapTwoLines(ctx, tag.modelName, colMaxW);
-  if (modelLines.length >= 2) {
-    fitTextFont(ctx, modelLines[0], colMaxW, mm(1.55), mm(1.12), 800, FONT_STACK);
-    ctx.fillText(modelLines[0], colCenterX, mm(5.15), colMaxW);
-    fitTextFont(ctx, modelLines[1], colMaxW, mm(1.55), mm(1.12), 800, FONT_STACK);
-    ctx.fillText(modelLines[1], colCenterX, mm(7.05), colMaxW);
-  } else if (modelLines.length === 1) {
-    ctx.fillText(modelLines[0], colCenterX, mm(6.1), colMaxW);
+  // Top face (rotated 180° around its center so folding along the bridge makes BOTH faces upright!)
+  ctx.save();
+  ctx.translate(mm(dims.frontWidthMm / 2), mm(dims.frontHeightMm / 2));
+  ctx.rotate(Math.PI);
+  ctx.translate(-mm(dims.frontWidthMm / 2), -mm(dims.frontHeightMm / 2));
+  if (config.orientation === 'front_bottom_upright') {
+    drawBackFace(ctx, dims, theme, mm);
+  } else {
+    drawFrontFace(ctx, tag, dims, config, theme, mm);
   }
-
-  // Color name
-  const isColorArabic = /[\u0600-\u06FF]/.test(tag.colorName);
-  ctx.direction = isColorArabic ? 'rtl' : 'ltr';
-  ctx.fillStyle = INK_MID;
-  fitTextFont(ctx, tag.colorName, colMaxW, mm(1.65), mm(1.1), 700, FONT_STACK);
-  ctx.fillText(tag.colorName, colCenterX, mm(9.85), colMaxW);
-
-  // Elegant gold hairline above & below Selling Price
-  ctx.direction = 'ltr';
-  ctx.save();
-  ctx.fillStyle = '#FBF6EA';
-  ctx.fillRect(mm(16.7), mm(11.8), mm(12.0), mm(3.6));
-  ctx.strokeStyle = GOLD_LIGHT;
-  ctx.lineWidth = Math.max(1, mm(0.18));
-  ctx.beginPath();
-  ctx.moveTo(mm(16.7), mm(11.8));
-  ctx.lineTo(mm(28.7), mm(11.8));
-  ctx.moveTo(mm(16.7), mm(15.4));
-  ctx.lineTo(mm(28.7), mm(15.4));
-  ctx.stroke();
   ctx.restore();
 
-  // Selling Price (bold high contrast)
-  ctx.fillStyle = INK_DARK;
-  fitTextFont(ctx, tag.priceFormatted, mm(11.2), mm(2.25), mm(1.3), 900, FONT_STACK);
-  ctx.fillText(tag.priceFormatted, colCenterX, mm(13.65), mm(11.2));
+  // Bottom face (upright!)
+  ctx.save();
+  ctx.translate(0, mm(dims.backYStartMm));
+  if (config.orientation === 'front_bottom_upright') {
+    drawFrontFace(ctx, tag, dims, config, theme, mm);
+  } else {
+    drawBackFace(ctx, dims, theme, mm);
+  }
+  ctx.restore();
 
-  // Product SKU (monospace, crisp bottom line)
-  ctx.fillStyle = INK_MUTED;
-  fitTextFont(ctx, tag.sku, colMaxW, mm(1.6), mm(1.05), 700, MONO_FONT);
-  ctx.fillText(tag.sku, colCenterX, mm(17.35), colMaxW);
-
-  // =========================================================================
-  // 2) CONNECTING BRIDGE (30..55 mm × 6.5..13.5 mm) — Fold Line centered at 42.5 mm
-  // =========================================================================
-  if (options?.showFoldLine !== false) {
+  // Bridge fold line
+  if (options?.showFoldLine ?? config.showFoldLine) {
     ctx.save();
-    ctx.strokeStyle = GOLD_PRIMARY;
+    ctx.strokeStyle = theme.foldLineColor;
     ctx.lineWidth = Math.max(1.2, mm(0.22));
     ctx.setLineDash([mm(0.85), mm(0.65)]);
     ctx.beginPath();
-    ctx.moveTo(mm(TAG_DIMS.foldXMm), mm(TAG_DIMS.bridgeYStartMm + 0.3));
-    ctx.lineTo(mm(TAG_DIMS.foldXMm), mm(TAG_DIMS.bridgeYEndMm - 0.3));
+    ctx.moveTo(mm(dims.bridgeXStartMm + 0.25), mm(dims.foldYMm));
+    ctx.lineTo(mm(dims.bridgeXEndMm - 0.25), mm(dims.foldYMm));
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.restore();
   }
-
-  // =========================================================================
-  // 3) BACK FACE (55..85 mm × 0..20 mm): Uniform FIXED luxury brand design
-  // =========================================================================
-  const backX = TAG_DIMS.backXStartMm;
-  const backCenterX = mm(backX + TAG_DIMS.backWidthMm / 2);
-
-  // Inner double gold border strictly on the back face
-  ctx.save();
-  ctx.strokeStyle = GOLD_LIGHT;
-  ctx.lineWidth = Math.max(1, mm(0.18));
-  ctx.strokeRect(
-    mm(backX + 1.35),
-    mm(1.35),
-    mm(TAG_DIMS.backWidthMm - 2.7),
-    mm(TAG_DIMS.backHeightMm - 2.7)
-  );
-  ctx.restore();
-
-  drawCornerOrnaments(
-    ctx,
-    mm(backX + 1.85),
-    mm(1.85),
-    mm(TAG_DIMS.backWidthMm - 3.7),
-    mm(TAG_DIMS.backHeightMm - 3.7),
-    mm(1.8),
-    GOLD_BRIGHT,
-    Math.max(1, mm(0.22))
-  );
-
-  // Light-blue (لبني) eyeglasses icon centered in upper half
-  drawLightBlueGlasses(ctx, backCenterX, mm(6.85), mm);
-
-  // Gold "MIDO OPTICS" logo wordmark
-  ctx.save();
-  ctx.fillStyle = GOLD_PRIMARY;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.font = `700 ${Math.round(mm(2.75))}px ${DISPLAY_FONT}`;
-  ctx.fillText('MIDO OPTICS', backCenterX, mm(12.65), mm(24.5));
-  ctx.restore();
-
-  // Subtle decorative gold rule flanking center
-  ctx.save();
-  ctx.strokeStyle = GOLD_LIGHT;
-  ctx.lineWidth = Math.max(1, mm(0.16));
-  ctx.beginPath();
-  ctx.moveTo(mm(backX + 6.5), mm(14.35));
-  ctx.lineTo(mm(backX + 23.5), mm(14.35));
-  ctx.stroke();
-  ctx.restore();
-
-  // "SEE THE DIFFERENCE" tagline below the logo
-  ctx.save();
-  ctx.fillStyle = '#8B6B22';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.font = `700 ${Math.round(mm(1.22))}px ${FONT_STACK}`;
-  ctx.fillText('S E E   T H E   D I F F E R E N C E', backCenterX, mm(15.95), mm(24.5));
-  ctx.restore();
 
   return canvas;
 }
@@ -531,39 +663,38 @@ export function renderEyewearTagSpreadDataUrl(
     : canvas.toDataURL('image/png');
 }
 
-/** Draws vector cut contour, subtle corner crop ticks, and center bridge fold line directly in jsPDF mm coordinates. */
+/** Draws vector cut contour, crop ticks, fold line, and optional FOLD label directly in jsPDF mm coordinates. */
 function drawPdfTagCutAndFoldMarks(
   pdf: jsPDF,
   x: number,
   y: number,
-  options: { showCutMarks: boolean; showFoldLine: boolean }
+  dims: EyewearTagDimensions,
+  theme: EyewearTagThemeSpec,
+  options: { showCutMarks: boolean; showFoldLine: boolean; showFoldLabel: boolean }
 ): void {
-  const fW = TAG_DIMS.frontWidthMm;
-  const fH = TAG_DIMS.frontHeightMm;
-  const bStartX = x + TAG_DIMS.bridgeXStartMm;
-  const bEndX = x + TAG_DIMS.bridgeXEndMm;
-  const bTopY = y + TAG_DIMS.bridgeYStartMm;
-  const bBotY = y + TAG_DIMS.bridgeYEndMm;
-  const totalW = TAG_DIMS.totalWidthMm;
+  const fW = dims.frontWidthMm;
+  const fH = dims.frontHeightMm;
+  const bH = dims.bridgeHeightMm;
+  const stepX = dims.bridgeXStartMm;
+  const totalH = dims.totalHeightMm;
 
   if (options.showCutMarks) {
-    // Hairline light-gray die-cut contour matching exact 30×20 + 25×7 + 30×20 piece
     pdf.setDrawColor(148, 163, 184);
-    pdf.setLineWidth(0.12);
+    pdf.setLineWidth(0.11);
     pdf.setLineDashPattern([], 0);
     pdf.lines(
       [
         [fW, 0],
-        [0, TAG_DIMS.bridgeYStartMm],
-        [TAG_DIMS.bridgeWidthMm, 0],
-        [0, -TAG_DIMS.bridgeYStartMm],
-        [TAG_DIMS.backWidthMm, 0],
         [0, fH],
-        [-TAG_DIMS.backWidthMm, 0],
-        [0, -TAG_DIMS.bridgeYStartMm],
-        [-TAG_DIMS.bridgeWidthMm, 0],
-        [0, TAG_DIMS.bridgeYStartMm],
+        [-stepX, 0],
+        [0, bH],
+        [stepX, 0],
+        [0, fH],
         [-fW, 0],
+        [0, -fH],
+        [stepX, 0],
+        [0, -bH],
+        [-stepX, 0],
         [0, -fH],
       ],
       x,
@@ -574,63 +705,77 @@ function drawPdfTagCutAndFoldMarks(
     );
 
     // Subtle external crop ticks at the 4 outer corners
-    const tick = 1.8;
-    const gap = 0.8;
+    const tick = 1.4;
+    const gap = 0.65;
     pdf.setDrawColor(100, 116, 139);
-    pdf.setLineWidth(0.14);
-    // top-left
+    pdf.setLineWidth(0.12);
     pdf.line(x - gap - tick, y, x - gap, y);
     pdf.line(x, y - gap - tick, x, y - gap);
-    // top-right
-    pdf.line(x + totalW + gap, y, x + totalW + gap + tick, y);
-    pdf.line(x + totalW, y - gap - tick, x + totalW, y - gap);
-    // bottom-left
-    pdf.line(x - gap - tick, y + fH, x - gap, y + fH);
-    pdf.line(x, y + fH + gap, x, y + fH + gap + tick);
-    // bottom-right
-    pdf.line(x + totalW + gap, y + fH, x + totalW + gap + tick, y + fH);
-    pdf.line(x + totalW, y + fH + gap, x + totalW, y + fH + gap + tick);
+    pdf.line(x + fW + gap, y, x + fW + gap + tick, y);
+    pdf.line(x + fW, y - gap - tick, x + fW, y - gap);
+    pdf.line(x - gap - tick, y + totalH, x - gap, y + totalH);
+    pdf.line(x, y + totalH + gap, x, y + totalH + gap + tick);
+    pdf.line(x + fW + gap, y + totalH, x + fW + gap + tick, y + totalH);
+    pdf.line(x + fW, y + totalH + gap, x + fW, y + totalH + gap + tick);
   }
 
   if (options.showFoldLine) {
-    const foldX = x + TAG_DIMS.foldXMm;
-    pdf.setDrawColor(176, 135, 45);
+    const foldY = y + dims.foldYMm;
+    const bStartX = x + dims.bridgeXStartMm;
+    const bEndX = x + dims.bridgeXEndMm;
+    pdf.setDrawColor(theme.foldLineColor);
     pdf.setLineWidth(0.18);
-    pdf.setLineDashPattern([0.9, 0.7], 0);
-    pdf.line(foldX, bTopY - 0.8, foldX, bBotY + 0.8);
+    pdf.setLineDashPattern([0.85, 0.65], 0);
+    pdf.line(bStartX - 0.5, foldY, bEndX + 0.5, foldY);
     pdf.setLineDashPattern([], 0);
 
-    // Tiny subtle fold-axis guide ticks outside the bridge
-    pdf.setDrawColor(176, 135, 45);
-    pdf.setLineWidth(0.16);
-    pdf.line(foldX, y + 1.5, foldX, bTopY - 1.5);
-    pdf.line(foldX, bBotY + 1.5, foldX, y + fH - 1.5);
-
-    // Avoid unused vars lint by ensuring bStartX / bEndX are intentionally referenced via tiny bridge tick
-    pdf.setDrawColor(203, 213, 225);
-    pdf.setLineWidth(0.08);
-    pdf.line(bStartX, bTopY - 0.6, bStartX, bTopY - 0.15);
-    pdf.line(bEndX, bTopY - 0.6, bEndX, bTopY - 0.15);
+    // Tiny subtle FOLD label just beside the bridge (matches both attached PDFs)
+    if (options.showFoldLabel && stepX >= 3.2) {
+      pdf.setFont('helvetica', 'bold');
+      pdf.setFontSize(3.8);
+      pdf.setTextColor(148, 130, 86);
+      pdf.text('FOLD', bStartX - 1.1, foldY - 0.6, { align: 'right' });
+    }
   }
 }
 
+/** Draws a precise 50 mm scale check calibration bar centered at the bottom of the A4 page. */
+function drawPdfScaleCheckRuler(pdf: jsPDF, pageWidthMm: number, pageHeightMm: number): void {
+  const barWidthMm = 50;
+  const startX = (pageWidthMm - barWidthMm) / 2;
+  const endX = startX + barWidthMm;
+  const barY = pageHeightMm - 6.5;
+
+  pdf.setDrawColor(100, 116, 139);
+  pdf.setLineWidth(0.2);
+  pdf.setLineDashPattern([], 0);
+  pdf.line(startX, barY, endX, barY);
+  pdf.line(startX, barY - 1.4, startX, barY + 1.4);
+  pdf.line(endX, barY - 1.4, endX, barY + 1.4);
+
+  pdf.setFont('helvetica', 'normal');
+  pdf.setFontSize(6.2);
+  pdf.setTextColor(100, 116, 139);
+  pdf.text('Scale check: 50 mm', pageWidthMm / 2, barY - 1.8, { align: 'center' });
+}
+
 /**
- * Generates an exact 100% Actual Size A4 portrait PDF with 2 individual eyewear tags per row.
- * Safe in headless Node tests as well as browsers (when `document` is absent, vector outlines
- * and exact page/placement structure are still written cleanly).
+ * Generates an exact 100% Actual Size A4 portrait PDF respecting the chosen theme,
+ * custom dimensions, fold orientation, optional FOLD label, and 50 mm scale check ruler.
  */
 export function buildEyewearTagsA4Pdf(
   tags: EyewearTagRecord[],
-  options?: {
-    showCutMarks?: boolean;
-    showFoldLine?: boolean;
-    pxPerMm?: number;
-    preRenderedDataUrls?: Record<string, string>;
-  }
+  options?: EyewearTagsPdfOptions
 ): BuiltEyewearTagsPdf {
-  const showCutMarks = options?.showCutMarks ?? true;
-  const showFoldLine = options?.showFoldLine ?? true;
-  const layout = computeA4EyewearTagLayout(tags.length);
+  const config = normalizeEyewearTagConfig({
+    ...DEFAULT_TAG_CONFIG,
+    ...(options?.config ?? {}),
+    ...(typeof options?.showCutMarks === 'boolean' ? { showCutMarks: options.showCutMarks } : {}),
+    ...(typeof options?.showFoldLine === 'boolean' ? { showFoldLine: options.showFoldLine } : {}),
+  });
+  const theme = getEyewearTagTheme(config.themeId);
+  const layout = computeA4EyewearTagLayout(tags.length, config);
+  const dims = layout.dims;
 
   const pdf = new jsPDF({
     compress: true,
@@ -641,50 +786,71 @@ export function buildEyewearTagsA4Pdf(
 
   const pages = groupPlacementsByPage(tags, layout);
   const canUseCanvas = typeof document !== 'undefined';
+  const renderedCache = new Map<string, string>();
+  const configSignature = [
+    config.themeId,
+    config.orientation,
+    dims.frontWidthMm,
+    dims.frontHeightMm,
+    dims.bridgeWidthMm,
+    dims.bridgeHeightMm,
+    dims.qrSizeMm,
+    config.showModelName ? 1 : 0,
+  ].join('_');
+
+  const headerTitle = options?.headerTitle
+    ? `MIDO OPTICS  |  ${options.headerTitle} (${theme.nameEn})`
+    : `MIDO OPTICS Eyewear Tags (${theme.nameEn})`;
 
   pages.forEach((pageEntries, pageIdx) => {
     if (pageIdx > 0) {
       pdf.addPage('a4', 'portrait');
     }
 
-    // Minimal sheet header strictly outside the tag cut area
+    // Crisp sheet header matching the attached PDFs
     pdf.setFont('helvetica', 'bold');
-    pdf.setFontSize(7.5);
-    pdf.setTextColor(120, 86, 16);
-    pdf.text('MIDO OPTICS  |  Eyewear Tags', A4_TAG_SHEET.marginXMm, 11);
+    pdf.setFontSize(7.4);
+    pdf.setTextColor(71, 85, 105);
+    pdf.text(headerTitle, layout.marginXMm, 8.8);
 
     pdf.setFont('helvetica', 'normal');
-    pdf.setFontSize(6.5);
+    pdf.setFontSize(6.2);
     pdf.setTextColor(100, 116, 139);
     pdf.text(
-      `Front 30×20mm · Bridge 25×7mm · Back 30×20mm  |  Print A4 at 100% Actual Size`,
-      A4_TAG_SHEET.pageWidthMm - A4_TAG_SHEET.marginXMm,
-      11,
+      `Print at 100% Actual Size  |  ${dims.frontWidthMm}×${dims.frontHeightMm}mm · Bridge ${dims.bridgeWidthMm}×${dims.bridgeHeightMm}mm · QR ${dims.qrSizeMm}×${dims.qrSizeMm}mm · Page ${pageIdx + 1}/${layout.pageCount}`,
+      layout.pageWidthMm - layout.marginXMm,
+      8.8,
       { align: 'right' }
     );
 
-    // Subtle footer with page counter
-    pdf.setFontSize(6.5);
-    pdf.setTextColor(148, 163, 184);
-    pdf.text(
-      `Page ${pageIdx + 1} of ${layout.pageCount}  ·  ${pageEntries.length} tag(s) on this sheet`,
-      A4_TAG_SHEET.pageWidthMm / 2,
-      A4_TAG_SHEET.pageHeightMm - 8,
-      { align: 'center' }
-    );
+    if (config.showScaleCheck) {
+      drawPdfScaleCheckRuler(pdf, layout.pageWidthMm, layout.pageHeightMm);
+    } else {
+      pdf.setFontSize(6.2);
+      pdf.setTextColor(148, 163, 184);
+      pdf.text(
+        `Page ${pageIdx + 1} of ${layout.pageCount}  ·  ${pageEntries.length} tag(s) on this sheet`,
+        layout.pageWidthMm / 2,
+        layout.pageHeightMm - 6.5,
+        { align: 'center' }
+      );
+    }
 
     for (const { item, placement } of pageEntries) {
-      const provided = options?.preRenderedDataUrls?.[item.variantId];
-      const dataUrl =
-        provided ||
-        (canUseCanvas
-          ? renderEyewearTagSpreadDataUrl(item, {
-              pxPerMm: options?.pxPerMm ?? 24,
-              showFoldLine: false, // vector fold line drawn crisply below
-              showCutContour: false, // vector cut line drawn crisply below
-              format: 'png',
-            })
-          : '');
+      const cacheKey = `${item.variantId}:${item.dataHash}:${configSignature}`;
+      let dataUrl =
+        options?.preRenderedDataUrls?.[item.variantId] || renderedCache.get(cacheKey) || '';
+
+      if (!dataUrl && canUseCanvas) {
+        dataUrl = renderEyewearTagSpreadDataUrl(item, {
+          pxPerMm: options?.pxPerMm ?? 24,
+          showFoldLine: false, // vector fold line drawn crisply below
+          showCutContour: false, // vector cut contour drawn crisply below
+          format: 'png',
+          config,
+        });
+        renderedCache.set(cacheKey, dataUrl);
+      }
 
       if (dataUrl) {
         pdf.addImage(
@@ -694,31 +860,37 @@ export function buildEyewearTagsA4Pdf(
           placement.yMm,
           placement.widthMm,
           placement.heightMm,
-          undefined,
+          cacheKey,
           'FAST'
         );
       }
 
-      drawPdfTagCutAndFoldMarks(pdf, placement.xMm, placement.yMm, {
-        showCutMarks,
-        showFoldLine,
+      drawPdfTagCutAndFoldMarks(pdf, placement.xMm, placement.yMm, dims, theme, {
+        showCutMarks: config.showCutMarks,
+        showFoldLine: config.showFoldLine,
+        showFoldLabel: config.showFoldLabel,
       });
     }
   });
 
   const dateStamp = new Date().toISOString().slice(0, 10);
+  const prefix = options?.filenamePrefix
+    ? `mido-tags-${sanitizeTagFilenameToken(options.filenamePrefix)}-${config.themeId}`
+    : `mido-optics-tags-${config.themeId}`;
+
   return {
     pdf,
-    filename: `mido-optics-eyewear-tags-a4-${tags.length}pcs-${dateStamp}.pdf`,
+    filename: `${prefix}-${tags.length}pcs-${dateStamp}.pdf`,
     pageCount: layout.pageCount,
     tagCount: tags.length,
     layout,
+    config,
   };
 }
 
 export function downloadEyewearTagsA4Pdf(
   tags: EyewearTagRecord[],
-  options?: { showCutMarks?: boolean; showFoldLine?: boolean }
+  options?: EyewearTagsPdfOptions
 ): { filename: string; pageCount: number; tagCount: number } {
   const built = buildEyewearTagsA4Pdf(tags, options);
   if (typeof document !== 'undefined' && typeof URL !== 'undefined') {
@@ -755,7 +927,7 @@ export function downloadEyewearTagsA4Pdf(
 
 export function openEyewearTagsPdfPreview(
   tags: EyewearTagRecord[],
-  options?: { showCutMarks?: boolean; showFoldLine?: boolean }
+  options?: EyewearTagsPdfOptions
 ): boolean {
   const built = buildEyewearTagsA4Pdf(tags, options);
   const blobUrl = built.pdf.output('bloburl');
