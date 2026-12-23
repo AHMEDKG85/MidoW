@@ -46,7 +46,20 @@ import {
 } from './src/inventory/lib/githubImport';
 import type { InvBackupPayload } from './src/inventory/types';
 
-const PORT = Number(process.env.PORT) || 3000;
+function readCliFlag(flag: string): string | undefined {
+  const idx = process.argv.indexOf(flag);
+  if (idx !== -1 && idx + 1 < process.argv.length) return process.argv[idx + 1];
+  const prefix = `${flag}=`;
+  const hit = process.argv.find((arg) => arg.startsWith(prefix));
+  return hit ? hit.slice(prefix.length) : undefined;
+}
+
+const parsedCliPort = Number(readCliFlag('--port'));
+const PORT =
+  Number.isInteger(parsedCliPort) && parsedCliPort > 0 && parsedCliPort <= 65535
+    ? parsedCliPort
+    : Number(process.env.PORT) || 3000;
+const HOST = (readCliFlag('--host') || process.env.HOST || '0.0.0.0').trim() || '0.0.0.0';
 const IS_PROD = process.env.NODE_ENV === 'production';
 const DATA_DIR = path.resolve(process.cwd(), '.data');
 const WEBHOOK_ORDERS_FILE = path.resolve(DATA_DIR, 'webhook-orders.json');
@@ -1532,9 +1545,8 @@ async function startServer() {
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
-        ws: { server: httpServer },
         forwardConsole: false,
-        ...(hmrDisabled ? { hmr: false } : {}),
+        ...(hmrDisabled ? { hmr: false, ws: false } : { ws: { server: httpServer } }),
       },
       appType: 'spa',
     });
@@ -1585,6 +1597,7 @@ async function startServer() {
       // ignore close errors
     }
     httpServer.close(() => process.exit(0));
+    httpServer.closeAllConnections?.();
     setTimeout(() => process.exit(0), 1500).unref();
   };
 
@@ -1593,9 +1606,12 @@ async function startServer() {
 
   attachLiveVoiceWebSocket(httpServer);
 
-  httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`[server] Mido Optics listening on http://0.0.0.0:${PORT}`);
+  httpServer.listen(PORT, HOST, () => {
+    console.log(`[server] Mido Optics listening on http://${HOST}:${PORT}`);
   });
 }
 
-void startServer();
+startServer().catch((err) => {
+  console.error('[server] Fatal startup error:', err);
+  process.exit(1);
+});
