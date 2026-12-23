@@ -79,6 +79,7 @@ interface LensScannerState {
   idx: number;
   nextEye: LensScannerEye;
   mode: 'sequence' | 'single';
+  pairOverwrite?: boolean;
   rLabel?: string;
   lLabel?: string;
 }
@@ -241,6 +242,8 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
   const [completeImmediately, setCompleteImmediately] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const submittingRef = useRef(false);
+  const nameInputRef = useRef<HTMLInputElement | null>(null);
+  const formRef = useRef<HTMLFormElement | null>(null);
 
   const [glassesDrafts, setGlassesDrafts] = useState<GlassesDraftItem[]>([emptyDraft()]);
 
@@ -646,6 +649,14 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
     };
   }, []);
 
+  useEffect(() => {
+    if (!isOpen || editingCustomer) return;
+    const raf = window.requestAnimationFrame(() => {
+      nameInputRef.current?.focus();
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [isOpen, editingCustomer]);
+
   const phoneCheck = useMemo(() => {
     if (settings?.phoneValidationEnabled === false || !phone.trim()) return null;
     return validateAndCheckPhoneDuplicate({
@@ -948,13 +959,68 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
     handleAssignInventoryVariantToCard(targetIdx, matched.id);
   };
 
+  const isLensEyeFilled = (
+    draft: GlassesDraftItem | undefined,
+    meta: LensScannedMeta | undefined,
+    eye: LensScannerEye
+  ) => {
+    if (!draft) return false;
+    return eye === 'R'
+      ? Boolean(meta?.rLabel || draft.rs.trim() || draft.rc.trim())
+      : Boolean(meta?.lLabel || draft.ls.trim() || draft.lc.trim());
+  };
+
+  const findNextUnlinkedLensSlot = (
+    afterIdx: number
+  ): { idx: number; eye: LensScannerEye } | null => {
+    for (let i = afterIdx + 1; i < glassesDrafts.length; i += 1) {
+      const nextDraft = glassesDrafts[i];
+      const nextMeta = lensScannedMetaByIdx[i];
+      if (!isLensEyeFilled(nextDraft, nextMeta, 'R')) {
+        return { idx: i, eye: 'R' };
+      }
+      if (!isLensEyeFilled(nextDraft, nextMeta, 'L')) {
+        return { idx: i, eye: 'L' };
+      }
+    }
+    return null;
+  };
+
   const openLensQrScanner = (idx: number, eye?: LensScannerEye) => {
     setScannerTargetIdx(null);
     const meta = lensScannedMetaByIdx[idx];
+    const draft = glassesDrafts[idx];
+    const rFilled = isLensEyeFilled(draft, meta, 'R');
+    const lFilled = isLensEyeFilled(draft, meta, 'L');
+
+    if (eye === 'R') {
+      setLensScannerState({
+        idx,
+        nextEye: 'R',
+        mode: lFilled ? 'single' : 'sequence',
+        rLabel: meta?.rLabel,
+        lLabel: meta?.lLabel,
+      });
+      return;
+    }
+
+    if (eye === 'L') {
+      setLensScannerState({
+        idx,
+        nextEye: 'L',
+        mode: rFilled ? 'single' : 'sequence',
+        rLabel: meta?.rLabel,
+        lLabel: meta?.lLabel,
+      });
+      return;
+    }
+
+    const startEye: LensScannerEye = rFilled && !lFilled ? 'L' : 'R';
     setLensScannerState({
       idx,
-      nextEye: eye || 'R',
-      mode: eye ? 'single' : 'sequence',
+      nextEye: startEye,
+      mode: 'sequence',
+      pairOverwrite: rFilled && lFilled,
       rLabel: meta?.rLabel,
       lLabel: meta?.lLabel,
     });
@@ -1022,14 +1088,44 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
       },
     }));
 
-    if (active.mode === 'sequence' && active.nextEye === 'R') {
-      onToast(`تمت إضافة العين اليمين (R): ${resolved.displayLabel} — امسح العين الشمال الآن`);
-      setLensScannerState({
-        ...active,
-        nextEye: 'L',
-        rLabel: resolved.displayLabel,
-      });
-      return;
+    if (active.mode === 'sequence') {
+      const otherEye: LensScannerEye = active.nextEye === 'R' ? 'L' : 'R';
+      const otherFilled = isLensEyeFilled(targetDraft, currentMeta, otherEye);
+      const shouldAdvanceToOtherEye =
+        !otherFilled || (Boolean(active.pairOverwrite) && active.nextEye === 'R');
+
+      if (shouldAdvanceToOtherEye) {
+        onToast(
+          otherEye === 'L'
+            ? `تمت إضافة العين اليمين (R): ${resolved.displayLabel} — امسح العين الشمال (L) الآن`
+            : `تمت إضافة العين الشمال (L): ${resolved.displayLabel} — امسح العين اليمين (R) الآن`
+        );
+        setLensScannerState({
+          ...active,
+          nextEye: otherEye,
+          pairOverwrite: false,
+          ...(active.nextEye === 'R'
+            ? { rLabel: resolved.displayLabel }
+            : { lLabel: resolved.displayLabel }),
+        });
+        return;
+      }
+
+      const nextCard = findNextUnlinkedLensSlot(active.idx);
+      if (nextCard) {
+        const nextMeta = lensScannedMetaByIdx[nextCard.idx];
+        onToast(
+          `تمت إضافة ${active.nextEye === 'R' ? 'العين اليمين (R)' : 'العين الشمال (L)'}: ${resolved.displayLabel} — تم الانتقال تلقائياً إلى نظارة #${nextCard.idx + 1} (${nextCard.eye})`
+        );
+        setLensScannerState({
+          idx: nextCard.idx,
+          nextEye: nextCard.eye,
+          mode: 'sequence',
+          rLabel: nextMeta?.rLabel,
+          lLabel: nextMeta?.lLabel,
+        });
+        return;
+      }
     }
 
     onToast(
@@ -1057,6 +1153,23 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
       },
     }));
     playOkSound();
+    if (active.mode === 'sequence') {
+      const nextCard = findNextUnlinkedLensSlot(active.idx);
+      if (nextCard) {
+        const nextMeta = lensScannedMetaByIdx[nextCard.idx];
+        onToast(
+          `تم نسخ عدسة اليمين (R) إلى الشمال (L) — تم الانتقال تلقائياً إلى نظارة #${nextCard.idx + 1} (${nextCard.eye})`
+        );
+        setLensScannerState({
+          idx: nextCard.idx,
+          nextEye: nextCard.eye,
+          mode: 'sequence',
+          rLabel: nextMeta?.rLabel,
+          lLabel: nextMeta?.lLabel,
+        });
+        return;
+      }
+    }
     onToast('تم نسخ عدسة العين اليمين (R) إلى العين الشمال (L)');
     setLensScannerState(null);
   };
@@ -1301,6 +1414,54 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
     }
   };
 
+  const handleFormKeyDown = (e: React.KeyboardEvent<HTMLFormElement>) => {
+    if (
+      e.key !== 'Enter' ||
+      e.shiftKey ||
+      e.ctrlKey ||
+      e.metaKey ||
+      e.altKey ||
+      e.nativeEvent.isComposing
+    ) {
+      return;
+    }
+
+    const target = e.target;
+    if (!(target instanceof HTMLInputElement || target instanceof HTMLSelectElement)) {
+      return;
+    }
+
+    if (
+      target instanceof HTMLInputElement &&
+      ['hidden', 'file', 'button', 'submit', 'checkbox', 'radio'].includes(target.type)
+    ) {
+      return;
+    }
+
+    const form = formRef.current;
+    if (!form) return;
+
+    const focusables = Array.from(
+      form.querySelectorAll<HTMLElement>(
+        'input:not([type="hidden"]):not([type="file"]):not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), button[type="submit"]:not([disabled])'
+      )
+    ).filter((el) => el.offsetParent !== null);
+
+    const currentIndex = focusables.indexOf(target);
+    if (currentIndex === -1 || currentIndex >= focusables.length - 1) return;
+
+    e.preventDefault();
+    const next = focusables[currentIndex + 1];
+    next.focus();
+    if (next instanceof HTMLInputElement) {
+      try {
+        next.select();
+      } catch {
+        // Ignore input types that do not support selection
+      }
+    }
+  };
+
   return (
     <>
       <div
@@ -1341,7 +1502,9 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
 
         {/* Form Body */}
         <form
+          ref={formRef}
           onSubmit={handleSubmit}
+          onKeyDown={handleFormKeyDown}
           onFocusCapture={handleFormFocusCapture}
           className="lg-form-anim p-4 sm:p-5 space-y-4"
         >
@@ -1477,6 +1640,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                 <span>اسم العميل *</span>
               </label>
               <input
+                ref={nameInputRef}
                 id="cust-name"
                 required
                 enterKeyHint="next"
@@ -2662,13 +2826,17 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
       preserveCase={lensScannerState !== null}
       headerTitle={
         lensScannerState
-          ? lensScannerState.mode === 'sequence'
-            ? lensScannerState.nextEye === 'R'
-              ? 'مسح QR العدسات — العين اليمين R (1/2)'
-              : 'مسح QR العدسات — العين الشمال L (2/2)'
-            : lensScannerState.nextEye === 'R'
-              ? 'مسح QR عدسة العين اليمين (R)'
-              : 'مسح QR عدسة العين الشمال (L)'
+          ? (() => {
+              const cardPrefix =
+                glassesDrafts.length > 1 ? `نظارة #${lensScannerState.idx + 1} · ` : '';
+              return lensScannerState.mode === 'sequence'
+                ? lensScannerState.nextEye === 'R'
+                  ? `${cardPrefix}مسح QR العدسات — العين اليمين R`
+                  : `${cardPrefix}مسح QR العدسات — العين الشمال L`
+                : lensScannerState.nextEye === 'R'
+                  ? `${cardPrefix}مسح QR عدسة العين اليمين (R)`
+                  : `${cardPrefix}مسح QR عدسة العين الشمال (L)`;
+            })()
           : undefined
       }
       manualPlaceholder={
@@ -2680,11 +2848,17 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
             <div className="flex items-center justify-between gap-2">
               <span className="font-extrabold text-[#8f6c1e] dark:text-[#e8cf8b]">
                 {lensScannerState.nextEye === 'R'
-                  ? 'الخطوة 1: امسح عدسة العين اليمين (R) أولاً'
-                  : 'الخطوة 2: امسح عدسة العين الشمال (L) الآن'}
+                  ? lensScannerState.lLabel
+                    ? 'الخطوة التالية: امسح عدسة العين اليمين (R)'
+                    : 'الخطوة 1: امسح عدسة العين اليمين (R) أولاً'
+                  : lensScannerState.rLabel
+                    ? 'الخطوة 2: امسح عدسة العين الشمال (L) الآن'
+                    : 'الخطوة التالية: امسح عدسة العين الشمال (L)'}
               </span>
               <span className="px-2 py-0.5 rounded-lg bg-[#c9a24b] text-white font-bold text-[11px]">
-                {lensScannerState.nextEye}
+                {glassesDrafts.length > 1
+                  ? `#${lensScannerState.idx + 1} · ${lensScannerState.nextEye}`
+                  : lensScannerState.nextEye}
               </span>
             </div>
             {lensScannerState.rLabel && (
@@ -2695,7 +2869,15 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                 </span>
               </div>
             )}
-            {lensScannerState.mode === 'sequence' && lensScannerState.nextEye === 'L' && (
+            {lensScannerState.lLabel && (
+              <div className="flex items-center justify-between gap-2 text-[11px] text-emerald-700 dark:text-emerald-300 font-bold">
+                <span>✓ تم مسح الشمال (L):</span>
+                <span dir="ltr" className="font-mono-num truncate">
+                  {lensScannerState.lLabel}
+                </span>
+              </div>
+            )}
+            {lensScannerState.nextEye === 'L' && lensScannerState.rLabel && (
               <div className="flex flex-wrap items-center gap-2 pt-0.5">
                 <button
                   type="button"

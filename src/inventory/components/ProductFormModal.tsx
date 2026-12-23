@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Check, Glasses, Plus, Trash2, Upload, X } from 'lucide-react';
 import { compressFramePhotoFile } from '../../utils/image';
 import { getInvDict } from '../i18n';
@@ -85,6 +85,8 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
 
   const [variants, setVariants] = useState<DraftVariantRow[]>([]);
   const [saving, setSaving] = useState(false);
+  const skuInputRef = useRef<HTMLInputElement | null>(null);
+  const formRef = useRef<HTMLFormElement | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -143,7 +145,63 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
     }
   }, [isOpen, editingModel, categoryId, branchId, activeCategories, activeBranches, defaultBranchId]);
 
+  useEffect(() => {
+    if (!isOpen || editingModel) return;
+    const raf = requestAnimationFrame(() => {
+      skuInputRef.current?.focus();
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [isOpen, editingModel]);
+
   if (!isOpen) return null;
+
+  const handleFormKeyDown = (e: React.KeyboardEvent<HTMLFormElement>) => {
+    if (
+      e.key !== 'Enter' ||
+      e.shiftKey ||
+      e.ctrlKey ||
+      e.metaKey ||
+      e.altKey ||
+      e.nativeEvent.isComposing
+    ) {
+      return;
+    }
+
+    const target = e.target;
+    if (!(target instanceof HTMLInputElement || target instanceof HTMLSelectElement)) {
+      return;
+    }
+
+    if (
+      target instanceof HTMLInputElement &&
+      ['hidden', 'file', 'button', 'submit', 'checkbox', 'radio'].includes(target.type)
+    ) {
+      return;
+    }
+
+    const form = formRef.current;
+    if (!form) return;
+
+    const focusables = Array.from(
+      form.querySelectorAll<HTMLElement>(
+        'input:not([type="hidden"]):not([type="file"]):not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), button[type="submit"]:not([disabled])'
+      )
+    ).filter((el) => el.offsetParent !== null);
+
+    const currentIndex = focusables.indexOf(target);
+    if (currentIndex === -1 || currentIndex >= focusables.length - 1) return;
+
+    e.preventDefault();
+    const next = focusables[currentIndex + 1];
+    next.focus();
+    if (next instanceof HTMLInputElement) {
+      try {
+        next.select();
+      } catch {
+        // Ignore input types that do not support selection
+      }
+    }
+  };
 
   const handleModelImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -334,7 +392,12 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
           </button>
         </div>
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="p-5 space-y-5">
+        <form
+          ref={formRef}
+          onSubmit={(e) => void handleSubmit(e)}
+          onKeyDown={handleFormKeyDown}
+          className="p-5 space-y-5"
+        >
           {/* Model Info */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
             <div>
@@ -342,6 +405,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                 {dict.fields.sku} *
               </label>
               <input
+                ref={skuInputRef}
                 required
                 dir="ltr"
                 value={sku}

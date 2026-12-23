@@ -542,7 +542,7 @@ function drawFrontFace(
 
   // Luxury themed price plaque (harmonized across all 5 themes)
   const priceBoxH = Math.max(2.6, Math.min(isOversizedQr ? 3.35 : 4.15, infoSpan * 0.275));
-  const priceBoxW = fW - 2.6;
+  const priceBoxW = Math.max(1, fW - 4);
   const px = mm((fW - priceBoxW) / 2);
   const py = mm(priceY - priceBoxH / 2);
   const pw = mm(priceBoxW);

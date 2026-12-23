@@ -146,7 +146,7 @@ export const EyewearTagPreview: React.FC<EyewearTagPreviewProps> = ({
     const codeY = infoStartY + infoSpan * (showSubSku ? 0.825 : 0.855);
     const subSkuY = infoStartY + infoSpan * 0.948;
     const priceBoxH = Math.max(2.6, Math.min(isOversizedQr ? 3.35 : 4.15, infoSpan * 0.275));
-    const priceBoxW = fW - 2.6;
+    const priceBoxW = Math.max(1, fW - 4);
     const { amount: priceAmount, currency: priceCurrency } = splitPriceParts(tag.priceFormatted);
     const priceGradId = `price-grad-${tag.variantId}-${theme.id}-${mode}`;
     const badgeMap: Record<
