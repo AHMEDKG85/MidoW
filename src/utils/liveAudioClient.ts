@@ -5,7 +5,7 @@
  * - Supports instant barge-in queue clearing on interruption and speaker unlock recovery
  */
 
-import { parsePcmSampleRate } from './speechPipeline';
+import { computeScheduledStartTime, parsePcmSampleRate } from './speechPipeline';
 
 function float32ToPcm16Base64(float32: Float32Array): { base64: string; rms: number } {
   const pcm16 = new Int16Array(float32.length);
@@ -25,20 +25,6 @@ function float32ToPcm16Base64(float32: Float32Array): { base64: string; rms: num
     base64: btoa(binary),
     rms: Math.sqrt(sumSq / Math.max(1, float32.length)),
   };
-}
-
-function base64Pcm16ToFloat32(base64: string): Float32Array {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  const int16 = new Int16Array(bytes.buffer, bytes.byteOffset, Math.floor(bytes.byteLength / 2));
-  const float32 = new Float32Array(int16.length);
-  for (let i = 0; i < int16.length; i++) {
-    float32[i] = int16[i] / 32768;
-  }
-  return float32;
 }
 
 function createAudioCtxSafe(
@@ -82,6 +68,7 @@ export class LiveVoiceAudioSession {
   private muted = false;
   private disposed = false;
   private notifiedPlaybackBlock = false;
+  private pendingPcmByte: number | null = null;
 
   public onAudioChunk?: (base64Pcm16: string, rmsLevel: number) => void;
   public onPlaybackStateChange?: (isPlaying: boolean) => void;
@@ -213,8 +200,28 @@ export class LiveVoiceAudioSession {
         });
     }
 
-    const samples = base64Pcm16ToFloat32(base64Pcm);
-    if (samples.length === 0) return;
+    const rawBinary = atob(base64Pcm);
+    const extra = this.pendingPcmByte !== null ? 1 : 0;
+    const rawBytes = new Uint8Array(rawBinary.length + extra);
+    if (this.pendingPcmByte !== null) {
+      rawBytes[0] = this.pendingPcmByte;
+      this.pendingPcmByte = null;
+    }
+    for (let i = 0; i < rawBinary.length; i++) {
+      rawBytes[i + extra] = rawBinary.charCodeAt(i);
+    }
+    let alignedBytes = rawBytes;
+    if (alignedBytes.byteLength % 2 === 1) {
+      this.pendingPcmByte = alignedBytes[alignedBytes.byteLength - 1];
+      alignedBytes = alignedBytes.subarray(0, alignedBytes.byteLength - 1);
+    }
+    const sampleCount = Math.floor(alignedBytes.byteLength / 2);
+    if (sampleCount === 0) return;
+    const view = new DataView(alignedBytes.buffer, alignedBytes.byteOffset, sampleCount * 2);
+    const samples = new Float32Array(sampleCount);
+    for (let i = 0; i < sampleCount; i++) {
+      samples[i] = view.getInt16(i * 2, true) / 32768;
+    }
 
     const sampleRate = parsePcmSampleRate(mimeType);
     const buffer = this.outputCtx.createBuffer(1, samples.length, sampleRate);
@@ -225,7 +232,7 @@ export class LiveVoiceAudioSession {
     src.connect(this.outputCtx.destination);
 
     const now = this.outputCtx.currentTime;
-    const startAt = Math.max(now + 0.008, this.nextPlaybackTime);
+    const startAt = computeScheduledStartTime(now, this.nextPlaybackTime);
     this.nextPlaybackTime = startAt + buffer.duration;
 
     this.activePlaybackNodes.add(src);
@@ -244,6 +251,7 @@ export class LiveVoiceAudioSession {
   }
 
   public interruptPlayback(): void {
+    this.pendingPcmByte = null;
     for (const node of Array.from(this.activePlaybackNodes)) {
       try {
         node.stop();

@@ -117,7 +117,7 @@ export class HandsFreeLiveVoiceClient {
         if (!this.speechStartedAtMs) {
           this.speechStartedAtMs = now;
         }
-        if (!this.hasSpokenInTurn && now - this.speechStartedAtMs >= 65) {
+        if (!this.hasSpokenInTurn && now - this.speechStartedAtMs >= 110) {
           this.hasSpokenInTurn = true;
           this.callbacks.onSpeechDetectedChange?.(true);
         }
@@ -129,11 +129,11 @@ export class HandsFreeLiveVoiceClient {
         this.calibrationFrames += 1;
       }
 
-      // Auto-commit turn after ~520ms of silence following detected speech, or 20s max turn
+      // Auto-commit turn after ~1100ms of silence following detected speech, or 25s max turn
       if (this.recorder && this.recorder.state === 'recording') {
         const silenceMs = this.hasSpokenInTurn ? now - this.lastSpeechAtMs : 0;
         const turnElapsedMs = now - this.turnStartedAtMs;
-        if ((this.hasSpokenInTurn && silenceMs >= 520) || (this.hasSpokenInTurn && turnElapsedMs >= 20_000)) {
+        if ((this.hasSpokenInTurn && silenceMs >= 1100) || (this.hasSpokenInTurn && turnElapsedMs >= 25_000)) {
           this.commitCurrentTurn();
         } else if (!this.hasSpokenInTurn && turnElapsedMs >= 15_000) {
           // Rotate silent buffer cleanly so audio blob doesn't accumulate long silence

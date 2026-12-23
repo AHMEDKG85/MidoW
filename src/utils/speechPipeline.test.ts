@@ -5,7 +5,9 @@ import {
   buildTtsClientCacheKey,
   cleanTextForSpeech,
   clearClientTtsCache,
+  computeScheduledStartTime,
   decodeBase64Pcm16ToFloat32,
+  DEFAULT_PCM_JITTER_BUFFER_SEC,
   extractSpeakableSentencePrefix,
   getClientCachedTts,
   getClientTtsCacheStats,
@@ -456,4 +458,114 @@ test('speechPipeline: لا يعلق إذا حظر المتصفح AudioContext و
   }
 });
 
+test('speechPipeline: لا يقطع الجمل القصيرة على الفاصلة ولا يسبب وقفات كلمة بكلمة', () => {
+  const shortComma = 'أهلاً، يا فندم، طلب أحمد، جاهز.';
+  assert.equal(extractSpeakableSentencePrefix(shortComma, 0), null);
 
+  const chunks = splitSpeechChunks(
+    'العميل أحمد حسن طلبه جاهز للاستلام اليوم ومتبقي عليه 400 جنيه فقط وتقدر تبعتله رسالة تأكيد على الواتساب مباشرة من الزر اللي تحت.',
+  );
+  assert.equal(chunks.length, 1);
+
+  const longFullSentence =
+    'أهلاً يا فندم، طلب العميل أحمد حسن جاهز للاستلام في فرع المعادي اليوم ومتبقي عليه 450 جنيه فقط بعد الخصم المعتمد. كمان تقدر تبعتله رسالة تأكيد مباشرة من هنا.';
+  const extracted = extractSpeakableSentencePrefix(longFullSentence, 0);
+  assert.ok(extracted);
+  assert.match(extracted.chunk, /المعتمد\.$/);
+});
+
+test('speechPipeline: يضيف jitter cushion عند بداية البث ويربط المقاطع المتتالية بدون فجوات', async () => {
+  assert.equal(
+    computeScheduledStartTime(1.0, 0),
+    1.0 + DEFAULT_PCM_JITTER_BUFFER_SEC,
+  );
+  assert.equal(
+    computeScheduledStartTime(1.0, 0.99),
+    1.0 + DEFAULT_PCM_JITTER_BUFFER_SEC,
+  );
+  assert.equal(computeScheduledStartTime(1.0, 1.35), 1.35);
+
+  clearClientTtsCache();
+  const origWindow = (globalThis as { window?: unknown }).window;
+  const origFetch = globalThis.fetch;
+
+  const startTimes: number[] = [];
+  const sampleCounts: number[] = [];
+  class TimingAudioContext {
+    state: AudioContextState = 'running';
+    currentTime = 2.0;
+    sampleRate = 24000;
+    destination = {};
+    async resume() {}
+    async close() {}
+    createBuffer(_ch: number, len: number, _sr: number) {
+      return { duration: 0.2, getChannelData: () => new Float32Array(len) };
+    }
+    createBufferSource() {
+      const node: {
+        buffer: { duration: number; getChannelData: () => Float32Array } | null;
+        connect: () => void;
+        onended: (() => void) | null;
+        start: (when?: number) => void;
+        stop: () => void;
+      } = {
+        buffer: null,
+        connect: () => {},
+        onended: null,
+        start: (when = 0) => {
+          if (when > 0 && node.buffer) {
+            startTimes.push(when);
+            sampleCounts.push(node.buffer.getChannelData().length);
+          }
+          setTimeout(() => node.onended?.(), 5);
+        },
+        stop: () => {},
+      };
+      return node;
+    }
+  }
+
+  (globalThis as { window?: unknown }).window = {
+    AudioContext: TimingAudioContext,
+    setTimeout: globalThis.setTimeout,
+    clearTimeout: globalThis.clearTimeout,
+  };
+
+  // Split 2 PCM16 samples (4 bytes) into odd chunks: 3 bytes + 1 byte
+  const allBytes = Buffer.from(new Int16Array([1200, -1200]).buffer);
+  const chunk1 = allBytes.subarray(0, 3).toString('base64');
+  const chunk2 = allBytes.subarray(3, 4).toString('base64');
+  globalThis.fetch = (async () => {
+    const body = [
+      JSON.stringify({ type: 'audio', data: chunk1, mimeType: 'audio/l16;rate=24000' }),
+      JSON.stringify({ type: 'audio', data: chunk2, mimeType: 'audio/l16;rate=24000' }),
+      JSON.stringify({ type: 'done' }),
+    ].join('\n');
+    return new Response(`${body}\n`, {
+      status: 200,
+      headers: { 'Content-Type': 'application/x-ndjson; charset=utf-8' },
+    });
+  }) as typeof fetch;
+
+  try {
+    const ctrl = new StreamingSpeechController();
+    ctrl.warmup();
+    ctrl.enqueueSegment('اختبار تتابع الصوت بدون تقطيع.', {
+      getAuthHeaders: async () => ({ 'Content-Type': 'application/json' }),
+      voiceName: 'Aoede',
+    });
+    await ctrl.waitUntilIdle();
+    assert.equal(startTimes.length, 2);
+    assert.ok(Math.abs(startTimes[0] - (2.0 + DEFAULT_PCM_JITTER_BUFFER_SEC)) < 1e-6);
+    assert.ok(Math.abs(startTimes[1] - (startTimes[0] + 0.2)) < 1e-6);
+    assert.deepEqual(sampleCounts, [1, 1]);
+  } finally {
+    clearClientTtsCache();
+    globalThis.fetch = origFetch;
+    if (origWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = origWindow;
+    }
+  }
+});

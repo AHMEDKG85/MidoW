@@ -75,6 +75,7 @@ import {
   AudioAutoplayBlockedError,
   cleanTextForSpeech,
   extractSpeakableSentencePrefix,
+  MAX_TTS_SPEECH_CHARS,
   splitSpeechChunks,
   StreamingSpeechController,
 } from '../utils/speechPipeline';
@@ -1324,11 +1325,11 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
     }
     speechControllerRef.current = ctrl;
     const chunks =
-      cleanText.length <= 220
+      cleanText.length <= MAX_TTS_SPEECH_CHARS
         ? [cleanText]
         : splitSpeechChunks(cleanText, {
-            firstChunkMaxChars: 95,
-            nextChunkMaxChars: 360,
+            firstChunkMaxChars: 650,
+            nextChunkMaxChars: 900,
           });
 
     try {
@@ -1876,11 +1877,11 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
     ctrl.warmup();
     speechControllerRef.current = ctrl;
     const chunks =
-      cleanText.length <= 220
+      cleanText.length <= MAX_TTS_SPEECH_CHARS
         ? [cleanText]
         : splitSpeechChunks(cleanText, {
-            firstChunkMaxChars: 95,
-            nextChunkMaxChars: 360,
+            firstChunkMaxChars: 650,
+            nextChunkMaxChars: 900,
           });
     let encounteredError = false;
     try {
@@ -2215,7 +2216,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
               }
               if (earlySpeechCtrl && speechControllerRef.current === earlySpeechCtrl) {
                 streamTextAcc += evt.text;
-                let extracted = extractSpeakableSentencePrefix(streamTextAcc, speechFlushedUpTo);
+                let extracted = extractSpeakableSentencePrefix(streamTextAcc, speechFlushedUpTo, 110, 320);
                 while (extracted) {
                   speechFlushedUpTo = extracted.nextOffset;
                   earlySpeechSegmentCount += 1;
@@ -2247,7 +2248,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
                       }
                     },
                   });
-                  extracted = extractSpeakableSentencePrefix(streamTextAcc, speechFlushedUpTo);
+                  extracted = extractSpeakableSentencePrefix(streamTextAcc, speechFlushedUpTo, 110, 320);
                 }
               }
             } else if (evt.type === 'done') {
@@ -2347,11 +2348,11 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
           const cleanTail = cleanTextForSpeech(remainingTail);
           const tailChunks = !cleanTail
             ? []
-            : cleanTail.length <= 220
+            : cleanTail.length <= MAX_TTS_SPEECH_CHARS
               ? [cleanTail]
               : splitSpeechChunks(cleanTail, {
-                  firstChunkMaxChars: 140,
-                  nextChunkMaxChars: 300,
+                  firstChunkMaxChars: 650,
+                  nextChunkMaxChars: 900,
                 });
           for (const tailChunk of tailChunks) {
             earlySpeechCtrl.enqueueSegment(tailChunk, {
