@@ -38,8 +38,9 @@ export async function probeOwnedDocExistence(params: {
   knownIds: Set<string>;
   fetchSnap: () => Promise<DocSnapshotLike>;
   uid: string;
+  allowSharedShopOwner?: boolean;
 }): Promise<DocOwnershipProbe> {
-  const { id, knownIds, fetchSnap, uid } = params;
+  const { id, knownIds, fetchSnap, uid, allowSharedShopOwner = false } = params;
   if (knownIds.has(id)) {
     return 'owned';
   }
@@ -50,7 +51,7 @@ export async function probeOwnedDocExistence(params: {
     }
     const data = snap.data();
     const docOwner = typeof data?.ownerId === 'string' ? data.ownerId : '';
-    if (!docOwner || docOwner === uid) {
+    if (allowSharedShopOwner || !docOwner || docOwner === uid) {
       knownIds.add(id);
       return 'owned';
     }
@@ -74,8 +75,15 @@ export async function resolvePublicTrackOwnership(params: {
   uid: string;
   expectedRefField?: 'customerId' | 'repairId';
   expectedRefId?: string;
+  allowSharedShopOwner?: boolean;
 }): Promise<DocOwnershipProbe> {
-  const { fetchSnap, uid, expectedRefField, expectedRefId } = params;
+  const {
+    fetchSnap,
+    uid,
+    expectedRefField,
+    expectedRefId,
+    allowSharedShopOwner = false,
+  } = params;
   try {
     const snap = await fetchSnap();
     if (!snap.exists()) {
@@ -83,7 +91,7 @@ export async function resolvePublicTrackOwnership(params: {
     }
     const data = snap.data();
     const docOwner = typeof data?.ownerId === 'string' ? data.ownerId : '';
-    if (!docOwner || docOwner !== uid) {
+    if (!allowSharedShopOwner && (!docOwner || docOwner !== uid)) {
       return 'foreign';
     }
     if (expectedRefField && expectedRefId) {
@@ -346,6 +354,7 @@ export async function recoverCustomerWriteAfterPermissionDenied(params: {
   deleteBrokenOwnedCustomer?: (id: string, tok: string) => Promise<void>;
   generateId: () => string;
   generateTok: () => string;
+  allowSharedShopOwner?: boolean;
 }): Promise<CustomerRecord> {
   const {
     record,
@@ -359,6 +368,7 @@ export async function recoverCustomerWriteAfterPermissionDenied(params: {
     deleteBrokenOwnedCustomer,
     generateId,
     generateTok,
+    allowSharedShopOwner = false,
   } = params;
 
   knownIds.delete(record.id);
@@ -379,7 +389,7 @@ export async function recoverCustomerWriteAfterPermissionDenied(params: {
   if (snap.exists()) {
     const data = snap.data();
     const docOwner = typeof data?.ownerId === 'string' ? data.ownerId : '';
-    if (!docOwner || docOwner !== uid) {
+    if (!allowSharedShopOwner && (!docOwner || docOwner !== uid)) {
       const rekeyed = rekeyCustomerForOwner(record, { uid, generateId, generateTok });
       await createRekeyedCustomer(rekeyed);
       knownIds.add(rekeyed.id);
@@ -390,7 +400,7 @@ export async function recoverCustomerWriteAfterPermissionDenied(params: {
       try {
         await updateExistingCustomer(record.id);
         knownIds.add(record.id);
-        return { ...record, ownerId: uid };
+        return { ...record, ownerId: docOwner || uid };
       } catch (updateErr) {
         if (!isFirestorePermissionDeniedError(updateErr)) {
           throw updateErr;
@@ -482,6 +492,7 @@ export async function deleteOwnedEntitySafely(params: {
   deleteSecondaryBestEffort?: () => Promise<void>;
   uid?: string;
   isQuotaOrOffline: (err: unknown) => boolean;
+  allowSharedShopOwner?: boolean;
 }): Promise<'deleted' | 'already_missing'> {
   const {
     commitBatchOrDocDelete,
@@ -490,6 +501,7 @@ export async function deleteOwnedEntitySafely(params: {
     deleteSecondaryBestEffort,
     uid,
     isQuotaOrOffline,
+    allowSharedShopOwner = false,
   } = params;
 
   try {
@@ -525,7 +537,7 @@ export async function deleteOwnedEntitySafely(params: {
 
     const data = snap.data();
     const ownerId = typeof data?.ownerId === 'string' ? data.ownerId : '';
-    if ((!uid || !ownerId || ownerId === uid) && deletePrimaryStandalone) {
+    if ((allowSharedShopOwner || !uid || !ownerId || ownerId === uid) && deletePrimaryStandalone) {
       await deletePrimaryStandalone();
       if (deleteSecondaryBestEffort) {
         await deleteSecondaryBestEffort().catch(() => {});

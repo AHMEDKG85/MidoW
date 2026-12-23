@@ -12,7 +12,7 @@ import {
   Sun,
 } from 'lucide-react';
 import { auth, signInWithGoogle, signOutUser } from '../lib/firebase';
-import { isAuthorizedAdminUser } from '../utils/adminAuth';
+import { useAuthorizedAdminStatus } from '../lib/allowedAccounts';
 import { AuthErrorSummary, formatFirebaseAuthError } from '../utils/optics';
 import { InventoryShell } from './components/InventoryShell';
 import { useInventoryStore } from './hooks/useInventoryStore';
@@ -170,7 +170,8 @@ export function InventoryApp() {
     }
   };
 
-  if (!authReady) {
+  const adminStatus = useAuthorizedAdminStatus(authUser);
+  if (!authReady || adminStatus.checking) {
     return (
       <div className="min-h-screen flex items-center justify-center p-4 bg-[#f3f9fd] dark:bg-[#0d1722] text-[#1d2733] dark:text-[#eef3f8]">
         <div className="w-full max-w-sm rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#15232f] p-6 text-center space-y-3 shadow-sm">
@@ -186,7 +187,7 @@ export function InventoryApp() {
     );
   }
 
-  if (isAuthorizedAdminUser(authUser)) {
+  if (adminStatus.allowed) {
     return <InventoryWorkspace theme={theme} onToggleTheme={toggleTheme} />;
   }
 

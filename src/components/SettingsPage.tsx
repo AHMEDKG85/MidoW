@@ -29,6 +29,7 @@ import type { InvVariant } from '../inventory/types';
 import { LensInventoryPanel } from './LensInventoryPanel';
 import { SyncToolbar } from './SyncToolbar';
 import { ThemePicker } from './ThemePicker';
+import { AllowedAccountsSection } from './AllowedAccountsSection';
 import { AiSettingsSection } from './assistant/AiSettingsSection';
 import {
   CustomerProfile,
@@ -609,6 +610,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       </div>
 
       {accountSync && <SyncToolbar variant="card" {...accountSync} onToast={onToast} />}
+
+      <AllowedAccountsSection uiLanguage={uiLanguage} onToast={onToast} />
 
       <ThemePicker />
 

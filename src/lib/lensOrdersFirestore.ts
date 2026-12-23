@@ -80,7 +80,6 @@ export function subscribeToLensOrdersFirestore(
 
   const ledgersQ = query(
     collection(db, LENS_LEDGERS_COLLECTION),
-    where('ownerId', 'in', scopeOwners),
     limit(400)
   );
   unsubLedgers = onSnapshot(
@@ -110,7 +109,6 @@ export function subscribeToLensOrdersFirestore(
 
   const movementsQ = query(
     collection(db, LENS_MOVEMENTS_COLLECTION),
-    where('ownerId', 'in', scopeOwners),
     limit(150)
   );
   unsubMovements = onSnapshot(

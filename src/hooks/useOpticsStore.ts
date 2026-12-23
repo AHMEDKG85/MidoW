@@ -1068,6 +1068,7 @@ export function useOpticsStore() {
         knownIds: knownServerCustomerIds.current,
         fetchSnap: () => getDoc(customerRef),
         uid,
+        allowSharedShopOwner: true,
       });
 
       let existsOnServer = customerProbe === 'owned';
@@ -1102,6 +1103,7 @@ export function useOpticsStore() {
         uid,
         expectedRefField: 'customerId',
         expectedRefId: id,
+        allowSharedShopOwner: true,
       });
 
       if (trackProbe === 'foreign') {
@@ -1356,6 +1358,7 @@ export function useOpticsStore() {
           uid,
           expectedRefField: 'customerId',
           expectedRefId: targetId,
+          allowSharedShopOwner: true,
         });
         if (latestProbe === 'foreign') {
           throw new Error(`Track document token collision for ${targetTok}`);
@@ -1382,7 +1385,6 @@ export function useOpticsStore() {
                   : undefined;
                 if (
                   serverTrackData &&
-                  serverTrackData.ownerId === uid &&
                   serverTrackData.pinCustomSet === true &&
                   isValidPinHashFormat(serverTrackData.pinHash)
                 ) {
@@ -1431,6 +1433,7 @@ export function useOpticsStore() {
           knownIds: knownServerCustomerIds.current,
           originalError: permissionErr,
           fetchServerSnap: (targetId) => getDocFromServer(doc(db, 'customers', targetId)),
+          allowSharedShopOwner: true,
           updateExistingCustomer: async (targetId) => {
             await updateDoc(doc(db, 'customers', targetId), customerUpdatePayload);
             await ensureTrackDocSynced(targetId, tok, effectiveRecord);
@@ -1537,6 +1540,7 @@ export function useOpticsStore() {
         deleteSecondaryBestEffort: trackRef ? () => deleteDoc(trackRef) : undefined,
         uid: auth.currentUser?.uid,
         isQuotaOrOffline: (e) => isFirestoreQuotaError(e) || isFirestoreUnavailableError(e),
+        allowSharedShopOwner: true,
       });
       knownServerCustomerIds.current.delete(id);
     } catch (err) {
@@ -1554,6 +1558,7 @@ export function useOpticsStore() {
         knownIds: knownServerProfileIds.current,
         fetchSnap: () => getDoc(profileRef),
         uid,
+        allowSharedShopOwner: true,
       });
       if (probe === 'foreign' && options?.isAutoMigration) {
         return;
@@ -1639,6 +1644,7 @@ export function useOpticsStore() {
         fetchPrimarySnap: () => getDoc(ref),
         uid: auth.currentUser?.uid,
         isQuotaOrOffline: (e) => isFirestoreQuotaError(e) || isFirestoreUnavailableError(e),
+        allowSharedShopOwner: true,
       });
       knownServerProfileIds.current.delete(id);
     } catch (err) {
@@ -1656,6 +1662,7 @@ export function useOpticsStore() {
         knownIds: knownServerFamilyIds.current,
         fetchSnap: () => getDoc(familyRef),
         uid,
+        allowSharedShopOwner: true,
       });
       if (probe === 'foreign' && options?.isAutoMigration) {
         return;
@@ -1719,6 +1726,7 @@ export function useOpticsStore() {
         fetchPrimarySnap: () => getDoc(ref),
         uid: auth.currentUser?.uid,
         isQuotaOrOffline: (e) => isFirestoreQuotaError(e) || isFirestoreUnavailableError(e),
+        allowSharedShopOwner: true,
       });
       knownServerFamilyIds.current.delete(id);
     } catch (err) {
@@ -1736,6 +1744,7 @@ export function useOpticsStore() {
         knownIds: knownServerPriceIds.current,
         fetchSnap: () => getDoc(priceRef),
         uid,
+        allowSharedShopOwner: true,
       });
       if (probe === 'foreign') {
         if (options?.isAutoMigration) {
@@ -1800,6 +1809,7 @@ export function useOpticsStore() {
         fetchPrimarySnap: () => getDoc(ref),
         uid: auth.currentUser?.uid,
         isQuotaOrOffline: (e) => isFirestoreQuotaError(e) || isFirestoreUnavailableError(e),
+        allowSharedShopOwner: true,
       });
       knownServerPriceIds.current.delete(id);
     } catch (err) {
@@ -1824,6 +1834,7 @@ export function useOpticsStore() {
         knownIds: knownServerRepairIds.current,
         fetchSnap: () => getDoc(repairRef),
         uid,
+        allowSharedShopOwner: true,
       });
 
       let existsOnServer = repairProbe === 'owned';
@@ -1846,6 +1857,7 @@ export function useOpticsStore() {
         uid,
         expectedRefField: 'repairId',
         expectedRefId: id,
+        allowSharedShopOwner: true,
       });
       if (trackProbe === 'foreign') {
         if (!existsOnServer) {
@@ -1960,6 +1972,7 @@ export function useOpticsStore() {
           uid,
           expectedRefField: 'repairId',
           expectedRefId: id,
+          allowSharedShopOwner: true,
         });
         if (latestProbe === 'foreign') {
           throw new Error(`Repair track collision for ${tok}`);
@@ -2058,6 +2071,7 @@ export function useOpticsStore() {
         deleteSecondaryBestEffort: trackRef ? () => deleteDoc(trackRef) : undefined,
         uid: auth.currentUser?.uid,
         isQuotaOrOffline: (e) => isFirestoreQuotaError(e) || isFirestoreUnavailableError(e),
+        allowSharedShopOwner: true,
       });
       knownServerRepairIds.current.delete(id);
     } catch (err) {
@@ -2075,6 +2089,7 @@ export function useOpticsStore() {
         knownIds: knownServerWebProductIds.current,
         fetchSnap: () => getDoc(productRef),
         uid,
+        allowSharedShopOwner: true,
       });
       if (probe === 'foreign') {
         if (options?.isAutoMigration) {
@@ -2145,6 +2160,7 @@ export function useOpticsStore() {
         fetchPrimarySnap: () => getDoc(ref),
         uid: auth.currentUser?.uid,
         isQuotaOrOffline: (e) => isFirestoreQuotaError(e) || isFirestoreUnavailableError(e),
+        allowSharedShopOwner: true,
       });
       knownServerWebProductIds.current.delete(id);
     } catch (err) {
@@ -2162,6 +2178,7 @@ export function useOpticsStore() {
         knownIds: knownServerWebOrderIds.current,
         fetchSnap: () => getDoc(orderRef),
         uid,
+        allowSharedShopOwner: true,
       });
       if (probe === 'foreign' && options?.isAutoMigration) {
         return;
@@ -2230,6 +2247,7 @@ export function useOpticsStore() {
         fetchPrimarySnap: () => getDoc(ref),
         uid: auth.currentUser?.uid,
         isQuotaOrOffline: (e) => isFirestoreQuotaError(e) || isFirestoreUnavailableError(e),
+        allowSharedShopOwner: true,
       });
       knownServerWebOrderIds.current.delete(id);
     } catch (err) {
@@ -2814,15 +2832,20 @@ export function useOpticsStore() {
 
       // Read settings first so a quota/429 failure short-circuits remaining reads immediately.
       try {
-        const snap = await getDoc(doc(db, 'settings', uid));
+        const sharedSnap = await getDoc(doc(db, 'settings', 'mido_shop_shared'));
+        if (cancelledRef?.current) return;
+        const usedSharedSettings = sharedSnap.exists();
+        const snap = usedSharedSettings
+          ? sharedSnap
+          : await getDoc(doc(db, 'settings', uid));
         if (cancelledRef?.current) return;
         if (!snap.metadata.fromCache) {
           markSyncSuccess();
         }
-        settingsExistsOnServerRef.current = snap.exists();
+        settingsExistsOnServerRef.current = usedSharedSettings;
         if (snap.exists()) {
           const d = snap.data();
-          settingsCreatedAtRef.current = d.createdAt ?? null;
+          settingsCreatedAtRef.current = usedSharedSettings ? (d.createdAt ?? null) : null;
           const savedUrl = sanitizeWebsiteUrl(d.websiteUrl);
           const currentLocal = settingsRef.current;
           setSettings({
@@ -2909,7 +2932,7 @@ export function useOpticsStore() {
       const loadPrices = async () => {
         try {
           const snapshot = await fetchCollectionCacheFirst(
-            query(collection(db, 'prices'), where('ownerId', '==', uid), limit(300)),
+            query(collection(db, 'prices'), limit(300)),
             readLocalPriceItems().length > 0
           );
           if (cancelledRef?.current) return;
@@ -2981,7 +3004,7 @@ export function useOpticsStore() {
       const loadWebProducts = async () => {
         try {
           const snapshot = await fetchCollectionCacheFirst(
-            query(collection(db, 'webProducts'), where('ownerId', '==', uid), limit(250)),
+            query(collection(db, 'webProducts'), limit(250)),
             readLocalWebProducts().length > 0
           );
           if (cancelledRef?.current) return;
@@ -3053,7 +3076,7 @@ export function useOpticsStore() {
       const loadOrderFeedbacks = async () => {
         try {
           const snapshot = await fetchCollectionCacheFirst(
-            query(collection(db, 'orderFeedback'), where('ownerId', '==', uid), limit(300)),
+            query(collection(db, 'orderFeedback'), limit(300)),
             true
           );
           if (cancelledRef?.current) return;
@@ -3068,7 +3091,7 @@ export function useOpticsStore() {
           setOrderFeedbacks((prev) => {
             const merged = new Map<string, OrderFeedbackRecord>();
             for (const localItem of prev) {
-              if (!fromServer || !localItem.ownerId || localItem.ownerId !== uid) {
+              if (!fromServer || !localItem.ownerId) {
                 merged.set(localItem.tok, localItem);
               }
             }
@@ -3092,7 +3115,7 @@ export function useOpticsStore() {
       const loadCustomerProfiles = async () => {
         try {
           const snapshot = await fetchCollectionCacheFirst(
-            query(collection(db, 'customerProfiles'), where('ownerId', '==', uid), limit(500)),
+            query(collection(db, 'customerProfiles'), limit(500)),
             readLocalCustomerProfiles().length > 0
           );
           if (cancelledRef?.current) return;
@@ -3164,7 +3187,7 @@ export function useOpticsStore() {
       const loadFamilies = async () => {
         try {
           const snapshot = await fetchCollectionCacheFirst(
-            query(collection(db, 'families'), where('ownerId', '==', uid), limit(300)),
+            query(collection(db, 'families'), limit(300)),
             readLocalFamilies().length > 0
           );
           if (cancelledRef?.current) return;
@@ -3286,7 +3309,7 @@ export function useOpticsStore() {
       }
     };
 
-    const q = query(collection(db, 'customers'), where('ownerId', '==', uid), limit(500));
+    const q = query(collection(db, 'customers'), limit(500));
     let isFirstSnapshot = true;
 
     unsubCustomers = onSnapshot(
@@ -3380,7 +3403,7 @@ export function useOpticsStore() {
       }
     );
 
-    const repairsQuery = query(collection(db, 'repairs'), where('ownerId', '==', uid), limit(300));
+    const repairsQuery = query(collection(db, 'repairs'), limit(300));
     let isFirstRepairSnapshot = true;
 
     unsubRepairs = onSnapshot(
@@ -3471,7 +3494,6 @@ export function useOpticsStore() {
 
     const webOrdersQuery = query(
       collection(db, 'webOrders'),
-      where('ownerId', '==', uid),
       limit(250)
     );
     let isFirstWebOrderSnapshot = true;
@@ -4837,9 +4859,9 @@ export function useOpticsStore() {
           );
           return;
         }
-        const settingsRefDoc = doc(db, 'settings', user.uid);
+        const settingsRefDoc = doc(db, 'settings', 'mido_shop_shared');
         const corePayload = {
-          ownerId: user.uid,
+          ownerId: 'mido_shop_shared',
           shopName: next.shopName,
           autoWhatsApp: next.autoWhatsApp,
           waTemplate: next.waTemplate,

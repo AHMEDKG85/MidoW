@@ -5,6 +5,7 @@ import {
 } from 'firebase/auth';
 import { AlertTriangle, Cloud, RotateCcw, WifiOff, X } from 'lucide-react';
 import { isAuthorizedAdminUser } from '../utils/adminAuth';
+import { verifyCurrentUserAllowed } from '../lib/allowedAccounts';
 import {
   isFirestoreQuotaCooldownActive,
   isFirestoreQuotaError,
@@ -334,16 +335,34 @@ export function LensInventoryPage({
 
   // Unified Firebase Auth listener (follows primary app login automatically)
   useEffect(() => {
+    let active = true;
     const unsubAuth = onAuthStateChanged(auth, (nextUser) => {
-      const authorized = isAuthorizedAdminUser(nextUser) ? nextUser : null;
-      setUser(authorized);
-      setSyncError('');
-      if (!authorized) {
+      if (!nextUser) {
+        setUser(null);
+        setSyncError('');
         setCloudConflict(null);
+        return;
       }
+      if (isAuthorizedAdminUser(nextUser)) {
+        setUser(nextUser);
+        setSyncError('');
+        return;
+      }
+      void verifyCurrentUserAllowed(nextUser).then((res) => {
+        if (!active) return;
+        if (res.allowed) {
+          setUser(nextUser);
+          setSyncError('');
+        } else {
+          setUser(null);
+          setSyncError('');
+          setCloudConflict(null);
+        }
+      });
     });
 
     return () => {
+      active = false;
       unsubAuth();
     };
   }, []);

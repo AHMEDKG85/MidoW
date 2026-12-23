@@ -455,9 +455,14 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
 
       // 1. Probe lightweight settings doc first; abort remaining reads if daily quota is exhausted
       try {
-        const settingsSnap = await getDoc(invDoc('settings', uid));
+        const sharedSettingsSnap = await getDoc(invDoc('settings', 'mido_shop_shared'));
         if (cancelled) return;
-        invSettingsExistOnServerRef.current = settingsSnap.exists();
+        const usedSharedSettings = sharedSettingsSnap.exists();
+        const settingsSnap = usedSharedSettings
+          ? sharedSettingsSnap
+          : await getDoc(invDoc('settings', uid));
+        if (cancelled) return;
+        invSettingsExistOnServerRef.current = usedSharedSettings;
         if (settingsSnap.exists()) {
           const mergedSettings: InvSettings = {
             ...DEFAULT_INV_SETTINGS,
@@ -485,7 +490,7 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
       // 2. Real-time listeners ONLY for core live inventory collections
       unsubs.push(
         onSnapshot(
-          query(invCol('models'), where('ownerId', '==', uid), limit(300)),
+          query(invCol('models'), limit(300)),
           (snap) => {
             setCloudModels(snap.docs.map((d) => d.data() as InvModel));
             markSynced();
@@ -496,7 +501,7 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
 
       unsubs.push(
         onSnapshot(
-          query(invCol('variants'), where('ownerId', '==', uid), limit(400)),
+          query(invCol('variants'), limit(400)),
           (snap) => {
             setCloudVariants(snap.docs.map((d) => d.data() as InvVariant));
             markSynced();
@@ -507,7 +512,7 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
 
       unsubs.push(
         onSnapshot(
-          query(invCol('branchStock'), where('ownerId', '==', uid), limit(500)),
+          query(invCol('branchStock'), limit(500)),
           (snap) => {
             setCloudBranchStock(snap.docs.map((d) => d.data() as InvBranchStock));
             markSynced();
@@ -518,7 +523,7 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
 
       unsubs.push(
         onSnapshot(
-          query(invCol('saleLinks'), where('ownerId', '==', uid), limit(250)),
+          query(invCol('saleLinks'), limit(250)),
           (snap) => {
             setCloudSaleLinks(snap.docs.map((d) => d.data() as InvSaleLink));
             markSynced();
@@ -533,7 +538,7 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
 
       const loadBranchesOnce = async () => {
         if (cancelled || quotaPausedRef.current) return;
-        const q = query(invCol('branches'), where('ownerId', '==', uid), limit(50));
+        const q = query(invCol('branches'), limit(50));
         try {
           const snap = useSecondaryCacheOnly ? await getDocsFromCache(q) : await getDocs(q);
           if (cancelled) return;
@@ -574,7 +579,7 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
 
       const loadCategoriesOnce = async () => {
         if (cancelled || quotaPausedRef.current) return;
-        const q = query(invCol('categories'), where('ownerId', '==', uid), limit(100));
+        const q = query(invCol('categories'), limit(100));
         try {
           const snap = useSecondaryCacheOnly ? await getDocsFromCache(q) : await getDocs(q);
           if (cancelled) return;
@@ -617,7 +622,7 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
 
       const loadImagesOnce = async () => {
         if (cancelled || quotaPausedRef.current) return;
-        const q = query(invCol('images'), where('ownerId', '==', uid), limit(80));
+        const q = query(invCol('images'), limit(80));
         try {
           const snap = useSecondaryCacheOnly ? await getDocsFromCache(q) : await getDocs(q);
           if (!cancelled && (!snap.empty || !useSecondaryCacheOnly)) {
@@ -685,7 +690,7 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
       setter: (rows: T[]) => void
     ) => {
       if (cancelled || quotaPausedRef.current) return;
-      const orderedQ = query(invCol(colName), where('ownerId', '==', uid), orderBy(orderField, 'desc'), limit(maxRows));
+      const orderedQ = query(invCol(colName), orderBy(orderField, 'desc'), limit(maxRows));
       if (useCacheOnly) {
         try {
           const cachedSnap = await getDocsFromCache(orderedQ);
@@ -702,7 +707,7 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
         if (!cancelled) setter(snap.docs.map((d) => d.data() as T));
       } catch {
         try {
-          const fallbackSnap = await getDocs(query(invCol(colName), where('ownerId', '==', uid), limit(maxRows)));
+          const fallbackSnap = await getDocs(query(invCol(colName), limit(maxRows)));
           if (!cancelled) {
             const items = fallbackSnap.docs.map((d) => d.data() as T);
             items.sort((a, b) => ((b[orderField] as number) || 0) - ((a[orderField] as number) || 0));
@@ -730,7 +735,7 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
   useEffect(() => {
     if (!isCloudActive || !userUid || !activeCountSessionId || quotaPausedRef.current || isFirestoreQuotaCooldownActive()) return;
     const unsub = onSnapshot(
-      query(invCountItemsCol(activeCountSessionId), where('ownerId', '==', userUid), limit(500)),
+      query(invCountItemsCol(activeCountSessionId), limit(500)),
       (snap) => {
         const rows = snap.docs.map((d) => d.data() as InvCountItem);
         setCloudCountItems((prev) => ({ ...prev, [activeCountSessionId]: rows }));
@@ -3276,7 +3281,7 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
           return;
         }
         try {
-          await saveInvSettingsInFirestore(next, invSettingsExistOnServerRef.current);
+          await saveInvSettingsInFirestore(next, invSettingsExistOnServerRef.current, 'mido_shop_shared');
           invSettingsExistOnServerRef.current = true;
           setLastSyncedAtMs(Date.now());
           setSyncError(null);

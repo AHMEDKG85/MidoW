@@ -788,14 +788,83 @@ function resolveDefaultStoreFirebaseProjectId(): string {
   return 'mythic-math-hlvvl';
 }
 
+function resolveDefaultStoreFirestoreDatabaseId(): string {
+  try {
+    const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+    if (fs.existsSync(configPath)) {
+      const raw = JSON.parse(fs.readFileSync(configPath, 'utf8')) as {
+        firestoreDatabaseId?: unknown;
+      };
+      if (typeof raw?.firestoreDatabaseId === 'string' && raw.firestoreDatabaseId.trim()) {
+        return raw.firestoreDatabaseId.trim();
+      }
+    }
+  } catch {
+    // ignore fs read errors and fall back to configured database id
+  }
+  return 'mido-optics-db2';
+}
+
 const DEFAULT_STORE_FIREBASE_PROJECT_ID = resolveDefaultStoreFirebaseProjectId();
+const DEFAULT_STORE_FIRESTORE_DATABASE_ID = resolveDefaultStoreFirestoreDatabaseId();
 const DEFAULT_SYNC_ADMIN_EMAILS = [
-  'a3972098@gmail.com',
-  'ah429034@gmail.com',
   'ahmeddres66@gmail.com',
-  'm43688481@gmail.com',
-  'm64152228@gmail.com',
+  'ah429034@gmail.com',
 ];
+const allowedAccountLookupCache = new Map<string, { allowed: boolean; expiresAtMs: number }>();
+
+async function checkEmailInFirestoreAllowedAccounts(params: {
+  email: string;
+  rawIdToken: string;
+  projectId: string;
+  databaseId: string;
+}): Promise<boolean> {
+  const email = params.email.trim().toLowerCase();
+  const cacheKey = `${params.projectId}:${params.databaseId}:${email}`;
+  const cached = allowedAccountLookupCache.get(cacheKey);
+  if (cached && cached.expiresAtMs > Date.now()) {
+    return cached.allowed;
+  }
+
+  const emailHash = crypto.createHash('sha256').update(email, 'utf8').digest('hex');
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    params.projectId
+  )}/databases/${encodeURIComponent(params.databaseId)}/documents/allowedAccounts/${emailHash}`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const resp = await fetch(url, {
+      headers: { Authorization: `Bearer ${params.rawIdToken}` },
+      signal: controller.signal,
+    });
+    if (!resp.ok) {
+      allowedAccountLookupCache.set(cacheKey, {
+        allowed: false,
+        expiresAtMs: Date.now() + 30_000,
+      });
+      return false;
+    }
+    const payload = (await resp.json()) as {
+      fields?: {
+        email?: { stringValue?: string };
+        enabled?: { booleanValue?: boolean };
+      };
+    };
+    const docEmail = String(payload.fields?.email?.stringValue || '').trim().toLowerCase();
+    const enabled = payload.fields?.enabled?.booleanValue === true;
+    const allowed = docEmail === email && enabled;
+    allowedAccountLookupCache.set(cacheKey, {
+      allowed,
+      expiresAtMs: Date.now() + 60_000,
+    });
+    return allowed;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 let cachedFirebaseCerts: Record<string, string> = {};
 let cachedFirebaseCertsExpireAt = 0;
@@ -890,7 +959,21 @@ export async function verifyStoreFirebaseIdToken(
           configuredAdminEmails.length > 0 ? configuredAdminEmails : DEFAULT_SYNC_ADMIN_EMAILS
         );
       if (!allowedSet.has(email)) {
-        return { valid: false };
+        if (options?.allowedEmails || configuredAdminEmails.length > 0) {
+          return { valid: false };
+        }
+        const databaseId =
+          String(process.env.STORE_FIRESTORE_DATABASE_ID || '').trim() ||
+          DEFAULT_STORE_FIRESTORE_DATABASE_ID;
+        const dynamicallyAllowed = await checkEmailInFirestoreAllowedAccounts({
+          email,
+          rawIdToken: rawToken,
+          projectId: expectedProjectId,
+          databaseId,
+        });
+        if (!dynamicallyAllowed) {
+          return { valid: false };
+        }
       }
     }
 

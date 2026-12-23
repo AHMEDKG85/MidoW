@@ -1979,15 +1979,14 @@ export async function updateModelInFirestore(params: {
         if (newSkuSnap.exists()) {
           throw new Error(`SKU موجود بالفعل: ${nextSku}`);
         }
-        oldSkuExistsOwned =
-          oldSkuSnap.exists() && oldSkuSnap.data()?.ownerId === ownerId;
+        oldSkuExistsOwned = oldSkuSnap.exists();
       }
 
       const variantSnaps = await Promise.all(
         modelVariants.map((v) => tx.get(invDoc('variants', v.id)))
       );
       const verifiedVariantRefs = variantSnaps
-        .filter((snap) => snap.exists() && snap.data()?.ownerId === ownerId)
+        .filter((snap) => snap.exists())
         .map((snap) => snap.ref);
 
       // Phase 2: ALL writes
@@ -2091,9 +2090,11 @@ export async function saveBackupMetadataInFirestore(record: InvBackupRecord): Pr
 
 export async function saveInvSettingsInFirestore(
   settings: InvSettings,
-  existsOnServer?: boolean | null
+  existsOnServer?: boolean | null,
+  settingsDocId?: string
 ): Promise<void> {
-  const ref = invDoc('settings', settings.ownerId);
+  const effectiveDocId = settingsDocId || settings.ownerId;
+  const ref = invDoc('settings', effectiveDocId);
   const normalized = normalizeInvSettings(settings, settings);
   const updatePayload = {
     defaultLowStockThreshold: normalized.defaultLowStockThreshold,
@@ -2105,7 +2106,7 @@ export async function saveInvSettingsInFirestore(
     updatedAt: serverTimestamp(),
   };
   const createPayload = {
-    ownerId: settings.ownerId,
+    ownerId: effectiveDocId,
     ...updatePayload,
     createdAt: serverTimestamp(),
   };

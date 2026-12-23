@@ -1605,6 +1605,20 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "auditId", "sheetId", "sheetName", "status", "counts", "variancesCount", "appliedToStock", "startedAtMs", "createdAt", "updatedAt"]
+    },
+    "AllowedAccount": {
+      "title": "AllowedAccount",
+      "description": "Owner-managed Google email allowlist entry keyed by lowercase SHA-256 hex digest of the normalized email.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email", "minLength": 5, "maxLength": 120, "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$" },
+        "label": { "type": "string", "maxLength": 60 },
+        "enabled": { "type": "boolean" },
+        "addedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "label", "enabled", "addedByUid", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -1737,6 +1751,10 @@
     "/inv_backups/{backupId}": {
       "schema": { "$ref": "#/entities/InvBackup" },
       "description": "Inventory backup metadata and recovery snapshots."
+    },
+    "/allowedAccounts/{hashId}": {
+      "schema": { "$ref": "#/entities/AllowedAccount" },
+      "description": "Owner-managed allowlist of Google accounts permitted to sign in to the app (keyed by SHA-256 hex of lowercased email; non-owners can only read their own hash doc)."
     },
     "/admins/{userId}": {
       "schema": { "$ref": "#/entities/AdminUser" },

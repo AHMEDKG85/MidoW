@@ -68,11 +68,8 @@ const STOREFRONT_CATALOG_FILE = path.resolve(DATA_DIR, 'storefront-catalog.json'
 const STOREFRONT_PROJECT_ID = 'gen-lang-client-0748882445';
 const STOREFRONT_DATABASE_ID = 'ai-studio-midooptics-b2b8b67a-82b2-4742-970e-5fe3b0f6abca';
 const STOREFRONT_PRIMARY_ADMIN_EMAILS = new Set([
-  'a3972098@gmail.com',
-  'ah429034@gmail.com',
   'ahmeddres66@gmail.com',
-  'm43688481@gmail.com',
-  'm64152228@gmail.com',
+  'ah429034@gmail.com',
 ]);
 const STOREFRONT_ALLOWED_HOSTS = new Set([
   'mido-web-site.vercel.app',
@@ -329,22 +326,11 @@ async function verifyStorefrontAdminToken(rawToken: string): Promise<boolean> {
 
     const uid = claims.sub;
     const email = claims.email.trim().toLowerCase();
+    if (!STOREFRONT_PRIMARY_ADMIN_EMAILS.has(email)) {
+      return false;
+    }
     const cachedUntil = verifiedStorefrontAdmins.get(uid) || 0;
     if (cachedUntil > Date.now()) return true;
-    if (STOREFRONT_PRIMARY_ADMIN_EMAILS.has(email)) {
-      verifiedStorefrontAdmins.set(uid, Date.now() + 5 * 60 * 1000);
-      return true;
-    }
-
-    const adminUrl = `https://firestore.googleapis.com/v1/projects/${STOREFRONT_PROJECT_ID}/databases/${STOREFRONT_DATABASE_ID}/documents/admins/${encodeURIComponent(uid)}`;
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 5000);
-    const adminDoc = await fetch(adminUrl, {
-      headers: { Authorization: `Bearer ${rawToken}` },
-      signal: controller.signal,
-    });
-    clearTimeout(timeout);
-    if (!adminDoc.ok) return false;
     verifiedStorefrontAdmins.set(uid, Date.now() + 5 * 60 * 1000);
     return true;
   } catch {

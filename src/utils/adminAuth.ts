@@ -1,16 +1,18 @@
 import type { AppPage, NavPage } from '../types/optics';
 
+export const OWNER_ADMIN_EMAIL = 'ahmeddres66@gmail.com';
+export const SYNCED_CO_ADMIN_EMAIL = 'ah429034@gmail.com';
+
 export const AUTHORIZED_SHOP_ADMIN_EMAILS = [
-  'a3972098@gmail.com',
-  'ah429034@gmail.com',
-  'ahmeddres66@gmail.com',
-  'm43688481@gmail.com',
-  'm64152228@gmail.com',
+  OWNER_ADMIN_EMAIL,
+  SYNCED_CO_ADMIN_EMAIL,
 ] as const;
 
-const AUTHORIZED_EMAIL_SET = new Set<string>(AUTHORIZED_SHOP_ADMIN_EMAILS);
+const PREAUTHORIZED_EMAIL_SET = new Set<string>(AUTHORIZED_SHOP_ADMIN_EMAILS);
+const runtimeAllowedEmailSet = new Set<string>();
 
 const PUBLIC_TRACK_TOKEN_REGEX = /^[a-zA-Z0-9_-]{8,32}$/;
+const BASIC_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const ADMIN_NAV_PAGES = new Set<NavPage>([
   'customers',
@@ -31,11 +33,56 @@ export interface AdminUserLike {
   emailVerified?: boolean | null;
 }
 
-export function isAuthorizedAdminEmail(email: string | null | undefined): boolean {
-  if (typeof email !== 'string') return false;
-  const normalized = email.trim().toLowerCase();
+export function normalizeAllowedEmail(email: string | null | undefined): string {
+  if (typeof email !== 'string') return '';
+  return email.trim().toLowerCase();
+}
+
+export function isValidAllowedEmail(email: string | null | undefined): boolean {
+  const normalized = normalizeAllowedEmail(email);
+  return normalized.length >= 5 && normalized.length <= 120 && BASIC_EMAIL_REGEX.test(normalized);
+}
+
+export function isOwnerAdminEmail(email: string | null | undefined): boolean {
+  const normalized = normalizeAllowedEmail(email);
   if (!normalized) return false;
-  return AUTHORIZED_EMAIL_SET.has(normalized);
+  return normalized === OWNER_ADMIN_EMAIL;
+}
+
+export function isOwnerAdminUser(user: AdminUserLike | null | undefined): boolean {
+  if (!user) return false;
+  if (user.emailVerified !== true) return false;
+  return isOwnerAdminEmail(user.email);
+}
+
+export function isPreauthorizedAdminEmail(email: string | null | undefined): boolean {
+  const normalized = normalizeAllowedEmail(email);
+  if (!normalized) return false;
+  return PREAUTHORIZED_EMAIL_SET.has(normalized);
+}
+
+export function setRuntimeAllowedAdminEmail(
+  email: string | null | undefined,
+  allowed: boolean
+): void {
+  const normalized = normalizeAllowedEmail(email);
+  if (!normalized) return;
+  if (PREAUTHORIZED_EMAIL_SET.has(normalized)) return;
+  if (allowed) {
+    runtimeAllowedEmailSet.add(normalized);
+  } else {
+    runtimeAllowedEmailSet.delete(normalized);
+  }
+}
+
+export function clearRuntimeAllowedAdminEmails(): void {
+  runtimeAllowedEmailSet.clear();
+}
+
+export function isAuthorizedAdminEmail(email: string | null | undefined): boolean {
+  const normalized = normalizeAllowedEmail(email);
+  if (!normalized) return false;
+  return PREAUTHORIZED_EMAIL_SET.has(normalized) || runtimeAllowedEmailSet.has(normalized);
 }
 
 export function isAuthorizedAdminUser(user: AdminUserLike | null | undefined): boolean {

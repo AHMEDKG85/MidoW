@@ -99,7 +99,8 @@ import {
   RepairRecord,
 } from './types/optics';
 import { resolveInvoiceProfileId } from './utils/family';
-import { isAuthorizedAdminUser, parseOperationsRoute } from './utils/adminAuth';
+import { useAuthorizedAdminStatus } from './lib/allowedAccounts';
+import { parseOperationsRoute } from './utils/adminAuth';
 import { isEditorPreviewHost } from './utils/appRoutes';
 import { validateInvoiceStockForCompletion } from './utils/invoiceCompletion';
 import {
@@ -2343,12 +2344,14 @@ export function OperationsApp() {
     }
   };
 
-  const isAuthorizedAdmin = isAuthorizedAdminUser(authUser);
+  const adminStatus = useAuthorizedAdminStatus(authUser);
+  const isAuthorizedAdmin = adminStatus.allowed;
+  const authCheckPending = !authReady || adminStatus.checking;
 
   // Strict Public Customer/Repair Tracking Isolation:
   // If not signed in as an authorized shop admin, NEVER mount MidoOpticsApp, admin stores, or admin navigation.
   if (route.isPublicTrack) {
-    if (authReady && isAuthorizedAdmin) {
+    if (!authCheckPending && isAuthorizedAdmin) {
       return <MidoOpticsApp theme={theme} onToggleTheme={toggleTheme} />;
     }
     return (
@@ -2361,7 +2364,7 @@ export function OperationsApp() {
   }
 
   // Admin routes (#customers, #inventory, #orders, #settings, etc.) require verified shop admin login
-  if (!authReady) {
+  if (authCheckPending) {
     return (
       <div className="min-h-screen flex items-center justify-center p-4 bg-[#f3f9fd] dark:bg-[#0d1722] text-[#1d2733] dark:text-[#eef3f8]">
         <div className="w-full max-w-sm rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#15232f] p-6 text-center space-y-3 shadow-sm">
