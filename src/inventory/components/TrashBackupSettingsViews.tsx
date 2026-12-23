@@ -674,6 +674,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             }}
             className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-xs cursor-pointer"
           >
+            <option value="thermal_40x26">40 × 26 mm (MIDO Luxury QR)</option>
             <option value="thermal_40x60">40 × 60 mm (4×6 سم)</option>
             <option value="thermal_50x30">50 × 30 mm</option>
             <option value="thermal_40x20">40 × 20 mm</option>

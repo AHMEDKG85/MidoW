@@ -796,7 +796,7 @@ export function shouldUseFastLiteModel(
 }
 
 export function resolveTaskThinkingLevel(
-  model: AllowedChatModel,
+  model: string,
   latestUserText: string,
   options: { speedMode?: 'fast' | 'balanced'; shouldSearch?: boolean; attachmentsCount?: number } = {},
 ): 'minimal' | 'low' | 'medium' {
@@ -1425,7 +1425,7 @@ export async function runAssistant(
 
   let emittedAnyStreamDelta = false;
 
-  const createInteraction = async (model: AllowedChatModel, attempt: InteractionAttempt) => {
+  const createInteraction = async (model: string, attempt: InteractionAttempt) => {
     const instructionText = attempt.useStructuredJson
       ? useStrictSchema
         ? systemInstruction
@@ -1523,7 +1523,7 @@ export async function runAssistant(
 
   const useCapabilityCache = !deps?.aiClient;
 
-  const callModel = async (model: AllowedChatModel) => {
+  const callModel = async (model: string) => {
     // Progressive degradation ladder: start with preferred search/structured mode,
     // and on any format/400/config/empty response cleanly step down without ever looping back.
     const hints = useCapabilityCache ? modelConfigHints.get(model) : undefined;
@@ -1549,8 +1549,8 @@ export async function runAssistant(
       {
         useStructuredJson: false,
         useSearchTool: false,
-        includeGenerationConfig: true,
-        includeStoreFalse: true,
+        includeGenerationConfig: !hints?.genConfigRejected,
+        includeStoreFalse: !hints?.genConfigRejected,
         allowStreaming: Boolean(deps?.onTextDelta),
       },
       {
@@ -1582,6 +1582,12 @@ export async function runAssistant(
 
     let lastRes: Awaited<ReturnType<typeof createInteraction>> | null = null;
     let lastErr: unknown = null;
+    const pendingRejectedHints: {
+      structuredRejected?: boolean;
+      searchRejected?: boolean;
+      genConfigRejected?: boolean;
+      systemInstructionRejected?: boolean;
+    } = {};
 
     for (let idx = 0; idx < attempts.length; idx++) {
       const att = attempts[idx];
@@ -1589,6 +1595,14 @@ export async function runAssistant(
         const res = await createInteraction(model, att);
         lastRes = res;
         if (extractInteractionOutputText(res)) {
+          // Only cache rejected capability hints once a simpler attempt actually succeeds,
+          // so unrelated 400 errors (region/size/account) never permanently cripple the model.
+          if (useCapabilityCache && Object.keys(pendingRejectedHints).length > 0) {
+            modelConfigHints.set(model, {
+              ...(modelConfigHints.get(model) || {}),
+              ...pendingRejectedHints,
+            });
+          }
           return res;
         }
         recordAiEvent('warn', 'core', `Model ${model} attempt #${idx + 1} returned empty text.`);
@@ -1598,17 +1612,13 @@ export async function runAssistant(
         if (emittedAnyStreamDelta || isInvalidKeyError(info) || !isFormatOrConfigRecoverableError(info)) {
           throw err;
         }
-        if (useCapabilityCache) {
-          const nextHints = { ...(modelConfigHints.get(model) || {}) };
-          if (att.useStructuredJson) nextHints.structuredRejected = true;
-          if (att.useSearchTool) nextHints.searchRejected = true;
-          if (!att.useStructuredJson && !att.useSearchTool && att.includeGenerationConfig) {
-            nextHints.genConfigRejected = true;
-          }
-          if (!att.includeGenerationConfig && !att.mergeSystemIntoInput) {
-            nextHints.systemInstructionRejected = true;
-          }
-          modelConfigHints.set(model, nextHints);
+        if (att.useStructuredJson) pendingRejectedHints.structuredRejected = true;
+        if (att.useSearchTool) pendingRejectedHints.searchRejected = true;
+        if (!att.useStructuredJson && !att.useSearchTool && att.includeGenerationConfig) {
+          pendingRejectedHints.genConfigRejected = true;
+        }
+        if (!att.includeGenerationConfig && !att.mergeSystemIntoInput) {
+          pendingRejectedHints.systemInstructionRejected = true;
         }
         recordAiEvent(
           'warn',
@@ -1622,8 +1632,9 @@ export async function runAssistant(
     throw lastErr instanceof Error ? lastErr : new Error(String(lastErr || 'Model interaction failed'));
   };
 
-  const baseQueue: AllowedChatModel[] =
-    primaryModel === secondaryModel ? [primaryModel] : [primaryModel, secondaryModel];
+  const baseQueue: string[] = Array.from(
+    new Set([primaryModel, secondaryModel, 'gemini-helium']),
+  );
   const now = Date.now();
   const activeQueue = baseQueue.filter((m) => (modelCooldownUntil.get(m) ?? 0) <= now);
   const modelQueue = activeQueue.length > 0 ? activeQueue : baseQueue;
@@ -1674,9 +1685,15 @@ export async function runAssistant(
       recordAiEvent('error', 'core', `Model ${model} error: ${info.combined}`);
 
       if (isInvalidKeyError(info)) break;
+      if (/location is not supported|FAILED_PRECONDITION.*location/i.test(info.combined)) break;
 
       if (info.statusCode === 429 || /429|quota|RESOURCE_EXHAUSTED|Rate limit/i.test(info.combined)) {
         modelCooldownUntil.set(model, Date.now() + 2 * 60_000);
+      }
+
+      const nextModel = modelQueue[i + 1];
+      if (nextModel === 'gemini-helium' && isTimeoutError(info)) {
+        break;
       }
 
       const hasNextModel = i < modelQueue.length - 1;
@@ -1741,9 +1758,16 @@ export async function runAssistant(
     /503|UNAVAILABLE|high demand|overloaded/i.test(lastErrorInfo.combined);
   const timedOut = isTimeoutError(lastErrorInfo);
   const invalidKey = isInvalidKeyError(lastErrorInfo);
+  const regionUnsupported = /location is not supported|FAILED_PRECONDITION.*location/i.test(
+    lastErrorInfo.combined,
+  );
+  const billingRequired = /billing|paid tier|free tier.*not supported/i.test(lastErrorInfo.combined);
+  const contextTooLarge = /token count|exceeds.*maximum|context length|payload size|too large/i.test(
+    lastErrorInfo.combined,
+  );
   const notFound =
     lastErrorInfo.statusCode === 404 ||
-    /404|NOT_FOUND|not found for API version/i.test(lastErrorInfo.combined);
+    /404|NOT_FOUND|not found for API version|model.*not supported/i.test(lastErrorInfo.combined);
   const badRequest =
     lastErrorInfo.statusCode === 400 || /400|INVALID_ARGUMENT/i.test(lastErrorInfo.combined);
   const networkError = /fetch failed|ENOTFOUND|ECONNREFUSED|ECONNRESET|socket hang up/i.test(
@@ -1761,13 +1785,19 @@ export async function runAssistant(
             ? 'الرد استغرق وقتاً أطول من المعتاد، اضغط إعادة المحاولة.'
             : invalidKey
               ? 'مفتاح المساعد غير صالح أو لا يملك الصلاحية المطلوبة.'
-              : notFound
-                ? 'نموذج المساعد المحدد غير متاح حالياً على الخادم، جرّب تبديل النموذج أو المحاولة تاني.'
-                : badRequest
-                  ? 'تعذر معالجة صيغة الطلب الحالية، جرّب إعادة صياغة سؤالك أو فتح محادثة جديدة.'
-                  : networkError
-                    ? 'تعذر الاتصال بخدمة المساعد عبر الشبكة حالياً، جرّب تاني.'
-                    : 'تعذر الوصول للمساعد حالياً، جرّب تاني.',
+              : regionUnsupported
+                ? 'منطقة الخادم الحالية غير مدعومة لاستدعاء هذا النموذج، جرّب تبديل مزوّد أو منطقة الاستضافة.'
+                : billingRequired
+                  ? 'النموذج المحدد يتطلب تفعيل الفوترة على مفتاح الخادم أو اختيار النموذج السريع.'
+                  : contextTooLarge
+                    ? 'حجم المحادثة الحالية كبير جداً، افتح محادثة جديدة وأعد الإرسال.'
+                    : notFound
+                      ? 'نموذج المساعد المحدد غير متاح حالياً على الخادم، جرّب تبديل النموذج أو المحاولة تاني.'
+                      : badRequest
+                        ? 'تعذر معالجة صيغة الطلب الحالية، جرّب إعادة صياغة سؤالك أو فتح محادثة جديدة.'
+                        : networkError
+                          ? 'تعذر الاتصال بخدمة المساعد عبر الشبكة حالياً، جرّب تاني.'
+                          : 'تعذر الوصول للمساعد حالياً، جرّب تاني.',
     },
   };
 }

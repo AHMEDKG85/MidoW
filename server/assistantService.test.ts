@@ -1340,6 +1340,73 @@ test('assistant: synthesizeAssistantSpeechStream ينتقل تلقائياً إ�
   assert.deepEqual(events[1], { type: 'done' });
 });
 
+test('assistant: ينتقل تلقائياً إلى gemini-helium إذا أعاد النموذجان الأساسي والبديل خطأ 400', async () => {
+  const modelsTried = new Set<string>();
+  const fakeAiClient = {
+    interactions: {
+      create: async (params: Record<string, unknown>) => {
+        const model = String(params.model || '');
+        modelsTried.add(model);
+        if (model !== 'gemini-helium') {
+          const err = new Error('INVALID_ARGUMENT: model rejected') as Error & { statusCode?: number };
+          err.statusCode = 400;
+          throw err;
+        }
+        return {
+          status: 'completed',
+          output_text: JSON.stringify({
+            reply: 'أهلاً بك يا فندم، كله جاهز للمساعدة!',
+            whatsappDrafts: [],
+            suggestedActions: [],
+          }),
+        };
+      },
+    },
+  };
+
+  const res = await runAssistant(
+    {
+      messages: [{ role: 'user', text: 'ازيك' }],
+      allowWebSearch: false,
+    },
+    'helium-fallback-user',
+    { aiClient: fakeAiClient },
+  );
+
+  assert.equal(res.status, 200);
+  assert.equal(res.json.ok, true);
+  assert.equal(res.json.modelUsed, 'gemini-helium');
+  assert.equal(res.json.reply, 'أهلاً بك يا فندم، كله جاهز للمساعدة!');
+  assert.ok(modelsTried.has('gemini-helium'));
+});
+
+test('assistant: يوضح سبب خطأ المنطقة الجغرافية (FAILED_PRECONDITION) بدلاً من رسالة صيغة الطلب العامة', async () => {
+  const fakeAiClient = {
+    interactions: {
+      create: async () => {
+        const err = new Error('FAILED_PRECONDITION: User location is not supported for the API use.') as Error & {
+          statusCode?: number;
+        };
+        err.statusCode = 400;
+        throw err;
+      },
+    },
+  };
+
+  const res = await runAssistant(
+    {
+      messages: [{ role: 'user', text: 'حليلي سوق مصر' }],
+      allowWebSearch: false,
+    },
+    'region-error-user',
+    { aiClient: fakeAiClient },
+  );
+
+  assert.equal(res.status, 400);
+  assert.equal(res.json.ok, false);
+  assert.match(String(res.json.error || ''), /منطقة الخادم/);
+});
+
 
 
 

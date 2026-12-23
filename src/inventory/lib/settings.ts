@@ -2,6 +2,7 @@ import { DEFAULT_INV_SETTINGS, DEFAULT_MAIN_BRANCH_ID, InvLabelPreset, InvLangua
 import { getLabelPresetDimensions } from './labelPdf';
 
 const VALID_PRESETS: ReadonlySet<InvLabelPreset> = new Set([
+  'thermal_40x26',
   'thermal_40x60',
   'thermal_50x30',
   'thermal_40x20',
@@ -63,6 +64,7 @@ export function resolvePresetAfterDimensionChange(
   heightMm: number
 ): InvLabelPreset {
   if (currentPreset === 'a4_grid') return 'a4_grid';
+  if (widthMm === 40 && heightMm === 26) return 'thermal_40x26';
   if (widthMm === 40 && heightMm === 60) return 'thermal_40x60';
   if (widthMm === 50 && heightMm === 30) return 'thermal_50x30';
   if (widthMm === 40 && heightMm === 20) return 'thermal_40x20';

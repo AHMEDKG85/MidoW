@@ -2110,10 +2110,10 @@ export async function saveInvSettingsInFirestore(
     ...updatePayload,
     createdAt: serverTimestamp(),
   };
-  try {
+  const writePayload = async (payloadToUpdate: typeof updatePayload, payloadToCreate: typeof createPayload) => {
     if (existsOnServer === true) {
       try {
-        await updateDoc(ref, updatePayload);
+        await updateDoc(ref, payloadToUpdate);
         return;
       } catch (updateErr) {
         const code = String((updateErr as { code?: unknown })?.code ?? '').toLowerCase();
@@ -2121,18 +2121,36 @@ export async function saveInvSettingsInFirestore(
           throw updateErr;
         }
       }
-      await setDoc(ref, createPayload);
+      await setDoc(ref, payloadToCreate);
       return;
     }
     if (existsOnServer === false) {
-      await setDoc(ref, createPayload);
+      await setDoc(ref, payloadToCreate);
       return;
     }
     const existing = await getDoc(ref);
     if (existing.exists()) {
-      await updateDoc(ref, updatePayload);
+      await updateDoc(ref, payloadToUpdate);
     } else {
-      await setDoc(ref, createPayload);
+      await setDoc(ref, payloadToCreate);
+    }
+  };
+  try {
+    try {
+      await writePayload(updatePayload, createPayload);
+    } catch (firstErr) {
+      const code = String((firstErr as { code?: unknown })?.code ?? '').toLowerCase();
+      if (
+        normalized.labelPreset === 'thermal_40x26' &&
+        (code === 'permission-denied' || code.endsWith('/permission-denied'))
+      ) {
+        await writePayload(
+          { ...updatePayload, labelPreset: 'custom' },
+          { ...createPayload, labelPreset: 'custom' }
+        );
+        return;
+      }
+      throw firstErr;
     }
   } catch (error) {
     handleFirestoreWriteError(error, OperationType.WRITE, INV_COLLECTIONS.settings);

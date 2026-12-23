@@ -45,10 +45,21 @@ import {
 } from './lib/barcode';
 import { applyCountScan, summarizeCountItems } from './lib/counting';
 import {
+  buildBarcodeLabelsPdf,
   computeA4GridLayout,
   computeQrLabelLayout,
+  DEFAULT_QR_LABEL_CONFIG,
   expandPrintableLabels,
+  formatLabelPriceParts,
+  formatLabelProductName,
   getLabelPresetDimensions,
+  getMaxDrawableLabelQrMm,
+  getQrLabelTheme,
+  normalizeQrLabelConfig,
+  QR_LABEL_SIZE_PRESETS,
+  QR_LABEL_THEME_LIST,
+  resolveLabelQrPayload,
+  splitProductNameLines,
   variantsToPrintableLabels,
 } from './lib/labelPdf';
 import { validateExcelImportRows } from './lib/excel';
@@ -1480,6 +1491,149 @@ test('Inventory settings helpers preserve threshold=0, sync label presets with d
   assert.equal(a4Clamped.language, 'ar');
 });
 
+test('MIDO OPTICS 40x26 mm Minimal Luxury QR label geometry, dynamic text helpers, A4 grid, and PDF sizes', () => {
+  assert.deepEqual(getLabelPresetDimensions('thermal_40x26'), { widthMm: 40, heightMm: 26 });
+  assert.equal(resolvePresetAfterDimensionChange('custom', 40, 26), 'thermal_40x26');
+  assert.equal(resolvePresetAfterDimensionChange('thermal_40x26', 40, 26), 'thermal_40x26');
+  assert.equal(resolvePresetAfterDimensionChange('thermal_40x26', 50, 30), 'thermal_50x30');
 
+  const normalizedLuxury = normalizeInvSettings({
+    labelPreset: 'thermal_40x26',
+    labelWidthMm: 99,
+    labelHeightMm: 99,
+    language: 'ar',
+  });
+  assert.equal(normalizedLuxury.labelPreset, 'thermal_40x26');
+  assert.equal(normalizedLuxury.labelWidthMm, 40);
+  assert.equal(normalizedLuxury.labelHeightMm, 26);
 
+  // At 24 px/mm: 40x26 mm = 960x624 px, 20x20 mm QR = 480x480 px
+  const exact = computeQrLabelLayout(960, 624, { widthMm: 40, heightMm: 26 });
+  assert.equal(exact.isExact40x26, true);
+  assert.equal(exact.isPortrait, false);
+  assert.equal(exact.qrSize, 480);
+  assert.equal(exact.qrX, 48); // 2.0 mm
+  assert.equal(exact.qrY, 72); // 3.0 mm (vertically centered)
+  assert.ok((exact.dividerX ?? 0) > exact.qrX + exact.qrSize);
+  assert.ok(exact.textX > (exact.dividerX ?? 0));
+  assert.ok(exact.brandY < exact.priceY);
+  assert.ok(exact.priceY < (exact.footerRuleY ?? 0));
+  assert.ok((exact.footerRuleY ?? 0) < (exact.footerY ?? 0));
 
+  // Dynamic text & price helpers
+  assert.equal(
+    formatLabelProductName({ brand: 'MIDO', colorName: 'BLACK', modelName: 'F205', sku: 'F-205' }),
+    'MIDO BLACK'
+  );
+  assert.equal(
+    formatLabelProductName({ brand: 'MIDO BLACK', colorName: 'Black', modelName: 'F205', sku: 'F-205' }),
+    'MIDO BLACK'
+  );
+  assert.equal(
+    formatLabelProductName({ brand: '', colorName: '', modelName: 'MIDO CLASSIC', sku: 'MC-1' }),
+    'MIDO CLASSIC'
+  );
+  assert.equal(resolveLabelQrPayload({ barcode: 'MO00001234', sku: 'MC-1' }), 'MO00001234');
+  assert.equal(resolveLabelQrPayload({ barcode: '', sku: 'MC-1' }), 'MC-1');
+  assert.deepEqual(formatLabelPriceParts(1200), { amount: '1,200', currency: 'EGP', full: '1,200 EGP' });
+  assert.deepEqual(formatLabelPriceParts(1200.5), { amount: '1,200.50', currency: 'EGP', full: '1,200.50 EGP' });
+  assert.deepEqual(formatLabelPriceParts(undefined), { amount: '', currency: '', full: '' });
+  assert.deepEqual(splitProductNameLines('MIDO', 'BLACK', 'MIDO BLACK', false), ['MIDO BLACK']);
+  assert.deepEqual(splitProductNameLines('MIDO', 'BLACK', 'MIDO BLACK', true), ['MIDO', 'BLACK']);
+
+  // A4 grid packing for 40x26 mm: 4 cols x 9 rows = 36 labels/page
+  const a4 = computeA4GridLayout(40, 40, 26);
+  assert.equal(a4.cols, 4);
+  assert.equal(a4.rows, 9);
+  assert.equal(a4.perPage, 36);
+  assert.equal(a4.pageCount, 2);
+  assert.equal(a4.placements.length, 40);
+  for (const p of a4.placements) {
+    assert.ok(p.xMm >= 0 && p.xMm + p.widthMm <= 210);
+    assert.ok(p.yMm >= 0 && p.yMm + p.heightMm <= 297);
+  }
+  // Verify zero overlap on page 0
+  const page0 = a4.placements.filter((p) => p.pageIndex === 0);
+  for (let i = 0; i < page0.length; i++) {
+    for (let j = i + 1; j < page0.length; j++) {
+      const a = page0[i];
+      const b = page0[j];
+      const separated =
+        a.xMm + a.widthMm <= b.xMm ||
+        b.xMm + b.widthMm <= a.xMm ||
+        a.yMm + a.heightMm <= b.yMm ||
+        b.yMm + b.heightMm <= a.yMm;
+      assert.equal(separated, true);
+    }
+  }
+
+  // Thermal PDF exact 40x26 mm Landscape page size (2 items -> 2 pages)
+  const thermalBuilt = buildBarcodeLabelsPdf({
+    items: [
+      { variantId: 'v1', modelName: 'MIDO', brand: 'MIDO', colorName: 'BLACK', barcode: 'MO00000001', sku: 'M-1', price: 1200, copies: 1 },
+      { variantId: 'v2', modelName: 'MIDO', brand: 'MIDO', colorName: 'GOLD', barcode: 'MO00000002', sku: 'M-2', price: 1350, copies: 1 },
+    ],
+    preset: 'thermal_40x26',
+    labelWidthMm: 40,
+    labelHeightMm: 26,
+    footerStyle: 'wordmark',
+  });
+  assert.equal(thermalBuilt.pageCount, 2);
+  assert.equal(thermalBuilt.labelCount, 2);
+  assert.equal(thermalBuilt.pdf.getNumberOfPages(), 2);
+  assert.ok(Math.abs(thermalBuilt.pdf.internal.pageSize.getWidth() - 40) < 0.1);
+  assert.ok(Math.abs(thermalBuilt.pdf.internal.pageSize.getHeight() - 26) < 0.1);
+  assert.ok(thermalBuilt.pdf.output('arraybuffer').byteLength > 200);
+  assert.equal(thermalBuilt.pdf.output('datauristring').slice(0, 28), 'data:application/pdf;filenam');
+
+  // A4 Grid PDF exact 210x297 mm Portrait (40 items -> 2 pages)
+  const a4Built = buildBarcodeLabelsPdf({
+    items: [
+      { variantId: 'v1', modelName: 'MIDO', brand: 'MIDO', colorName: 'BLACK', barcode: 'MO00000001', sku: 'M-1', price: 1200, copies: 40 },
+    ],
+    preset: 'a4_grid',
+    labelWidthMm: 40,
+    labelHeightMm: 26,
+    footerStyle: 'monogram',
+  });
+  assert.equal(a4Built.pageCount, 2);
+  assert.equal(a4Built.labelCount, 40);
+  assert.equal(a4Built.pdf.getNumberOfPages(), 2);
+  assert.ok(Math.abs(a4Built.pdf.internal.pageSize.getWidth() - 210) < 0.2);
+  assert.ok(Math.abs(a4Built.pdf.internal.pageSize.getHeight() - 297) < 0.2);
+  assert.ok(a4Built.pdf.output('arraybuffer').byteLength > 200);
+
+  // All 5 luxury themes match the eyewear tag style picker and default to minimal_black
+  assert.deepEqual(
+    QR_LABEL_THEME_LIST.map((t) => t.id),
+    ['minimal_black', 'classic_gold', 'modern_navy', 'sky_pearl', 'ivory_editorial']
+  );
+  assert.equal(getQrLabelTheme('classic_gold').borderOuter, '#C9A24B');
+  assert.equal(getQrLabelTheme('unknown_theme').id, 'minimal_black');
+
+  // Custom QR label size presets & normalization
+  assert.deepEqual(
+    QR_LABEL_SIZE_PRESETS.map((p) => `${p.widthMm}x${p.heightMm}`),
+    ['40x26', '50x30', '40x20', '40x60']
+  );
+  assert.equal(getMaxDrawableLabelQrMm(40, 26, 0.9), 23);
+  assert.deepEqual(normalizeQrLabelConfig({ qrSizeMm: 999, borderInsetMm: 12, textScalePct: 50 }), {
+    qrSizeMm: 120,
+    borderInsetMm: 8,
+    textScalePct: 70,
+  });
+  assert.deepEqual(
+    normalizeQrLabelConfig({ qrSizeMm: Number.NaN, borderInsetMm: -2, textScalePct: 0 }),
+    DEFAULT_QR_LABEL_CONFIG
+  );
+
+  const customLayout = computeQrLabelLayout(960, 624, {
+    widthMm: 40,
+    heightMm: 26,
+    qrSizeMm: 16,
+    borderInsetMm: 1.5,
+  });
+  assert.equal(customLayout.qrSize, 384); // 16 * 24 px
+  assert.ok((customLayout.dividerX ?? 0) > customLayout.qrX + customLayout.qrSize);
+  assert.ok(customLayout.textX > (customLayout.dividerX ?? 0));
+});

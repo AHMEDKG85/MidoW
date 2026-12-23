@@ -2,9 +2,306 @@ import { jsPDF } from 'jspdf';
 import { InvLabelPreset, InvVariant } from '../types';
 import { renderQrCodeToCanvas } from './barcode';
 
+export type LabelFooterStyle = 'wordmark' | 'monogram';
+
+export type QrLabelThemeId =
+  | 'minimal_black'
+  | 'classic_gold'
+  | 'modern_navy'
+  | 'sky_pearl'
+  | 'ivory_editorial';
+
+export interface QrLabelThemeSpec {
+  id: QrLabelThemeId;
+  nameAr: string;
+  nameEn: string;
+  descAr: string;
+  descEn: string;
+  swatchPrimary: string;
+  swatchAccent: string;
+  cardBg: string;
+  borderOuter: string;
+  borderInner?: string;
+  dividerColor: string;
+  nameColor: string;
+  priceColor: string;
+  priceBg?: string;
+  priceBorder?: string;
+  priceStyle: 'plain' | 'band' | 'pill';
+  footerColor: string;
+  footerRuleColor: string;
+}
+
+export const QR_LABEL_THEMES: Record<QrLabelThemeId, QrLabelThemeSpec> = {
+  minimal_black: {
+    id: 'minimal_black',
+    nameAr: 'أسود بوتيك',
+    nameEn: 'Minimal Black',
+    descAr: 'أبيض نقي بإطار أسود — مثالي للحراري',
+    descEn: 'Pure black on white — thermal ready',
+    swatchPrimary: '#FFFFFF',
+    swatchAccent: '#000000',
+    cardBg: '#FFFFFF',
+    borderOuter: '#000000',
+    dividerColor: '#000000',
+    nameColor: '#000000',
+    priceColor: '#000000',
+    priceStyle: 'plain',
+    footerColor: '#000000',
+    footerRuleColor: '#000000',
+  },
+  classic_gold: {
+    id: 'classic_gold',
+    nameAr: 'ذهبي كلاسيك',
+    nameEn: 'Classic Gold',
+    descAr: 'أبيض فاخر بإطار ذهبي مزدوج',
+    descEn: 'Crisp white with double gold frame',
+    swatchPrimary: '#FFFFFF',
+    swatchAccent: '#C9A24B',
+    cardBg: '#FFFFFF',
+    borderOuter: '#C9A24B',
+    borderInner: '#E6CD8B',
+    dividerColor: '#E6CD8B',
+    nameColor: '#0F172A',
+    priceColor: '#0F172A',
+    priceBg: '#FBF6EA',
+    priceBorder: '#E6CD8B',
+    priceStyle: 'band',
+    footerColor: '#B88F32',
+    footerRuleColor: '#C9A24B',
+  },
+  modern_navy: {
+    id: 'modern_navy',
+    nameAr: 'كحلي مودرن',
+    nameEn: 'Modern Navy',
+    descAr: 'إطار كحلي ملكي مع شريط سعر كحلي',
+    descEn: 'Royal navy frame with dark price pill',
+    swatchPrimary: '#0F1E33',
+    swatchAccent: '#D4AF5A',
+    cardBg: '#FFFFFF',
+    borderOuter: '#0F1E33',
+    borderInner: '#D4AF5A',
+    dividerColor: '#CBD5E1',
+    nameColor: '#0F1E33',
+    priceColor: '#FFFFFF',
+    priceBg: '#0F1E33',
+    priceBorder: '#0F1E33',
+    priceStyle: 'pill',
+    footerColor: '#0F1E33',
+    footerRuleColor: '#D4AF5A',
+  },
+  sky_pearl: {
+    id: 'sky_pearl',
+    nameAr: 'لبني لؤلؤي',
+    nameEn: 'Sky Pearl',
+    descAr: 'هوية MIDO اللبني النقي مع ذهب ناعم',
+    descEn: 'Signature sky-pearl with subtle gold',
+    swatchPrimary: '#E0F2FE',
+    swatchAccent: '#0284C7',
+    cardBg: '#F0F9FF',
+    borderOuter: '#0EA5E9',
+    borderInner: '#D4AF5A',
+    dividerColor: '#7DD3FC',
+    nameColor: '#0F172A',
+    priceColor: '#0C4A6E',
+    priceBg: '#E0F2FE',
+    priceBorder: '#7DD3FC',
+    priceStyle: 'pill',
+    footerColor: '#0C4A6E',
+    footerRuleColor: '#0284C7',
+  },
+  ivory_editorial: {
+    id: 'ivory_editorial',
+    nameAr: 'عاجي ملكي',
+    nameEn: 'Ivory Editorial',
+    descAr: 'ورق عاجي دافئ مع إطار برونزي ذهبي',
+    descEn: 'Warm ivory paper with bronze gold',
+    swatchPrimary: '#FBF6EA',
+    swatchAccent: '#A67C2E',
+    cardBg: '#FBF6EA',
+    borderOuter: '#A67C2E',
+    borderInner: '#DFC487',
+    dividerColor: '#DFC487',
+    nameColor: '#1E293B',
+    priceColor: '#5C4010',
+    priceBg: '#FFFFFF',
+    priceBorder: '#C9A24B',
+    priceStyle: 'band',
+    footerColor: '#8B651E',
+    footerRuleColor: '#A67C2E',
+  },
+};
+
+export const QR_LABEL_THEME_LIST: QrLabelThemeSpec[] = [
+  QR_LABEL_THEMES.minimal_black,
+  QR_LABEL_THEMES.classic_gold,
+  QR_LABEL_THEMES.modern_navy,
+  QR_LABEL_THEMES.sky_pearl,
+  QR_LABEL_THEMES.ivory_editorial,
+];
+
+const QR_LABEL_THEME_STORAGE_KEY = 'mido_qr_label_theme_v1';
+
+export function getQrLabelTheme(themeId?: QrLabelThemeId | string): QrLabelThemeSpec {
+  if (themeId && Object.prototype.hasOwnProperty.call(QR_LABEL_THEMES, themeId)) {
+    return QR_LABEL_THEMES[themeId as QrLabelThemeId];
+  }
+  return QR_LABEL_THEMES.minimal_black;
+}
+
+export function loadQrLabelThemeId(): QrLabelThemeId {
+  if (typeof window === 'undefined' || !window.localStorage) return 'minimal_black';
+  try {
+    const raw = window.localStorage.getItem(QR_LABEL_THEME_STORAGE_KEY) || '';
+    if (Object.prototype.hasOwnProperty.call(QR_LABEL_THEMES, raw)) {
+      return raw as QrLabelThemeId;
+    }
+  } catch {
+    // ignore storage access issues
+  }
+  return 'minimal_black';
+}
+
+export function saveQrLabelThemeId(themeId: QrLabelThemeId): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(QR_LABEL_THEME_STORAGE_KEY, themeId);
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export interface QrLabelSizePresetSpec {
+  id: 'standard_40x26' | 'thermal_50x30' | 'compact_40x20' | 'portrait_40x60';
+  presetKey: InvLabelPreset;
+  labelAr: string;
+  labelEn: string;
+  widthMm: number;
+  heightMm: number;
+  qrSizeMm: number;
+  borderInsetMm: number;
+}
+
+export const QR_LABEL_SIZE_PRESETS: QrLabelSizePresetSpec[] = [
+  {
+    id: 'standard_40x26',
+    presetKey: 'thermal_40x26',
+    labelAr: 'قياسي (40×26)',
+    labelEn: 'Standard (40×26)',
+    widthMm: 40,
+    heightMm: 26,
+    qrSizeMm: 20,
+    borderInsetMm: 0.9,
+  },
+  {
+    id: 'thermal_50x30',
+    presetKey: 'thermal_50x30',
+    labelAr: 'حراري (50×30)',
+    labelEn: 'Thermal (50×30)',
+    widthMm: 50,
+    heightMm: 30,
+    qrSizeMm: 24,
+    borderInsetMm: 0.95,
+  },
+  {
+    id: 'compact_40x20',
+    presetKey: 'thermal_40x20',
+    labelAr: 'مضغوط (40×20)',
+    labelEn: 'Compact (40×20)',
+    widthMm: 40,
+    heightMm: 20,
+    qrSizeMm: 16.5,
+    borderInsetMm: 0.7,
+  },
+  {
+    id: 'portrait_40x60',
+    presetKey: 'thermal_40x60',
+    labelAr: 'رأسي (40×60)',
+    labelEn: 'Portrait (40×60)',
+    widthMm: 40,
+    heightMm: 60,
+    qrSizeMm: 30,
+    borderInsetMm: 1.2,
+  },
+];
+
+export interface QrLabelCustomConfig {
+  qrSizeMm: number;
+  borderInsetMm: number;
+  textScalePct: number;
+}
+
+export const DEFAULT_QR_LABEL_CONFIG: QrLabelCustomConfig = {
+  qrSizeMm: 20,
+  borderInsetMm: 0.9,
+  textScalePct: 100,
+};
+
+const QR_LABEL_CONFIG_STORAGE_KEY = 'mido_qr_label_config_v1';
+
+export function getMaxDrawableLabelQrMm(
+  widthMm: number,
+  heightMm: number,
+  borderInsetMm = 0.9
+): number {
+  const safeInset = Math.max(0, Math.min(8, borderInsetMm));
+  const isPortrait = heightMm > widthMm;
+  const maxAllowed = isPortrait
+    ? Math.min(widthMm - safeInset * 2 - 2.4, heightMm * 0.56)
+    : Math.min(heightMm - safeInset * 2 - 1.2, widthMm * 0.58);
+  return Math.max(6, Math.round(maxAllowed * 100) / 100);
+}
+
+export function normalizeQrLabelConfig(
+  raw: Partial<QrLabelCustomConfig> | null | undefined
+): QrLabelCustomConfig {
+  const qrSize = Number(raw?.qrSizeMm);
+  const borderInset = Number(raw?.borderInsetMm);
+  const textScale = Number(raw?.textScalePct);
+  return {
+    qrSizeMm:
+      Number.isFinite(qrSize) && qrSize > 0
+        ? Math.round(Math.min(120, Math.max(6, qrSize)) * 100) / 100
+        : DEFAULT_QR_LABEL_CONFIG.qrSizeMm,
+    borderInsetMm:
+      Number.isFinite(borderInset) && borderInset >= 0
+        ? Math.round(Math.min(8, Math.max(0, borderInset)) * 100) / 100
+        : DEFAULT_QR_LABEL_CONFIG.borderInsetMm,
+    textScalePct:
+      Number.isFinite(textScale) && textScale > 0
+        ? Math.round(Math.min(140, Math.max(70, textScale)))
+        : DEFAULT_QR_LABEL_CONFIG.textScalePct,
+  };
+}
+
+export function loadQrLabelConfig(): QrLabelCustomConfig {
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return { ...DEFAULT_QR_LABEL_CONFIG };
+  }
+  try {
+    const raw = window.localStorage.getItem(QR_LABEL_CONFIG_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_QR_LABEL_CONFIG };
+    return normalizeQrLabelConfig(JSON.parse(raw) as Partial<QrLabelCustomConfig>);
+  } catch {
+    return { ...DEFAULT_QR_LABEL_CONFIG };
+  }
+}
+
+export function saveQrLabelConfig(cfg: QrLabelCustomConfig): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(
+      QR_LABEL_CONFIG_STORAGE_KEY,
+      JSON.stringify(normalizeQrLabelConfig(cfg))
+    );
+  } catch {
+    // ignore quota errors
+  }
+}
+
 export interface PrintableLabelItem {
   variantId: string;
-  modelName: string; // retained for compatibility with existing callers; not printed
+  modelName: string; // retained for compatibility with existing callers
   brand?: string;
   colorName: string;
   barcode: string;
@@ -20,18 +317,57 @@ export interface LabelDimensions {
 
 export interface A4GridPlacement {
   pageIndex: number;
+  row: number;
+  col: number;
   xMm: number;
   yMm: number;
   widthMm: number;
   heightMm: number;
 }
 
+/**
+ * Exact millimeter geometry for the MIDO OPTICS Minimal Luxury 40 × 26 mm thermal QR label.
+ * Left square QR is strictly 20 × 20 mm (black on white with ISO quiet zone).
+ * Right column stacks: Product Name → Price → Brand Identity (MIDO OPTICS / MO).
+ */
+export const MIDO_QR_LABEL_SPEC = {
+  widthMm: 40,
+  heightMm: 26,
+  borderInsetMm: 0.9,
+  borderRadiusMm: 0.85,
+  borderWidthMm: 0.28,
+  qrSizeMm: 20,
+  qrXMm: 2.0,
+  qrYMm: 3.0, // (26 - 20) / 2 = exact vertical center
+  dividerXMm: 22.8,
+  dividerTopMm: 3.4,
+  dividerBottomMm: 22.6,
+  dividerWidthMm: 0.16,
+  textXMm: 23.8,
+  textRightPadMm: 1.9,
+  textWidthMm: 14.3, // 40 - 23.8 - 1.9
+  textCenterXMm: 30.95, // 23.8 + 14.3 / 2
+  nameCenterYMm: 6.6,
+  priceCenterYMm: 12.6,
+  footerRuleYMm: 16.9,
+  footerRuleHalfWidthMm: 4.8,
+  footerCenterYMm: 20.1,
+} as const;
+
+export const LABEL_PRINT_PX_PER_MM = 24; // ~610 DPI for razor-sharp thermal & A4 QR modules
+
+export function isExact40x26Label(widthMm: number, heightMm: number): boolean {
+  return Math.abs(widthMm - 40) < 0.05 && Math.abs(heightMm - 26) < 0.05;
+}
+
 export function getLabelPresetDimensions(
   preset: InvLabelPreset,
-  customWidthMm = 50,
-  customHeightMm = 30
+  customWidthMm = 40,
+  customHeightMm = 26
 ): LabelDimensions {
   switch (preset) {
+    case 'thermal_40x26':
+      return { widthMm: 40, heightMm: 26 };
     case 'thermal_40x60':
       return { widthMm: 40, heightMm: 60 };
     case 'thermal_40x20':
@@ -40,14 +376,14 @@ export function getLabelPresetDimensions(
       return { widthMm: 50, heightMm: 30 };
     case 'a4_grid':
       return {
-        widthMm: Math.max(25, Math.min(95, customWidthMm || 50)),
-        heightMm: Math.max(15, Math.min(70, customHeightMm || 30)),
+        widthMm: Math.max(25, Math.min(95, customWidthMm || 40)),
+        heightMm: Math.max(15, Math.min(70, customHeightMm || 26)),
       };
     case 'custom':
     default:
       return {
-        widthMm: Math.max(20, Math.min(200, customWidthMm || 50)),
-        heightMm: Math.max(12, Math.min(150, customHeightMm || 30)),
+        widthMm: Math.max(20, Math.min(200, customWidthMm || 40)),
+        heightMm: Math.max(12, Math.min(150, customHeightMm || 26)),
       };
   }
 }
@@ -60,21 +396,33 @@ export function computeA4GridLayout(
   cols: number;
   rows: number;
   perPage: number;
+  marginXMm: number;
+  marginYMm: number;
+  gapXMm: number;
+  gapYMm: number;
+  pageWidthMm: number;
+  pageHeightMm: number;
+  pageCount: number;
   placements: A4GridPlacement[];
 } {
-  const pageW = 210;
-  const pageH = 297;
-  const marginX = 8;
-  const marginY = 10;
-  const gapX = 3;
-  const gapY = 3;
+  const pageWidthMm = 210;
+  const pageHeightMm = 297;
+  const minMarginX = 8;
+  const minMarginY = 12; // clean header & bottom 50 mm scale check clearance
+  const gapXMm = 3;
+  const gapYMm = 3;
 
-  const usableW = pageW - marginX * 2;
-  const usableH = pageH - marginY * 2;
+  const usableW = pageWidthMm - minMarginX * 2;
+  const usableH = pageHeightMm - minMarginY * 2;
 
-  const cols = Math.max(1, Math.floor((usableW + gapX) / (labelWidthMm + gapX)));
-  const rows = Math.max(1, Math.floor((usableH + gapY) / (labelHeightMm + gapY)));
+  const cols = Math.max(1, Math.floor((usableW + gapXMm) / (labelWidthMm + gapXMm)));
+  const rows = Math.max(1, Math.floor((usableH + gapYMm) / (labelHeightMm + gapYMm)));
   const perPage = cols * rows;
+
+  const gridW = cols * labelWidthMm + (cols - 1) * gapXMm;
+  const gridH = rows * labelHeightMm + (rows - 1) * gapYMm;
+  const marginXMm = Math.max(minMarginX, Math.round(((pageWidthMm - gridW) / 2) * 100) / 100);
+  const marginYMm = Math.max(minMarginY, Math.round(((pageHeightMm - gridH) / 2) * 100) / 100);
 
   const placements: A4GridPlacement[] = [];
   for (let i = 0; i < totalLabels; i++) {
@@ -84,14 +432,28 @@ export function computeA4GridLayout(
     const col = indexOnPage % cols;
     placements.push({
       pageIndex,
-      xMm: marginX + col * (labelWidthMm + gapX),
-      yMm: marginY + row * (labelHeightMm + gapY),
+      row,
+      col,
+      xMm: Math.round((marginXMm + col * (labelWidthMm + gapXMm)) * 100) / 100,
+      yMm: Math.round((marginYMm + row * (labelHeightMm + gapYMm)) * 100) / 100,
       widthMm: labelWidthMm,
       heightMm: labelHeightMm,
     });
   }
 
-  return { cols, rows, perPage, placements };
+  return {
+    cols,
+    rows,
+    perPage,
+    marginXMm,
+    marginYMm,
+    gapXMm,
+    gapYMm,
+    pageWidthMm,
+    pageHeightMm,
+    pageCount: Math.max(1, Math.ceil(totalLabels / perPage)),
+    placements,
+  };
 }
 
 export function expandPrintableLabels(items: PrintableLabelItem[]): PrintableLabelItem[] {
@@ -121,50 +483,152 @@ export function variantsToPrintableLabels(
   }));
 }
 
+/**
+ * Formats the dynamic product name printed on the Minimal Luxury label (e.g. "MIDO BLACK").
+ * Combines brand + color cleanly without duplicating repeated words, falling back to modelName / sku.
+ */
+export function formatLabelProductName(item: Pick<PrintableLabelItem, 'brand' | 'colorName' | 'modelName' | 'sku'>): string {
+  const brand = String(item.brand || '').trim();
+  const color = String(item.colorName || '').trim();
+  const model = String(item.modelName || '').trim();
+  const sku = String(item.sku || '').trim();
+
+  if (brand && color) {
+    const brandLower = brand.toLowerCase();
+    const colorLower = color.toLowerCase();
+    if (brandLower.includes(colorLower)) return brand;
+    if (colorLower.includes(brandLower)) return color;
+    return `${brand} ${color}`;
+  }
+  return brand || color || model || sku || 'MIDO OPTICS';
+}
+
+/** Returns the existing product code for QR encoding without mutating database records. */
+export function resolveLabelQrPayload(item: Pick<PrintableLabelItem, 'barcode' | 'sku'>): string {
+  return String(item.barcode || item.sku || '').trim();
+}
+
+export function formatLabelPriceParts(price?: number): { amount: string; currency: string; full: string } {
+  if (typeof price !== 'number' || !Number.isFinite(price) || price < 0) {
+    return { amount: '', currency: '', full: '' };
+  }
+  const hasDecimals = Math.round(price * 100) % 100 !== 0;
+  const amount = price.toLocaleString('en-US', {
+    minimumFractionDigits: hasDecimals ? 2 : 0,
+    maximumFractionDigits: hasDecimals ? 2 : 0,
+  });
+  return { amount, currency: 'EGP', full: `${amount} EGP` };
+}
+
+function drawRoundedRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+): void {
+  const rad = Math.max(0, Math.min(r, w / 2, h / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.lineTo(x + w - rad, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+  ctx.lineTo(x + w, y + h - rad);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+  ctx.lineTo(x + rad, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+  ctx.lineTo(x, y + rad);
+  ctx.quadraticCurveTo(x, y, x + rad, y);
+  ctx.closePath();
+}
+
 function fitCanvasText(
   ctx: CanvasRenderingContext2D,
   text: string,
   maxWidth: number,
   preferredSize: number,
   minSize: number,
-  weight = 700
-): void {
+  weight = 700,
+  family = '"Cairo", "Segoe UI", Arial, sans-serif'
+): number {
   let size = preferredSize;
   while (size > minSize) {
-    ctx.font = `${weight} ${size}px "Cairo", "Segoe UI", Arial, sans-serif`;
+    ctx.font = `${weight} ${size}px ${family}`;
     if (ctx.measureText(text).width <= maxWidth) break;
-    size -= 1;
+    size -= 0.75;
   }
-  ctx.font = `${weight} ${Math.max(minSize, size)}px "Cairo", "Segoe UI", Arial, sans-serif`;
+  const finalSize = Math.max(minSize, size);
+  ctx.font = `${weight} ${finalSize}px ${family}`;
+  return finalSize;
+}
+
+/** Splits a product name into at most 2 balanced lines when it won't read cleanly on a single line. */
+export function splitProductNameLines(
+  brand: string | undefined,
+  colorName: string | undefined,
+  fullName: string,
+  isSingleLineTooTight: boolean
+): string[] {
+  const b = String(brand || '').trim();
+  const c = String(colorName || '').trim();
+  if (!isSingleLineTooTight) return [fullName];
+
+  if (b && c && !b.toLowerCase().includes(c.toLowerCase()) && !c.toLowerCase().includes(b.toLowerCase())) {
+    return [b, c];
+  }
+
+  const words = fullName.split(/\s+/).filter(Boolean);
+  if (words.length >= 2) {
+    const mid = Math.ceil(words.length / 2);
+    return [words.slice(0, mid).join(' '), words.slice(mid).join(' ')];
+  }
+  return [fullName];
 }
 
 export interface QrLabelLayout {
   isPortrait?: boolean;
+  isExact40x26?: boolean;
   qrSize: number;
   qrX: number;
   qrY: number;
+  dividerX?: number;
+  dividerY?: number;
   textX: number;
   textCenterX: number;
   textWidth: number;
-  dividerY?: number;
   brandY: number;
   colorY: number;
   priceY: number;
   codeY: number;
+  footerRuleY?: number;
+  footerY?: number;
 }
 
 /**
  * Computes QR label layout:
- * - Landscape (width >= height): Large QR on LEFT, stacked details on RIGHT
- * - Portrait (height > width, e.g. 40x60 mm / 4x6 cm): Large centered QR on TOP, details stacked BELOW
+ * - Exact 40×26 mm Minimal Luxury spec (when dimensions match 40×26 mm):
+ *   20×20 mm square QR on LEFT + right column stacked vertically (Product Name → Price → MIDO OPTICS/MO)
+ * - Other landscape sizes (e.g. 50×30 mm, 40×20 mm): large square QR on LEFT, stacked details on RIGHT
+ * - Portrait (height > width, e.g. 40×60 mm): centered QR on TOP, details stacked BELOW
  */
-export function computeQrLabelLayout(widthPx: number, heightPx: number): QrLabelLayout {
+export function computeQrLabelLayout(
+  widthPx: number,
+  heightPx: number,
+  options?: { widthMm?: number; heightMm?: number; qrSizeMm?: number; borderInsetMm?: number }
+): QrLabelLayout {
   if (heightPx > widthPx) {
-    const padX = Math.max(16, Math.round(widthPx * 0.05));
+    const padX =
+      options?.borderInsetMm != null && options?.widthMm
+        ? Math.max(12, Math.round(((options.borderInsetMm + 1.2) / options.widthMm) * widthPx))
+        : Math.max(16, Math.round(widthPx * 0.05));
     const padY = Math.max(16, Math.round(heightPx * 0.035));
     const maxQrW = Math.max(96, widthPx - padX * 2);
     const maxQrH = Math.max(96, Math.round(heightPx * 0.55));
-    const qrSize = Math.max(96, Math.min(maxQrW, maxQrH));
+    const desiredQrPx =
+      options?.qrSizeMm != null && options?.widthMm
+        ? Math.round(options.qrSizeMm * (widthPx / options.widthMm))
+        : Math.min(maxQrW, maxQrH);
+    const qrSize = Math.max(96, Math.min(desiredQrPx, maxQrW, maxQrH));
     const qrX = Math.round((widthPx - qrSize) / 2);
     const qrY = padY;
 
@@ -177,6 +641,7 @@ export function computeQrLabelLayout(widthPx: number, heightPx: number): QrLabel
 
     return {
       isPortrait: true,
+      isExact40x26: false,
       qrSize,
       qrX,
       qrY,
@@ -184,148 +649,456 @@ export function computeQrLabelLayout(widthPx: number, heightPx: number): QrLabel
       textCenterX: Math.round(widthPx / 2),
       textWidth,
       dividerY,
-      brandY: Math.round(textAreaTop + textAreaH * 0.14),
-      colorY: Math.round(textAreaTop + textAreaH * 0.39),
-      priceY: Math.round(textAreaTop + textAreaH * 0.65),
-      codeY: Math.round(textAreaTop + textAreaH * 0.89),
+      brandY: Math.round(textAreaTop + textAreaH * 0.2),
+      colorY: Math.round(textAreaTop + textAreaH * 0.36),
+      priceY: Math.round(textAreaTop + textAreaH * 0.58),
+      codeY: Math.round(textAreaTop + textAreaH * 0.85),
+      footerRuleY: Math.round(textAreaTop + textAreaH * 0.72),
+      footerY: Math.round(textAreaTop + textAreaH * 0.86),
     };
   }
 
-  const padX = Math.max(8, Math.round(widthPx * 0.03));
-  const padY = Math.max(6, Math.round(heightPx * 0.05));
+  const exact40x26 =
+    options?.widthMm != null && options?.heightMm != null
+      ? isExact40x26Label(options.widthMm, options.heightMm)
+      : false;
+
+  if (exact40x26) {
+    const pxPerMmX = widthPx / MIDO_QR_LABEL_SPEC.widthMm;
+    const pxPerMmY = heightPx / MIDO_QR_LABEL_SPEC.heightMm;
+    const pxPerMmMin = Math.min(pxPerMmX, pxPerMmY);
+    const maxSafeQrMm = getMaxDrawableLabelQrMm(
+      MIDO_QR_LABEL_SPEC.widthMm,
+      MIDO_QR_LABEL_SPEC.heightMm,
+      options?.borderInsetMm ?? MIDO_QR_LABEL_SPEC.borderInsetMm
+    );
+    const effectiveQrMm =
+      options?.qrSizeMm != null
+        ? Math.max(6, Math.min(options.qrSizeMm, maxSafeQrMm))
+        : MIDO_QR_LABEL_SPEC.qrSizeMm;
+    const isDefaultQr = Math.abs(effectiveQrMm - MIDO_QR_LABEL_SPEC.qrSizeMm) < 0.05;
+    const qrSize = Math.round(effectiveQrMm * pxPerMmMin);
+    const insetMm = options?.borderInsetMm ?? MIDO_QR_LABEL_SPEC.borderInsetMm;
+    const qrX = isDefaultQr
+      ? Math.round(MIDO_QR_LABEL_SPEC.qrXMm * pxPerMmX)
+      : Math.round((insetMm + 0.9) * pxPerMmX);
+    const qrY = Math.round((heightPx - qrSize) / 2);
+    const dividerX = isDefaultQr
+      ? Math.round(MIDO_QR_LABEL_SPEC.dividerXMm * pxPerMmX)
+      : Math.round(qrX + qrSize + 0.8 * pxPerMmX);
+    const textX = isDefaultQr
+      ? Math.round(MIDO_QR_LABEL_SPEC.textXMm * pxPerMmX)
+      : Math.round(dividerX + 1.0 * pxPerMmX);
+    const rightPadPx = Math.round(Math.max(1.2, insetMm + 1.0) * pxPerMmX);
+    const textWidth = isDefaultQr
+      ? Math.round(MIDO_QR_LABEL_SPEC.textWidthMm * pxPerMmX)
+      : Math.max(64, widthPx - textX - rightPadPx);
+    const textCenterX = isDefaultQr
+      ? Math.round(MIDO_QR_LABEL_SPEC.textCenterXMm * pxPerMmX)
+      : Math.round(textX + textWidth / 2);
+    const nameY = Math.round(MIDO_QR_LABEL_SPEC.nameCenterYMm * pxPerMmY);
+    const priceY = Math.round(MIDO_QR_LABEL_SPEC.priceCenterYMm * pxPerMmY);
+    const footerRuleY = Math.round(MIDO_QR_LABEL_SPEC.footerRuleYMm * pxPerMmY);
+    const footerY = Math.round(MIDO_QR_LABEL_SPEC.footerCenterYMm * pxPerMmY);
+
+    return {
+      isPortrait: false,
+      isExact40x26: true,
+      qrSize,
+      qrX,
+      qrY,
+      dividerX,
+      textX,
+      textCenterX,
+      textWidth,
+      brandY: nameY,
+      colorY: Math.round((nameY + priceY) / 2),
+      priceY,
+      codeY: footerY,
+      footerRuleY,
+      footerY,
+    };
+  }
+
+  const padX =
+    options?.borderInsetMm != null && options?.widthMm
+      ? Math.max(8, Math.round(((options.borderInsetMm + 1.0) / options.widthMm) * widthPx))
+      : Math.max(8, Math.round(widthPx * 0.04));
+  const padY = Math.max(6, Math.round(heightPx * 0.065));
   const qrMaxH = Math.max(96, heightPx - padY * 2);
   const qrMaxW = Math.max(96, Math.round(widthPx * 0.56));
-  const qrSize = Math.max(96, Math.min(qrMaxH, qrMaxW));
+  const desiredQrPx =
+    options?.qrSizeMm != null && options?.widthMm && options?.heightMm
+      ? Math.round(options.qrSizeMm * Math.min(widthPx / options.widthMm, heightPx / options.heightMm))
+      : Math.min(qrMaxH, qrMaxW);
+  const qrSize = Math.max(96, Math.min(desiredQrPx, qrMaxH, qrMaxW));
   const qrX = padX;
   const qrY = Math.round((heightPx - qrSize) / 2);
 
-  const gap = Math.max(8, Math.round(widthPx * 0.025));
+  const gap = Math.max(8, Math.round(widthPx * 0.032));
   const textX = qrX + qrSize + gap;
-  const rightPad = Math.max(8, Math.round(widthPx * 0.035));
+  const rightPad = padX;
   const textWidth = Math.max(64, widthPx - textX - rightPad);
   const textCenterX = textX + Math.round(textWidth / 2);
+  const dividerX = Math.round((qrX + qrSize + textX) / 2);
 
   return {
     isPortrait: false,
+    isExact40x26: false,
     qrSize,
     qrX,
     qrY,
+    dividerX,
     textX,
     textCenterX,
     textWidth,
-    brandY: Math.round(heightPx * 0.22),
-    colorY: Math.round(heightPx * 0.45),
-    priceY: Math.round(heightPx * 0.69),
-    codeY: Math.round(heightPx * 0.88),
+    brandY: Math.round(heightPx * 0.25),
+    colorY: Math.round(heightPx * 0.38),
+    priceY: Math.round(heightPx * 0.52),
+    codeY: Math.round(heightPx * 0.8),
+    footerRuleY: Math.round(heightPx * 0.67),
+    footerY: Math.round(heightPx * 0.8),
   };
 }
 
-function renderLabelBitmapDataUrl(
+/**
+ * Renders a razor-sharp, pure black-on-white Minimal Luxury MIDO OPTICS QR label canvas
+ * ready for thermal printing (203/300/600 DPI) or lossless A4 PDF export.
+ */
+export function renderQrLabelCanvas(
   item: PrintableLabelItem,
   widthMm: number,
   heightMm: number,
-  showPrice = true
-): string {
-  const pxPerMm = 20; // ~508 DPI for razor-sharp thermal and A4 QR modules
+  options?: {
+    showPrice?: boolean;
+    footerStyle?: LabelFooterStyle;
+    themeId?: QrLabelThemeId;
+    qrSizeMm?: number;
+    borderInsetMm?: number;
+    textScalePct?: number;
+    pxPerMm?: number;
+  }
+): HTMLCanvasElement {
+  const showPrice = options?.showPrice ?? true;
+  const footerStyle: LabelFooterStyle = options?.footerStyle ?? 'wordmark';
+  const theme = getQrLabelTheme(options?.themeId);
+  const textScale = Math.max(0.7, Math.min(1.4, (options?.textScalePct ?? 100) / 100));
+  const pxPerMm = Math.max(12, options?.pxPerMm ?? LABEL_PRINT_PX_PER_MM);
   const widthPx = Math.max(400, Math.round(widthMm * pxPerMm));
   const heightPx = Math.max(240, Math.round(heightMm * pxPerMm));
+  const mmX = (v: number) => (v / widthMm) * widthPx;
+  const mmY = (v: number) => (v / heightMm) * heightPx;
+  const mmMin = (v: number) => v * Math.min(widthPx / widthMm, heightPx / heightMm);
+
   const canvas = document.createElement('canvas');
   canvas.width = widthPx;
   canvas.height = heightPx;
   const ctx = canvas.getContext('2d');
-  if (!ctx) return '';
+  if (!ctx) return canvas;
 
-  ctx.fillStyle = '#ffffff';
+  // 1. Label background (QR area always keeps a pure #FFFFFF quiet zone below)
+  ctx.fillStyle = theme.cardBg;
   ctx.fillRect(0, 0, widthPx, heightPx);
-  ctx.strokeStyle = '#e2e8f0';
-  ctx.lineWidth = Math.max(1, Math.round(Math.min(widthPx, heightPx) / 500));
-  ctx.strokeRect(1, 1, widthPx - 2, heightPx - 2);
 
-  const layout = computeQrLabelLayout(widthPx, heightPx);
+  const isExact = isExact40x26Label(widthMm, heightMm);
+  const borderInset =
+    options?.borderInsetMm != null
+      ? Math.max(0, Math.min(8, options.borderInsetMm))
+      : isExact
+      ? MIDO_QR_LABEL_SPEC.borderInsetMm
+      : Math.max(0.7, Math.min(1.4, Math.min(widthMm, heightMm) * 0.032));
+  const borderRadius = isExact
+    ? MIDO_QR_LABEL_SPEC.borderRadiusMm
+    : Math.max(0.6, Math.min(1.6, Math.min(widthMm, heightMm) * 0.032));
+  const borderWidth = isExact
+    ? MIDO_QR_LABEL_SPEC.borderWidthMm
+    : Math.max(0.22, Math.min(0.4, Math.min(widthMm, heightMm) * 0.011));
+
+  // 2. Outer frame wrapping the entire label (+ optional subtle luxury inner frame)
+  ctx.save();
+  drawRoundedRectPath(
+    ctx,
+    mmX(borderInset),
+    mmY(borderInset),
+    widthPx - mmX(borderInset * 2),
+    heightPx - mmY(borderInset * 2),
+    mmMin(borderRadius)
+  );
+  ctx.strokeStyle = theme.borderOuter;
+  ctx.lineWidth = Math.max(1.5, mmMin(borderWidth));
+  ctx.stroke();
+  if (theme.borderInner) {
+    const innerInset = borderInset + 0.55;
+    drawRoundedRectPath(
+      ctx,
+      mmX(innerInset),
+      mmY(innerInset),
+      widthPx - mmX(innerInset * 2),
+      heightPx - mmY(innerInset * 2),
+      mmMin(Math.max(0.3, borderRadius - 0.25))
+    );
+    ctx.strokeStyle = theme.borderInner;
+    ctx.lineWidth = Math.max(0.9, mmMin(0.12));
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  const layout = computeQrLabelLayout(widthPx, heightPx, {
+    widthMm,
+    heightMm,
+    qrSizeMm: options?.qrSizeMm,
+    borderInsetMm: borderInset,
+  });
   const isPortrait = Boolean(layout.isPortrait);
-  const qrCanvas = document.createElement('canvas');
-  // Full 4-module white quiet zone + larger physical size makes phone camera detection effortless.
-  renderQrCodeToCanvas(qrCanvas, item.barcode, { size: layout.qrSize, margin: 4 });
+  const qrPayload = resolveLabelQrPayload(item);
 
-  const brand = (item.brand || 'MIDO').trim() || 'MIDO';
-  const colorText = (item.colorName || '').trim();
-  const priceText =
-    typeof item.price === 'number' && item.price >= 0
-      ? `${item.price.toLocaleString('en-US')} EGP`
-      : '';
-  const codeText = String(item.barcode || '').trim();
+  // 3. Left square pure black-on-white QR code (strictly square, zero distortion, full quiet zone)
+  if (qrPayload) {
+    const qrCanvas = document.createElement('canvas');
+    // ISO 4-module white quiet zone keeps mobile cameras & 2D scanners locking instantly.
+    renderQrCodeToCanvas(qrCanvas, qrPayload, { size: layout.qrSize, margin: 4 });
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(layout.qrX, layout.qrY, layout.qrSize, layout.qrSize);
+    ctx.drawImage(qrCanvas, layout.qrX, layout.qrY, layout.qrSize, layout.qrSize);
+    ctx.restore();
+  }
 
-  ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(qrCanvas, layout.qrX, layout.qrY, layout.qrSize, layout.qrSize);
-
-  // Subtle separator strictly outside the QR quiet zone
-  ctx.strokeStyle = '#e2e8f0';
-  ctx.lineWidth = Math.max(1, Math.round(Math.min(widthPx, heightPx) / 550));
+  // 4. Subtle crisp divider strictly outside the QR quiet zone
+  ctx.save();
+  ctx.strokeStyle = theme.dividerColor;
+  ctx.lineWidth = Math.max(1, mmMin(isExact ? MIDO_QR_LABEL_SPEC.dividerWidthMm : 0.16));
   ctx.beginPath();
   if (isPortrait && layout.dividerY) {
-    ctx.moveTo(layout.textX, layout.dividerY);
-    ctx.lineTo(widthPx - layout.textX, layout.dividerY);
+    ctx.moveTo(mmX(borderInset + 2), layout.dividerY);
+    ctx.lineTo(widthPx - mmX(borderInset + 2), layout.dividerY);
   } else {
-    const dividerX = Math.round((layout.qrX + layout.qrSize + layout.textX) / 2);
-    ctx.moveTo(dividerX, Math.round(heightPx * 0.1));
-    ctx.lineTo(dividerX, Math.round(heightPx * 0.9));
+    const dx = layout.dividerX ?? Math.round((layout.qrX + layout.qrSize + layout.textX) / 2);
+    const dyTop = isExact ? mmY(MIDO_QR_LABEL_SPEC.dividerTopMm) : Math.round(heightPx * 0.14);
+    const dyBot = isExact ? mmY(MIDO_QR_LABEL_SPEC.dividerBottomMm) : Math.round(heightPx * 0.86);
+    ctx.moveTo(dx, dyTop);
+    ctx.lineTo(dx, dyBot);
   }
   ctx.stroke();
+  ctx.restore();
 
-  ctx.textBaseline = 'middle';
+  // 5. Right section (or bottom section for portrait): Luxury theme typography
+  const rawName = formatLabelProductName(item);
+  const isNameArabic = /[\u0600-\u06FF]/.test(rawName);
+  const displayName = isNameArabic ? rawName : rawName.toUpperCase();
+  const priceParts = formatLabelPriceParts(item.price);
+
+  const availW = layout.textWidth;
+  const centerX = layout.textCenterX;
+  const refScale = (isPortrait ? Math.round(widthPx * 0.62) : heightPx) * textScale;
+
   ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = theme.nameColor;
 
-  const typeScale = isPortrait ? Math.round(widthPx * 0.6) : heightPx;
-
-  // 1) Brand (darker bronze-gold for strong contrast on thermal & color printers)
-  ctx.fillStyle = '#785610';
-  fitCanvasText(
-    ctx,
-    brand,
-    layout.textWidth,
-    Math.round(typeScale * 0.145),
-    Math.max(12, Math.round(typeScale * 0.072)),
-    800
+  // (a) Product Name — e.g. MIDO BLACK (wraps cleanly to 2 balanced lines if long)
+  const preferredNamePx = (isExact ? mmMin(2.4) : Math.round(refScale * 0.125)) * (isExact ? textScale : 1);
+  const minSingleLinePx = isExact ? mmMin(1.7) : Math.round(refScale * 0.088);
+  ctx.font = `800 ${preferredNamePx}px "Cairo", "Segoe UI", Arial, sans-serif`;
+  const singleFits = ctx.measureText(displayName).width <= availW;
+  const nameLines = splitProductNameLines(
+    item.brand,
+    item.colorName,
+    displayName,
+    !singleFits && displayName.length > 10
   );
-  ctx.fillText(brand, layout.textCenterX, layout.brandY, layout.textWidth);
 
-  // 2) Color
-  if (colorText) {
-    ctx.fillStyle = '#0f172a';
+  if (nameLines.length === 1) {
+    ctx.direction = isNameArabic ? 'rtl' : 'ltr';
     fitCanvasText(
       ctx,
-      colorText,
-      layout.textWidth,
-      Math.round(typeScale * 0.125),
-      Math.max(11, Math.round(typeScale * 0.068)),
-      700
+      nameLines[0],
+      availW,
+      preferredNamePx,
+      Math.max(10, minSingleLinePx * 0.82),
+      800,
+      '"Cairo", "Segoe UI", Arial, sans-serif'
     );
-    ctx.fillText(colorText, layout.textCenterX, layout.colorY, layout.textWidth);
+    ctx.fillText(nameLines[0], centerX, layout.brandY, availW);
+  } else {
+    const line1 = isNameArabic ? nameLines[0] : nameLines[0].toUpperCase();
+    const line2 = isNameArabic ? nameLines[1] : nameLines[1].toUpperCase();
+    const f1 = fitCanvasText(
+      ctx,
+      line1,
+      availW,
+      isExact ? mmMin(2.25) : Math.round(refScale * 0.115),
+      Math.max(9, mmMin(1.35)),
+      800,
+      '"Cairo", "Segoe UI", Arial, sans-serif'
+    );
+    const f2 = fitCanvasText(
+      ctx,
+      line2,
+      availW,
+      isExact ? mmMin(2.1) : Math.round(refScale * 0.105),
+      Math.max(9, mmMin(1.28)),
+      700,
+      '"Cairo", "Segoe UI", Arial, sans-serif'
+    );
+    const lineGap = Math.max(f1, f2) * 1.18;
+    const topY = layout.brandY - lineGap * 0.45;
+    ctx.direction = /[\u0600-\u06FF]/.test(line1) ? 'rtl' : 'ltr';
+    ctx.font = `800 ${f1}px "Cairo", "Segoe UI", Arial, sans-serif`;
+    ctx.fillText(line1, centerX, topY, availW);
+    ctx.direction = /[\u0600-\u06FF]/.test(line2) ? 'rtl' : 'ltr';
+    ctx.font = `700 ${f2}px "Cairo", "Segoe UI", Arial, sans-serif`;
+    ctx.fillText(line2, centerX, topY + lineGap, availW);
   }
 
-  // 3) Selling Price
-  if (showPrice && priceText) {
-    ctx.fillStyle = '#000000';
+  // (b) Selling Price — bold, unmistakable (plain / luxury band / solid pill)
+  if (showPrice && priceParts.amount) {
+    ctx.direction = 'ltr';
+    const isFramedPrice = theme.priceStyle === 'band' || theme.priceStyle === 'pill';
+    const priceAvailW = isFramedPrice ? availW * 0.88 : availW;
+    const amtTarget =
+      (isExact ? mmMin(isFramedPrice ? 2.95 : 3.45) : Math.round(refScale * (isFramedPrice ? 0.145 : 0.165))) *
+      (isExact ? textScale : 1);
+    let amtSize = amtTarget;
+    let curSize = amtSize * 0.56;
+    const gapPx = priceParts.currency ? mmMin(0.42) : 0;
+
+    while (amtSize > Math.max(10, mmMin(1.45))) {
+      ctx.font = `900 ${amtSize}px "Cairo", "Segoe UI", Arial, sans-serif`;
+      const wAmt = ctx.measureText(priceParts.amount).width;
+      ctx.font = `800 ${curSize}px "Cairo", "Segoe UI", Arial, sans-serif`;
+      const wCur = priceParts.currency ? ctx.measureText(priceParts.currency).width : 0;
+      if (wAmt + gapPx + wCur <= priceAvailW) break;
+      amtSize *= 0.94;
+      curSize = amtSize * 0.56;
+    }
+
+    ctx.font = `900 ${amtSize}px "Cairo", "Segoe UI", Arial, sans-serif`;
+    const finalAmtW = ctx.measureText(priceParts.amount).width;
+    ctx.font = `800 ${curSize}px "Cairo", "Segoe UI", Arial, sans-serif`;
+    const finalCurW = priceParts.currency ? ctx.measureText(priceParts.currency).width : 0;
+    const totalW = finalAmtW + gapPx + finalCurW;
+    const startX = centerX - totalW / 2;
+
+    if (isFramedPrice && theme.priceBg) {
+      const boxW = Math.min(availW, Math.max(totalW + mmMin(2.4), availW * 0.82));
+      const boxH = Math.max(amtSize * 1.55, isExact ? mmMin(4.9) : heightPx * 0.2);
+      const boxX = centerX - boxW / 2;
+      const boxY = layout.priceY - boxH / 2;
+      const radius = theme.priceStyle === 'pill' ? boxH / 2 : mmMin(0.65);
+      ctx.save();
+      drawRoundedRectPath(ctx, boxX, boxY, boxW, boxH, radius);
+      ctx.fillStyle = theme.priceBg;
+      ctx.fill();
+      if (theme.priceBorder) {
+        ctx.strokeStyle = theme.priceBorder;
+        ctx.lineWidth = Math.max(1, mmMin(0.16));
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    ctx.save();
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = theme.priceColor;
+    ctx.font = `900 ${amtSize}px "Cairo", "Segoe UI", Arial, sans-serif`;
+    ctx.fillText(priceParts.amount, startX, layout.priceY);
+    if (priceParts.currency) {
+      ctx.font = `800 ${curSize}px "Cairo", "Segoe UI", Arial, sans-serif`;
+      ctx.fillText(priceParts.currency, startX + finalAmtW + gapPx, layout.priceY + amtSize * 0.08);
+    }
+    ctx.restore();
+  }
+
+  // (c) Minimal hairline separator above bottom brand mark
+  const ruleY = layout.footerRuleY ?? Math.round(heightPx * 0.65);
+  const ruleHalfW = isExact
+    ? mmX(MIDO_QR_LABEL_SPEC.footerRuleHalfWidthMm)
+    : Math.round(availW * 0.34);
+  ctx.save();
+  ctx.strokeStyle = theme.footerRuleColor;
+  ctx.lineWidth = Math.max(1, mmMin(0.14));
+  ctx.beginPath();
+  ctx.moveTo(centerX - ruleHalfW, ruleY);
+  ctx.lineTo(centerX + ruleHalfW, ruleY);
+  ctx.stroke();
+  ctx.restore();
+
+  // (d) Bottom Identity: MIDO OPTICS wordmark OR minimal MO monogram
+  const footerY = layout.footerY ?? Math.round(heightPx * 0.78);
+  ctx.direction = 'ltr';
+  ctx.fillStyle = theme.footerColor;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  if (footerStyle === 'monogram') {
+    const boxSize = isExact ? mmMin(4.8) : Math.round(refScale * 0.24);
+    ctx.save();
+    ctx.strokeStyle = theme.footerColor;
+    ctx.lineWidth = Math.max(1.2, mmMin(0.2));
+    drawRoundedRectPath(ctx, centerX - boxSize * 0.68, footerY - boxSize * 0.48, boxSize * 1.36, boxSize * 0.96, mmMin(0.45));
+    ctx.stroke();
+    ctx.font = `700 ${boxSize * 0.56}px Georgia, "Times New Roman", serif`;
+    ctx.fillText('MO', centerX, footerY + mmMin(0.08));
+    ctx.restore();
+  } else {
+    const wordmark = 'MIDO OPTICS';
+    const wordFont = isExact ? mmMin(1.78) : Math.round(refScale * 0.088);
     fitCanvasText(
       ctx,
-      priceText,
-      layout.textWidth,
-      Math.round(typeScale * 0.155),
-      Math.max(12, Math.round(typeScale * 0.075)),
-      800
+      wordmark,
+      availW,
+      wordFont,
+      Math.max(8, mmMin(1.05)),
+      700,
+      'Georgia, "Times New Roman", serif'
     );
-    ctx.fillText(priceText, layout.textCenterX, layout.priceY, layout.textWidth);
+    ctx.fillText(wordmark, centerX, footerY, availW);
   }
 
-  // 4) Fallback code reference
-  if (codeText) {
-    ctx.fillStyle = '#334155';
-    const codeFontSize = Math.max(10, Math.round(typeScale * 0.078));
-    ctx.font = `600 ${codeFontSize}px monospace`;
-    ctx.fillText(codeText, layout.textCenterX, layout.codeY, layout.textWidth);
-  }
+  return canvas;
+}
 
-  return canvas.toDataURL('image/jpeg', 0.92);
+/** Lossless PNG data URL for crisp artifact-free QR modules in PDF export & preview. */
+export function renderQrLabelDataUrl(
+  item: PrintableLabelItem,
+  widthMm: number,
+  heightMm: number,
+  options?: {
+    showPrice?: boolean;
+    footerStyle?: LabelFooterStyle;
+    themeId?: QrLabelThemeId;
+    qrSizeMm?: number;
+    borderInsetMm?: number;
+    textScalePct?: number;
+    pxPerMm?: number;
+  }
+): string {
+  if (typeof document === 'undefined') return '';
+  const canvas = renderQrLabelCanvas(item, widthMm, heightMm, options);
+  return canvas.toDataURL('image/png');
+}
+
+function drawPdfScaleCheckRuler(pdf: jsPDF, pageWidthMm: number, pageHeightMm: number): void {
+  const barWidthMm = 50;
+  const startX = (pageWidthMm - barWidthMm) / 2;
+  const endX = startX + barWidthMm;
+  const barY = pageHeightMm - 6.0;
+
+  pdf.setDrawColor(100, 116, 139);
+  pdf.setLineWidth(0.2);
+  pdf.line(startX, barY, endX, barY);
+  pdf.line(startX, barY - 1.3, startX, barY + 1.3);
+  pdf.line(endX, barY - 1.3, endX, barY + 1.3);
+
+  pdf.setFont('helvetica', 'normal');
+  pdf.setFontSize(6);
+  pdf.setTextColor(100, 116, 139);
+  pdf.text('Scale check: 50 mm (Print at 100% Actual Size)', pageWidthMm / 2, barY - 1.8, {
+    align: 'center',
+  });
 }
 
 export function buildBarcodeLabelsPdf(params: {
@@ -334,10 +1107,51 @@ export function buildBarcodeLabelsPdf(params: {
   labelWidthMm: number;
   labelHeightMm: number;
   showPrice?: boolean;
+  footerStyle?: LabelFooterStyle;
+  themeId?: QrLabelThemeId;
+  qrSizeMm?: number;
+  borderInsetMm?: number;
+  textScalePct?: number;
 }): { pdf: jsPDF; filename: string; pageCount: number; labelCount: number } {
   const expanded = expandPrintableLabels(params.items);
   const dims = getLabelPresetDimensions(params.preset, params.labelWidthMm, params.labelHeightMm);
   const showPrice = params.showPrice ?? true;
+  const footerStyle: LabelFooterStyle = params.footerStyle ?? 'wordmark';
+  const themeId: QrLabelThemeId = params.themeId ?? 'minimal_black';
+  const cache = new Map<string, string>();
+
+  const getOrRenderPng = (item: PrintableLabelItem): string => {
+    const key = [
+      item.variantId,
+      item.barcode,
+      item.sku,
+      item.brand || '',
+      item.colorName,
+      item.modelName,
+      item.price ?? '',
+      dims.widthMm,
+      dims.heightMm,
+      showPrice ? 1 : 0,
+      footerStyle,
+      themeId,
+      params.qrSizeMm ?? '',
+      params.borderInsetMm ?? '',
+      params.textScalePct ?? '',
+    ].join('|');
+    const cached = cache.get(key);
+    if (cached) return cached;
+    const url = renderQrLabelDataUrl(item, dims.widthMm, dims.heightMm, {
+      showPrice,
+      footerStyle,
+      themeId,
+      qrSizeMm: params.qrSizeMm,
+      borderInsetMm: params.borderInsetMm,
+      textScalePct: params.textScalePct,
+      pxPerMm: LABEL_PRINT_PX_PER_MM,
+    });
+    cache.set(key, url);
+    return url;
+  };
 
   if (params.preset === 'a4_grid') {
     const pdf = new jsPDF({
@@ -348,30 +1162,55 @@ export function buildBarcodeLabelsPdf(params: {
     });
 
     const layout = computeA4GridLayout(expanded.length, dims.widthMm, dims.heightMm);
-    const totalPages = Math.max(1, Math.ceil(expanded.length / layout.perPage));
-
-    for (let p = 1; p < totalPages; p++) {
+    for (let p = 1; p < layout.pageCount; p++) {
       pdf.addPage('a4', 'portrait');
+    }
+
+    for (let p = 0; p < layout.pageCount; p++) {
+      pdf.setPage(p + 1);
+      pdf.setFont('helvetica', 'bold');
+      pdf.setFontSize(7.2);
+      pdf.setTextColor(30, 41, 59);
+      pdf.text('MIDO OPTICS — QR Product Labels', layout.marginXMm, 8.2);
+      pdf.setFont('helvetica', 'normal');
+      pdf.setFontSize(6.2);
+      pdf.setTextColor(100, 116, 139);
+      pdf.text(
+        `${dims.widthMm}×${dims.heightMm} mm · ${layout.cols}×${layout.rows} (${layout.perPage}/sheet) · Actual Size 100% · Page ${p + 1}/${layout.pageCount}`,
+        layout.pageWidthMm - layout.marginXMm,
+        8.2,
+        { align: 'right' }
+      );
+      drawPdfScaleCheckRuler(pdf, layout.pageWidthMm, layout.pageHeightMm);
     }
 
     expanded.forEach((item, index) => {
       const place = layout.placements[index];
       pdf.setPage(place.pageIndex + 1);
-      const dataUrl = renderLabelBitmapDataUrl(item, dims.widthMm, dims.heightMm, showPrice);
+      const dataUrl = getOrRenderPng(item);
       if (dataUrl) {
-        pdf.addImage(dataUrl, 'JPEG', place.xMm, place.yMm, place.widthMm, place.heightMm);
+        pdf.addImage(
+          dataUrl,
+          'PNG',
+          place.xMm,
+          place.yMm,
+          place.widthMm,
+          place.heightMm,
+          undefined,
+          'FAST'
+        );
       }
     });
 
     return {
       pdf,
-      filename: `mido-optics-qr-labels-a4-${new Date().toISOString().slice(0, 10)}.pdf`,
-      pageCount: totalPages,
+      filename: `mido-optics-qr-labels-${dims.widthMm}x${dims.heightMm}mm-a4-${new Date().toISOString().slice(0, 10)}.pdf`,
+      pageCount: layout.pageCount,
       labelCount: expanded.length,
     };
   }
 
-  // Thermal label printer: 1 label per page matching exact label dimensions
+  // Thermal label printer: exact real-size 1 label per page (default 40 × 26 mm Landscape)
   const orientation = dims.widthMm >= dims.heightMm ? 'landscape' : 'portrait';
   const pdf = new jsPDF({
     compress: true,
@@ -384,9 +1223,9 @@ export function buildBarcodeLabelsPdf(params: {
     if (index > 0) {
       pdf.addPage([dims.widthMm, dims.heightMm], orientation);
     }
-    const dataUrl = renderLabelBitmapDataUrl(item, dims.widthMm, dims.heightMm, showPrice);
+    const dataUrl = getOrRenderPng(item);
     if (dataUrl) {
-      pdf.addImage(dataUrl, 'JPEG', 0, 0, dims.widthMm, dims.heightMm);
+      pdf.addImage(dataUrl, 'PNG', 0, 0, dims.widthMm, dims.heightMm, undefined, 'FAST');
     }
   });
 
@@ -404,6 +1243,11 @@ export function downloadBarcodeLabelsPdf(params: {
   labelWidthMm: number;
   labelHeightMm: number;
   showPrice?: boolean;
+  footerStyle?: LabelFooterStyle;
+  themeId?: QrLabelThemeId;
+  qrSizeMm?: number;
+  borderInsetMm?: number;
+  textScalePct?: number;
 }): { filename: string; pageCount: number; labelCount: number } {
   const built = buildBarcodeLabelsPdf(params);
   if (typeof document !== 'undefined' && typeof URL !== 'undefined') {
@@ -444,6 +1288,11 @@ export function openBarcodeLabelsPrintWindow(params: {
   labelWidthMm: number;
   labelHeightMm: number;
   showPrice?: boolean;
+  footerStyle?: LabelFooterStyle;
+  themeId?: QrLabelThemeId;
+  qrSizeMm?: number;
+  borderInsetMm?: number;
+  textScalePct?: number;
 }): boolean {
   const built = buildBarcodeLabelsPdf(params);
   const blobUrl = built.pdf.output('bloburl');

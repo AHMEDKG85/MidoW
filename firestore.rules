@@ -607,7 +607,7 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['ownerId', 'defaultLowStockThreshold', 'labelPreset', 'labelWidthMm', 'labelHeightMm', 'language', 'activeBranchId', 'createdAt', 'updatedAt'])
         && request.resource.data.ownerId == userId
         && request.resource.data.defaultLowStockThreshold is int && request.resource.data.defaultLowStockThreshold >= 0
-        && request.resource.data.labelPreset in ['thermal_40x60', 'thermal_50x30', 'thermal_40x20', 'a4_grid', 'custom']
+        && request.resource.data.labelPreset in ['thermal_40x26', 'thermal_40x60', 'thermal_50x30', 'thermal_40x20', 'a4_grid', 'custom']
         && request.resource.data.labelWidthMm is number && request.resource.data.labelWidthMm > 0 && request.resource.data.labelWidthMm <= 300
         && request.resource.data.labelHeightMm is number && request.resource.data.labelHeightMm > 0 && request.resource.data.labelHeightMm <= 300
         && request.resource.data.language in ['ar', 'en']
