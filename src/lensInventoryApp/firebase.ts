@@ -6,6 +6,7 @@ import {
   handleFirestoreError as mainHandleFirestoreError,
   isFirestoreQuotaCooldownActive,
   isFirestoreQuotaError,
+  isFirestoreUnavailableError,
   markFirestoreQuotaExceeded,
   OperationType as MainOperationType,
 } from '../lib/firebase';
@@ -34,12 +35,13 @@ export async function testConnection(): Promise<boolean> {
   if (isFirestoreQuotaCooldownActive()) {
     return false;
   }
+  let timerId: ReturnType<typeof setTimeout> | undefined;
   try {
     await Promise.race([
       getDocFromServer(doc(db, 'test', 'connection')),
-      new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error('network-timeout')), 5000),
-      ),
+      new Promise<never>((_, reject) => {
+        timerId = setTimeout(() => reject(new Error('network-timeout')), 10000);
+      }),
     ]);
     return true;
   } catch (error) {
@@ -47,13 +49,11 @@ export async function testConnection(): Promise<boolean> {
       markFirestoreQuotaExceeded();
       return false;
     }
-    if (
-      error instanceof Error &&
-      (error.message.includes('the client is offline') ||
-        error.message.includes('network-timeout'))
-    ) {
+    if (isFirestoreUnavailableError(error)) {
       return false;
     }
     return true;
+  } finally {
+    if (timerId !== undefined) clearTimeout(timerId);
   }
 }

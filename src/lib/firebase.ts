@@ -29,13 +29,13 @@ try {
     ? initializeFirestore(
         app,
         {
-          experimentalForceLongPolling: true,
+          experimentalAutoDetectLongPolling: true,
           localCache: buildSafeFirestoreLocalCache(),
         },
         configuredDatabaseId
       )
     : initializeFirestore(app, {
-        experimentalForceLongPolling: true,
+        experimentalAutoDetectLongPolling: true,
         localCache: buildSafeFirestoreLocalCache(),
       });
 } catch {
@@ -233,6 +233,7 @@ export function isFirestoreUnavailableError(error: unknown): boolean {
     msg.includes('[code=unavailable]') ||
     msg.includes('the client is offline') ||
     msg.includes('could not reach cloud firestore backend') ||
+    msg.includes('network-timeout') ||
     msg.includes('انتهت مهلة فحص الاتصال')
   );
 }
@@ -262,6 +263,14 @@ export interface ConnectionTestResult {
 }
 
 export async function testConnection(): Promise<ConnectionTestResult> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return {
+      status: 'offline',
+      checkedAt: Date.now(),
+      latencyMs: 0,
+      message: 'العميل يعمل بالوضع المحلي حتى يعود الاتصال بخادم Firestore.',
+    };
+  }
   if (isFirestoreQuotaCooldownActive()) {
     return {
       status: 'error',
@@ -276,7 +285,7 @@ export async function testConnection(): Promise<ConnectionTestResult> {
     const timeoutPromise = new Promise<never>((_, reject) => {
       timerId = setTimeout(() => {
         reject(new Error('انتهت مهلة فحص الاتصال بخادم Firestore'));
-      }, 6000);
+      }, 10000);
     });
     try {
       await Promise.race([

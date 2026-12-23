@@ -7,6 +7,7 @@ import {
   DEFAULT_SHEET_THRESHOLD,
   formatLensName,
   getOrderedSheetIds,
+  getSignedLensPowers,
   normalizeBarcodeValue,
   resolveBarcodeLookup,
   sanitizeLowThresholds,
@@ -366,8 +367,11 @@ export function SearchLensesView({
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-sm">
                   {results.slice(0, 60).map((item) => {
-                    const name = formatLensName(
-                      data.sheets[item.sheetId]?.name || item.sheetId,
+                    const sheetName = data.sheets[item.sheetId]?.name || item.sheetId;
+                    const name = formatLensName(sheetName, item.sph, item.cyl);
+                    const signed = getSignedLensPowers(
+                      item.sheetId,
+                      sheetName,
                       item.sph,
                       item.cyl,
                     );
@@ -376,8 +380,45 @@ export function SearchLensesView({
                         key={`${item.sheetId}|${item.sph}|${item.cyl}`}
                         className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
                       >
-                        <td className="px-3 sm:px-4 py-3 font-medium text-slate-900 dark:text-slate-100" dir="ltr">
-                          <div className="text-right font-mono">{name}</div>
+                        <td className="px-3 sm:px-4 py-3 text-slate-900 dark:text-slate-100">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span
+                              dir="auto"
+                              className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-xs font-mono font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap"
+                            >
+                              {sheetName}
+                            </span>
+                            <div
+                              dir="ltr"
+                              className="inline-flex items-center gap-1.5 font-mono text-xs sm:text-sm tabular-nums whitespace-nowrap [unicode-bidi:isolate]"
+                            >
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700">
+                                <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                                  SPH
+                                </span>
+                                <span
+                                  dir="ltr"
+                                  className="font-bold text-slate-900 dark:text-slate-100 [unicode-bidi:isolate]"
+                                >
+                                  {signed.sph}
+                                </span>
+                              </span>
+                              <span className="text-slate-400 dark:text-slate-500" aria-hidden="true">
+                                /
+                              </span>
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700">
+                                <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                                  CYL
+                                </span>
+                                <span
+                                  dir="ltr"
+                                  className="font-bold text-slate-900 dark:text-slate-100 [unicode-bidi:isolate]"
+                                >
+                                  {signed.cyl}
+                                </span>
+                              </span>
+                            </div>
+                          </div>
                         </td>
                         <td className="px-3 sm:px-4 py-3 whitespace-nowrap">
                           {item.qty > 0 ? (
@@ -394,8 +435,8 @@ export function SearchLensesView({
                             </span>
                           )}
                         </td>
-                        <td className="px-4 py-3">
-                          <div className="flex flex-wrap items-center gap-2">
+                        <td className="px-3 sm:px-4 py-3 whitespace-nowrap">
+                          <div className="flex flex-nowrap items-center gap-1.5">
                             <button
                               type="button"
                               onClick={() => {
@@ -408,7 +449,7 @@ export function SearchLensesView({
                                 });
                               }}
                               aria-label={`تفاصيل وتحديث كمية ${name}`}
-                              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs sm:text-sm font-medium border border-slate-200 dark:border-slate-700 hover:border-blue-500 rounded-lg transition-colors whitespace-nowrap"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs sm:text-sm font-medium border border-slate-200 dark:border-slate-700 hover:border-blue-500 rounded-lg transition-colors whitespace-nowrap shrink-0"
                             >
                               <span>تفاصيل / كمية</span>
                             </button>
@@ -416,7 +457,7 @@ export function SearchLensesView({
                               type="button"
                               onClick={() => onJumpToCell(item.sheetId, item.sph, item.cyl)}
                               aria-label={`افتح في الجدول ${name}`}
-                              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs sm:text-sm font-medium border border-slate-200 dark:border-slate-700 hover:border-blue-500 rounded-lg transition-colors whitespace-nowrap"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs sm:text-sm font-medium border border-slate-200 dark:border-slate-700 hover:border-blue-500 rounded-lg transition-colors whitespace-nowrap shrink-0"
                             >
                               <ArrowUpLeft className="w-3.5 h-3.5" aria-hidden="true" />
                               <span>افتح في الجدول</span>
@@ -428,7 +469,7 @@ export function SearchLensesView({
                                   onStepQuantity(item.sheetId, item.sph, item.cyl, -1, 'sale')
                                 }
                                 aria-label={`بيع 1 ${name}`}
-                                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs sm:text-sm font-medium bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-colors whitespace-nowrap"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs sm:text-sm font-medium bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-colors whitespace-nowrap shrink-0"
                               >
                                 <ShoppingBag className="w-3.5 h-3.5" aria-hidden="true" />
                                 <span>بيع 1</span>
