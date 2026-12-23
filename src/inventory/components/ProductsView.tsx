@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRightLeft,
+  ArrowUpDown,
   Edit3,
   Glasses,
   Minus,
@@ -13,6 +14,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { compareBarcodeCodes } from '../lib/barcode';
 import { attachLens } from '../../components/lensEffect';
 import { getInvDict } from '../i18n';
 import type { ProductShareCardInput } from '../../utils/productShareCard';
@@ -530,6 +532,8 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
   const [editVarPrice, setEditVarPrice] = useState('');
   const [editVarThreshold, setEditVarThreshold] = useState('');
 
+  const [qrSort, setQrSort] = useState<'default' | 'qr_asc' | 'qr_desc'>('default');
+
   const filteredVariants = useMemo<InvVariant[]>(() => {
     if (searchQuery.trim()) {
       return searchInventoryVariants({
@@ -566,13 +570,38 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
     }
 
     const modelLookup = new Map(activeModels.map((m) => [m.id, m]));
-    return Array.from(map.entries())
-      .map(([modelId, vars]) => ({
-        model: modelLookup.get(modelId),
-        variants: vars,
-      }))
+    const groups = Array.from(map.entries())
+      .map(([modelId, vars]) => {
+        const sortedVars =
+          qrSort === 'default'
+            ? vars
+            : [...vars].sort((a, b) =>
+                qrSort === 'qr_asc'
+                  ? compareBarcodeCodes(a.barcode, b.barcode)
+                  : compareBarcodeCodes(b.barcode, a.barcode)
+              );
+        return {
+          model: modelLookup.get(modelId),
+          variants: sortedVars,
+        };
+      })
       .filter((entry): entry is { model: InvModel; variants: InvVariant[] } => Boolean(entry.model));
-  }, [activeModels, filteredVariants, searchQuery, selectedCategoryId]);
+
+    if (qrSort !== 'default') {
+      groups.sort((a, b) => {
+        const aCode = a.variants[0]?.barcode || '';
+        const bCode = b.variants[0]?.barcode || '';
+        if (!aCode && !bCode) return 0;
+        if (!aCode) return 1;
+        if (!bCode) return -1;
+        return qrSort === 'qr_asc'
+          ? compareBarcodeCodes(aCode, bCode)
+          : compareBarcodeCodes(bCode, aCode);
+      });
+    }
+
+    return groups;
+  }, [activeModels, filteredVariants, qrSort, searchQuery, selectedCategoryId]);
 
   const categoryMap = useMemo(
     () => new Map(activeCategories.map((c) => [c.id, c])),
@@ -887,14 +916,36 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
           })}
         </div>
 
-        <button
-          type="button"
-          onClick={onOpenAddModel}
-          className="min-h-[40px] px-4 rounded-xl bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 shadow-sm cursor-pointer whitespace-nowrap"
-        >
-          <Plus className="w-4 h-4" />
-          <span>{dict.quickActions.addProduct}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="relative inline-flex items-center">
+            <ArrowUpDown className="w-3.5 h-3.5 text-[#8f6c1e] dark:text-[#e8cf8b] pointer-events-none absolute start-3" />
+            <select
+              value={qrSort}
+              onChange={(e) => setQrSort(e.target.value as 'default' | 'qr_asc' | 'qr_desc')}
+              aria-label={lang === 'en' ? 'Sort by QR code' : 'ترتيب حسب كود QR'}
+              className="min-h-[40px] ps-8 pe-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] text-xs font-bold text-slate-800 dark:text-slate-100 focus:outline-none focus:border-[#c9a24b] cursor-pointer"
+            >
+              <option value="default">
+                {lang === 'en' ? 'Default Order' : 'الترتيب الافتراضي'}
+              </option>
+              <option value="qr_asc">
+                {lang === 'en' ? 'QR: Low → High' : 'كود QR: من الأقل للأعلى'}
+              </option>
+              <option value="qr_desc">
+                {lang === 'en' ? 'QR: High → Low' : 'كود QR: من الأعلى للأقل'}
+              </option>
+            </select>
+          </div>
+
+          <button
+            type="button"
+            onClick={onOpenAddModel}
+            className="min-h-[40px] px-4 rounded-xl bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 shadow-sm cursor-pointer whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4" />
+            <span>{dict.quickActions.addProduct}</span>
+          </button>
+        </div>
       </div>
 
       {/* Empty State */}

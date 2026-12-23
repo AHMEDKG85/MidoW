@@ -57,7 +57,7 @@ import {
   computeSaleReconciliation,
   SaleReconciliationResult,
 } from './saleIntegration';
-import { buildSanitizedBranchPayload, isDefaultMainBranch } from './branches';
+import { buildSanitizedBranchPayload } from './branches';
 import { normalizeInvSettings } from './settings';
 
 export async function ensureDefaultBranchInFirestore(
@@ -100,21 +100,14 @@ export async function saveBranchInFirestore(branch: InvBranch): Promise<void> {
     if (snap.exists()) {
       const existing = snap.data() as Partial<InvBranch>;
       const existingStatus = existing.status === 'trashed' ? 'trashed' : 'active';
-      const existingIsDefault = isDefaultMainBranch({
-        id: sanitized.id,
-        isDefault: Boolean(existing.isDefault),
-      });
       if (sanitized.status !== existingStatus) {
-        if (existingIsDefault) {
-          throw new Error('لا يمكن حذف الفرع الرئيسي الافتراضي');
-        }
         await updateDoc(ref, {
           status: sanitized.status,
+          isDefault: sanitized.isDefault,
           deletedAtMs:
             sanitized.status === 'trashed'
               ? (sanitized.deletedAtMs ?? Date.now())
               : deleteField(),
-          ...(existing.isDefault === undefined ? { isDefault: false } : {}),
           updatedAt: serverTimestamp(),
         });
       } else {
@@ -124,8 +117,8 @@ export async function saveBranchInFirestore(branch: InvBranch): Promise<void> {
           nameAr: sanitized.nameAr,
           address: sanitized.address || '',
           phone: sanitized.phone || '',
+          isDefault: sanitized.isDefault,
           sortOrder: sanitized.sortOrder,
-          ...(existing.isDefault === undefined ? { isDefault: false } : {}),
           updatedAt: serverTimestamp(),
         });
       }
@@ -137,9 +130,6 @@ export async function saveBranchInFirestore(branch: InvBranch): Promise<void> {
       });
     }
   } catch (error) {
-    if (error instanceof Error && error.message === 'لا يمكن حذف الفرع الرئيسي الافتراضي') {
-      throw error;
-    }
     handleFirestoreWriteError(error, OperationType.WRITE, `${INV_COLLECTIONS.branches}/${sanitized.id}`);
   }
 }
@@ -301,33 +291,39 @@ export async function createModelWithVariantsTx(params: {
         existingBarcodes,
         startCounter,
         requestedCodes,
+        reuseGaps: true,
       });
 
       // Verify generated barcodes do not exist in owner-scoped Firestore inv_barcodes
+      const chosenInTx = new Set<string>();
+      let cursor = nextCounter;
       for (let i = 0; i < codes.length; i++) {
         let candidate = codes[i];
         let bDocId = makeBarcodeDocId(ownerId, candidate);
         activeStepPath = `${INV_COLLECTIONS.barcodes}/${bDocId}`;
         let probe = await tx.get(invDoc('barcodes', bDocId));
         let guard = 0;
-        let cursor = nextCounter;
-        while (probe.exists() && guard < 25) {
+        while ((probe.exists() || chosenInTx.has(candidate)) && guard < 25) {
           candidate = formatBarcodeFromCounter(cursor);
           cursor += 1;
           guard += 1;
+          if (chosenInTx.has(candidate) || existingBarcodes.has(candidate)) {
+            continue;
+          }
           bDocId = makeBarcodeDocId(ownerId, candidate);
           activeStepPath = `${INV_COLLECTIONS.barcodes}/${bDocId}`;
           probe = await tx.get(invDoc('barcodes', bDocId));
         }
-        if (probe.exists()) {
+        if (probe.exists() || chosenInTx.has(candidate)) {
           throw new Error('تعذر توليد باركود فريد، حاول مرة أخرى');
         }
+        chosenInTx.add(candidate);
         codes[i] = candidate;
       }
 
       activeStepOp = OperationType.WRITE;
       activeStepPath = `${INV_COLLECTIONS.counters}/${counterId}`;
-      const finalCounter = Math.max(nextCounter, startCounter + input.variants.length);
+      const finalCounter = Math.max(startCounter, nextCounter, cursor);
       if (counterSnap.exists()) {
         tx.update(counterRef, {
           next: finalCounter,
@@ -2164,7 +2160,9 @@ export async function permanentlyDeleteVariantInFirestore(
   try {
     const batch = writeBatch(db);
     batch.delete(invDoc('variants', variant.id));
-    batch.delete(invDoc('barcodes', makeBarcodeDocId(variant.ownerId, variant.barcode)));
+    if (variant.barcode?.trim()) {
+      batch.delete(invDoc('barcodes', makeBarcodeDocId(variant.ownerId, variant.barcode)));
+    }
     if (variant.imageId) {
       batch.delete(invDoc('images', variant.imageId));
     }
@@ -2260,6 +2258,7 @@ export async function addVariantToModelTx(params: {
         existingBarcodes,
         startCounter,
         requestedCodes: [params.barcode],
+        reuseGaps: true,
       });
 
       let barcode = codes[0];
@@ -2272,6 +2271,9 @@ export async function addVariantToModelTx(params: {
         barcode = formatBarcodeFromCounter(cursor);
         cursor += 1;
         guard += 1;
+        if (existingBarcodes.has(barcode)) {
+          continue;
+        }
         bDocId = makeBarcodeDocId(ownerId, barcode);
         activeStepPath = `${INV_COLLECTIONS.barcodes}/${bDocId}`;
         probe = await tx.get(invDoc('barcodes', bDocId));
@@ -2282,7 +2284,7 @@ export async function addVariantToModelTx(params: {
 
       activeStepOp = OperationType.WRITE;
       activeStepPath = `${INV_COLLECTIONS.counters}/${counterId}`;
-      const finalCounter = Math.max(nextCounter, cursor);
+      const finalCounter = Math.max(startCounter, nextCounter, cursor);
       if (counterSnap.exists()) {
         tx.update(counterRef, { next: finalCounter, updatedAt: serverTimestamp() });
       } else {
@@ -2589,7 +2591,9 @@ export async function permanentlyDeleteModelInFirestore(
     }
     for (const v of variants) {
       batch.delete(invDoc('variants', v.id));
-      batch.delete(invDoc('barcodes', makeBarcodeDocId(ownerId, v.barcode)));
+      if (v.barcode?.trim()) {
+        batch.delete(invDoc('barcodes', makeBarcodeDocId(ownerId, v.barcode)));
+      }
       if (v.imageId) {
         batch.delete(invDoc('images', v.imageId));
       }

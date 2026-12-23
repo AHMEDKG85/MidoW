@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { getInvDict } from './i18n';
 import {
   ALL_BRANCHES_ID,
   DEFAULT_INVENTORY_CATEGORIES,
@@ -40,6 +41,7 @@ import {
 } from './lib/search';
 import {
   allocateUniqueBarcodes,
+  compareBarcodeCodes,
   formatBarcodeFromCounter,
   sanitizeBarcodeValue,
 } from './lib/barcode';
@@ -249,6 +251,55 @@ test('Code 128 barcode generator formats sequential unique codes and avoids coll
   assert.deepEqual(alloc.codes, ['MO00000003', 'CUSTOM100', 'MO00000004']);
   assert.equal(new Set(alloc.codes).size, 3);
   assert.equal(alloc.nextCounter, 5);
+
+  // Gap recycling: when MO00000002 & MO00000004 were permanently deleted, reuse lowest freed codes
+  // while keeping nextCounter >= startCounter (strictly monotonic for Firestore rules).
+  const withGaps = new Set(['MO00000001', 'MO00000003', 'MO00000005']);
+  const singleReuse = allocateUniqueBarcodes({
+    count: 1,
+    existingBarcodes: withGaps,
+    startCounter: 6,
+    reuseGaps: true,
+  });
+  assert.deepEqual(singleReuse.codes, ['MO00000002']);
+  assert.equal(singleReuse.nextCounter, 6);
+
+  const multiReuse = allocateUniqueBarcodes({
+    count: 3,
+    existingBarcodes: withGaps,
+    startCounter: 6,
+    reuseGaps: true,
+  });
+  assert.deepEqual(multiReuse.codes, ['MO00000002', 'MO00000004', 'MO00000006']);
+  assert.equal(multiReuse.nextCounter, 7);
+
+  // When no gaps exist, allocate next sequential code normally
+  const noGaps = new Set(['MO00000001', 'MO00000002', 'MO00000003']);
+  const seqNext = allocateUniqueBarcodes({
+    count: 1,
+    existingBarcodes: noGaps,
+    startCounter: 4,
+    reuseGaps: true,
+  });
+  assert.deepEqual(seqNext.codes, ['MO00000004']);
+  assert.equal(seqNext.nextCounter, 5);
+
+  // Labels page name renamed to ملصقات QR / QR Labels
+  assert.equal(getInvDict('ar').nav.labels, 'ملصقات QR');
+  assert.equal(getInvDict('en').nav.labels, 'QR Labels');
+
+  // Natural numeric QR code sorting (lowest -> highest & highest -> lowest)
+  const unsortedCodes = ['MO00000010', 'MO00000002', '', 'MO00000001', 'MO9', 'MO10'];
+  assert.deepEqual([...unsortedCodes].sort(compareBarcodeCodes), [
+    'MO00000001',
+    'MO00000002',
+    'MO9',
+    'MO00000010',
+    'MO10',
+    '',
+  ]);
+  assert.ok(compareBarcodeCodes('MO00000002', 'MO00000010') < 0);
+  assert.ok(compareBarcodeCodes('MO2', 'MO10') < 0);
 });
 
 test('smart counting increments repeated scans and calculates shortages and surpluses without mutating stock', () => {
@@ -1519,6 +1570,13 @@ test('MIDO OPTICS 40x26 mm Minimal Luxury QR label geometry, dynamic text helper
   assert.ok(exact.brandY < exact.priceY);
   assert.ok(exact.priceY < (exact.footerRuleY ?? 0));
   assert.ok((exact.footerRuleY ?? 0) < (exact.footerY ?? 0));
+  assert.ok((exact.footerY ?? 0) < exact.codeY);
+  const portraitLayout = computeQrLabelLayout(960, 1440, { widthMm: 40, heightMm: 60 });
+  assert.ok((portraitLayout.footerRuleY ?? 0) < (portraitLayout.footerY ?? 0));
+  assert.ok((portraitLayout.footerY ?? 0) < portraitLayout.codeY);
+  const wideLayout = computeQrLabelLayout(1200, 720, { widthMm: 50, heightMm: 30 });
+  assert.ok((wideLayout.footerRuleY ?? 0) < (wideLayout.footerY ?? 0));
+  assert.ok((wideLayout.footerY ?? 0) < wideLayout.codeY);
 
   // Dynamic text & price helpers
   assert.equal(

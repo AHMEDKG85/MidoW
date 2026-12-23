@@ -1063,55 +1063,63 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
   );
 
   const softDeleteBranch = useCallback(
-    async (branchId: string, options?: { skipActiveStockCheck?: boolean }): Promise<void> => {
+    async (branchId: string, _options?: { skipActiveStockCheck?: boolean }): Promise<void> => {
       assertOnlineForCloudMutation();
       const target = branches.find((b) => b.id === branchId);
       if (!target) throw new Error('الفرع غير موجود');
-      if (isDefaultMainBranch(target)) {
-        throw new Error('لا يمكن حذف الفرع الرئيسي الافتراضي');
-      }
-      if (!options?.skipActiveStockCheck) {
-        const activeVariantsList = variants.filter((v) => v.status === 'active');
-        const { totalUnits: stockUnits } = planBranchStockTransfers({
-          branchId,
-          activeVariants: activeVariantsList,
-          branchStock,
-        });
-        if (stockUnits > 0) {
-          throw new Error(`لا يمكن حذف الفرع لوجود ${stockUnits} قطعة مخزون نشطة به — انقل الكميات أولاً`);
-        }
-      }
 
-      const updated: InvBranch = { ...target, status: 'trashed', deletedAtMs: Date.now() };
+      const wasDefault = Boolean(target.isDefault) || isDefaultMainBranch(target);
+      const remainingActive = branches
+        .filter((b) => b.status === 'active' && b.id !== branchId)
+        .sort((a, b) => a.sortOrder - b.sortOrder);
+      const promotedBranch = wasDefault ? remainingActive[0] : undefined;
+
+      const updated: InvBranch = {
+        ...target,
+        isDefault: false,
+        status: 'trashed',
+        deletedAtMs: Date.now(),
+      };
+      const promotedUpdated = promotedBranch
+        ? { ...promotedBranch, isDefault: true }
+        : undefined;
+
       if (isCloudActive) {
         await saveBranchInFirestore(updated);
-        setCloudBranches((prev) => prev.map((b) => (b.id === branchId ? updated : b)));
+        if (promotedUpdated) {
+          await saveBranchInFirestore(promotedUpdated);
+        }
+        setCloudBranches((prev) =>
+          prev.map((b) => {
+            if (b.id === branchId) return updated;
+            if (promotedUpdated && b.id === promotedUpdated.id) return promotedUpdated;
+            return b;
+          })
+        );
       } else {
         commitLocalState((prev) => ({
           ...prev,
-          branches: prev.branches.map((b) => (b.id === branchId ? updated : b)),
+          branches: prev.branches.map((b) => {
+            if (b.id === branchId) return updated;
+            if (promotedUpdated && b.id === promotedUpdated.id) return promotedUpdated;
+            return b;
+          }),
         }));
       }
       if (activeBranchIdState === branchId) {
         const fallbackBranch =
-          branches.find(
-            (b) =>
-              b.status === 'active' &&
-              b.id !== branchId &&
-              (b.isDefault || b.id === DEFAULT_MAIN_BRANCH_ID)
-          ) || branches.find((b) => b.status === 'active' && b.id !== branchId);
+          remainingActive.find((b) => b.isDefault || b.id === DEFAULT_MAIN_BRANCH_ID) ||
+          remainingActive[0];
         setActiveBranchId(fallbackBranch ? fallbackBranch.id : ALL_BRANCHES_ID);
       }
     },
     [
       activeBranchIdState,
       assertOnlineForCloudMutation,
-      branchStock,
       branches,
       commitLocalState,
       isCloudActive,
       setActiveBranchId,
-      variants,
     ]
   );
 
@@ -1142,21 +1150,19 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
       assertOnlineForCloudMutation();
       const target = branches.find((b) => b.id === branchId);
       if (!target) return;
-      if (isDefaultMainBranch(target)) {
-        throw new Error('لا يمكن حذف الفرع الرئيسي نهائياً');
-      }
+      const wasDefault = Boolean(target.isDefault) || isDefaultMainBranch(target);
+      const remainingActive = branches
+        .filter((b) => b.status === 'active' && b.id !== branchId)
+        .sort((a, b) => a.sortOrder - b.sortOrder);
+      const promotedBranch =
+        wasDefault && remainingActive.length > 0 && !remainingActive.some((b) => b.isDefault)
+          ? remainingActive[0]
+          : undefined;
+      const promotedUpdated = promotedBranch
+        ? { ...promotedBranch, isDefault: true }
+        : undefined;
+
       const stockRows = branchStock.filter((s) => s.branchId === branchId);
-      if (!options?.skipActiveStockCheck) {
-        const activeVariantsList = variants.filter((v) => v.status === 'active');
-        const { totalUnits: stockUnits } = planBranchStockTransfers({
-          branchId,
-          activeVariants: activeVariantsList,
-          branchStock,
-        });
-        if (stockUnits > 0) {
-          throw new Error('لا يمكن حذف فرع يحتوي على كميات مخزون نشطة غير صفرية');
-        }
-      }
       const stockIdsToDelete = Array.from(
         new Set([
           ...stockRows.map((s) => s.id),
@@ -1164,21 +1170,28 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
         ])
       );
       if (isCloudActive) {
+        if (promotedUpdated) {
+          await saveBranchInFirestore(promotedUpdated);
+        }
         await permanentlyDeleteBranchInFirestore(branchId, stockIdsToDelete);
-        setCloudBranches((prev) => prev.filter((b) => b.id !== branchId));
+        setCloudBranches((prev) =>
+          prev
+            .filter((b) => b.id !== branchId)
+            .map((b) => (promotedUpdated && b.id === promotedUpdated.id ? promotedUpdated : b))
+        );
         setCloudBranchStock((prev) => prev.filter((s) => s.branchId !== branchId));
       } else {
         commitLocalState((prev) => ({
           ...prev,
-          branches: prev.branches.filter((b) => b.id !== branchId),
+          branches: prev.branches
+            .filter((b) => b.id !== branchId)
+            .map((b) => (promotedUpdated && b.id === promotedUpdated.id ? promotedUpdated : b)),
           branchStock: prev.branchStock.filter((s) => s.branchId !== branchId),
         }));
       }
       if (activeBranchIdState === branchId) {
         const fallbackBranch =
-          branches.find(
-            (b) => b.status === 'active' && b.id !== branchId && isDefaultMainBranch(b)
-          ) || branches.find((b) => b.status === 'active' && b.id !== branchId);
+          remainingActive.find((b) => isDefaultMainBranch(b)) || remainingActive[0];
         setActiveBranchId(fallbackBranch ? fallbackBranch.id : ALL_BRANCHES_ID);
       }
     },
@@ -1190,7 +1203,6 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
       commitLocalState,
       isCloudActive,
       setActiveBranchId,
-      variants,
     ]
   );
 
@@ -1436,6 +1448,7 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
         existingBarcodes: liveBarcodes,
         startCounter: curLocal.barcodeCounter,
         requestedCodes,
+        reuseGaps: true,
       });
 
       const modelId = generateInvId('mod');
@@ -1559,7 +1572,7 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
         branchStock: [...newBranchStock, ...prev.branchStock],
         images: [...newImages, ...prev.images],
         movements: [...newMovements, ...prev.movements],
-        barcodeCounter: nextCounter,
+        barcodeCounter: Math.max(prev.barcodeCounter, nextCounter),
       }));
 
       return { model: newModel, variants: newVariants, images: newImages, movements: newMovements };
@@ -1721,6 +1734,7 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
         existingBarcodes: existingBarcodesSet,
         startCounter: localStateRef.current.barcodeCounter,
         requestedCodes: [params.barcode],
+        reuseGaps: true,
       });
 
       const varId = generateInvId('var');
@@ -1812,7 +1826,7 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
         ),
         images: image ? [image, ...prev.images] : prev.images,
         movements: movement ? [movement, ...prev.movements] : prev.movements,
-        barcodeCounter: nextCounter,
+        barcodeCounter: Math.max(prev.barcodeCounter, nextCounter),
       }));
 
       return { variant, image, movement };
@@ -2353,9 +2367,6 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
       assertOnlineForCloudMutation();
       const sourceBranch = branches.find((b) => b.id === branchId);
       if (!sourceBranch) throw new Error('الفرع غير موجود');
-      if (isDefaultMainBranch(sourceBranch)) {
-        throw new Error('لا يمكن حذف الفرع الرئيسي الافتراضي');
-      }
       const destBranch = branches.find((b) => b.id === targetBranchId && b.status === 'active');
       if (!destBranch || destBranch.id === branchId) {
         throw new Error('يرجى اختيار فرع بديل صالح لنقل المخزون إليه');

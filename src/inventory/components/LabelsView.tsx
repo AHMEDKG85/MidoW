@@ -339,7 +339,7 @@ export const LabelsView: React.FC<LabelsViewProps> = ({
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="text-base font-extrabold text-slate-900 dark:text-white">
-              {isEn ? 'MIDO OPTICS QR Labels' : 'ملصقات QR لمنتجات MIDO OPTICS'}
+              {isEn ? 'QR Labels' : 'ملصقات QR'}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
               {isEn

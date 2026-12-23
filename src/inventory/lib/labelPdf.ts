@@ -347,11 +347,12 @@ export const MIDO_QR_LABEL_SPEC = {
   textRightPadMm: 1.9,
   textWidthMm: 14.3, // 40 - 23.8 - 1.9
   textCenterXMm: 30.95, // 23.8 + 14.3 / 2
-  nameCenterYMm: 6.6,
-  priceCenterYMm: 12.6,
-  footerRuleYMm: 16.9,
+  nameCenterYMm: 6.3,
+  priceCenterYMm: 12.2,
+  footerRuleYMm: 16.2,
   footerRuleHalfWidthMm: 4.8,
-  footerCenterYMm: 20.1,
+  footerCenterYMm: 18.8,
+  codeCenterYMm: 21.85,
 } as const;
 
 export const LABEL_PRINT_PX_PER_MM = 24; // ~610 DPI for razor-sharp thermal & A4 QR modules
@@ -623,7 +624,7 @@ export function computeQrLabelLayout(
         : Math.max(16, Math.round(widthPx * 0.05));
     const padY = Math.max(16, Math.round(heightPx * 0.035));
     const maxQrW = Math.max(96, widthPx - padX * 2);
-    const maxQrH = Math.max(96, Math.round(heightPx * 0.55));
+    const maxQrH = Math.max(96, Math.round(heightPx * 0.52));
     const desiredQrPx =
       options?.qrSizeMm != null && options?.widthMm
         ? Math.round(options.qrSizeMm * (widthPx / options.widthMm))
@@ -649,12 +650,12 @@ export function computeQrLabelLayout(
       textCenterX: Math.round(widthPx / 2),
       textWidth,
       dividerY,
-      brandY: Math.round(textAreaTop + textAreaH * 0.2),
-      colorY: Math.round(textAreaTop + textAreaH * 0.36),
-      priceY: Math.round(textAreaTop + textAreaH * 0.58),
-      codeY: Math.round(textAreaTop + textAreaH * 0.85),
-      footerRuleY: Math.round(textAreaTop + textAreaH * 0.72),
-      footerY: Math.round(textAreaTop + textAreaH * 0.86),
+      brandY: Math.round(textAreaTop + textAreaH * 0.165),
+      colorY: Math.round(textAreaTop + textAreaH * 0.29),
+      priceY: Math.round(textAreaTop + textAreaH * 0.48),
+      codeY: Math.round(textAreaTop + textAreaH * 0.9),
+      footerRuleY: Math.round(textAreaTop + textAreaH * 0.66),
+      footerY: Math.round(textAreaTop + textAreaH * 0.78),
     };
   }
 
@@ -700,6 +701,7 @@ export function computeQrLabelLayout(
     const priceY = Math.round(MIDO_QR_LABEL_SPEC.priceCenterYMm * pxPerMmY);
     const footerRuleY = Math.round(MIDO_QR_LABEL_SPEC.footerRuleYMm * pxPerMmY);
     const footerY = Math.round(MIDO_QR_LABEL_SPEC.footerCenterYMm * pxPerMmY);
+    const codeY = Math.round(MIDO_QR_LABEL_SPEC.codeCenterYMm * pxPerMmY);
 
     return {
       isPortrait: false,
@@ -714,7 +716,7 @@ export function computeQrLabelLayout(
       brandY: nameY,
       colorY: Math.round((nameY + priceY) / 2),
       priceY,
-      codeY: footerY,
+      codeY,
       footerRuleY,
       footerY,
     };
@@ -752,12 +754,12 @@ export function computeQrLabelLayout(
     textX,
     textCenterX,
     textWidth,
-    brandY: Math.round(heightPx * 0.25),
-    colorY: Math.round(heightPx * 0.38),
-    priceY: Math.round(heightPx * 0.52),
-    codeY: Math.round(heightPx * 0.8),
-    footerRuleY: Math.round(heightPx * 0.67),
-    footerY: Math.round(heightPx * 0.8),
+    brandY: Math.round(heightPx * 0.21),
+    colorY: Math.round(heightPx * 0.33),
+    priceY: Math.round(heightPx * 0.485),
+    codeY: Math.round(heightPx * 0.86),
+    footerRuleY: Math.round(heightPx * 0.645),
+    footerY: Math.round(heightPx * 0.75),
   };
 }
 
@@ -897,16 +899,24 @@ export function renderQrLabelCanvas(
   ctx.textBaseline = 'middle';
   ctx.fillStyle = theme.nameColor;
 
-  // (a) Product Name — e.g. MIDO BLACK (wraps cleanly to 2 balanced lines if long)
-  const preferredNamePx = (isExact ? mmMin(2.4) : Math.round(refScale * 0.125)) * (isExact ? textScale : 1);
-  const minSingleLinePx = isExact ? mmMin(1.7) : Math.round(refScale * 0.088);
+  // (a) Product Name — always place color (e.g. BLACK) on a new row beneath the brand name
+  const bClean = String(item.brand || '').trim();
+  const cClean = String(item.colorName || '').trim();
+  const hasDistinctBrandAndColor = Boolean(
+    bClean &&
+      cClean &&
+      !bClean.toLowerCase().includes(cClean.toLowerCase()) &&
+      !cClean.toLowerCase().includes(bClean.toLowerCase())
+  );
+  const preferredNamePx = (isExact ? mmMin(2.4) : Math.round(refScale * 0.115)) * (isExact ? textScale : 1);
+  const minSingleLinePx = isExact ? mmMin(1.7) : Math.round(refScale * 0.082);
   ctx.font = `800 ${preferredNamePx}px "Cairo", "Segoe UI", Arial, sans-serif`;
   const singleFits = ctx.measureText(displayName).width <= availW;
   const nameLines = splitProductNameLines(
     item.brand,
     item.colorName,
     displayName,
-    !singleFits && displayName.length > 10
+    hasDistinctBrandAndColor || (!singleFits && displayName.length > 10)
   );
 
   if (nameLines.length === 1) {
@@ -928,7 +938,7 @@ export function renderQrLabelCanvas(
       ctx,
       line1,
       availW,
-      isExact ? mmMin(2.25) : Math.round(refScale * 0.115),
+      isExact ? mmMin(2.25) : Math.round(refScale * 0.105),
       Math.max(9, mmMin(1.35)),
       800,
       '"Cairo", "Segoe UI", Arial, sans-serif'
@@ -937,7 +947,7 @@ export function renderQrLabelCanvas(
       ctx,
       line2,
       availW,
-      isExact ? mmMin(2.1) : Math.round(refScale * 0.105),
+      isExact ? mmMin(2.1) : Math.round(refScale * 0.095),
       Math.max(9, mmMin(1.28)),
       700,
       '"Cairo", "Segoe UI", Arial, sans-serif'
@@ -983,7 +993,11 @@ export function renderQrLabelCanvas(
 
     if (isFramedPrice && theme.priceBg) {
       const boxW = Math.min(availW, Math.max(totalW + mmMin(2.4), availW * 0.82));
-      const boxH = Math.max(amtSize * 1.55, isExact ? mmMin(4.9) : heightPx * 0.2);
+      const boxH = isExact
+        ? Math.max(amtSize * 1.5, mmMin(4.6))
+        : isPortrait
+        ? Math.min(Math.round(refScale * 0.24), Math.max(amtSize * 1.5, mmMin(5.2)))
+        : Math.min(Math.round(heightPx * 0.175), Math.max(amtSize * 1.48, mmMin(4.5)));
       const boxX = centerX - boxW / 2;
       const boxY = layout.priceY - boxH / 2;
       const radius = theme.priceStyle === 'pill' ? boxH / 2 : mmMin(0.65);
@@ -1027,35 +1041,84 @@ export function renderQrLabelCanvas(
   ctx.restore();
 
   // (d) Bottom Identity: MIDO OPTICS wordmark OR minimal MO monogram
-  const footerY = layout.footerY ?? Math.round(heightPx * 0.78);
+  const hasQrText = Boolean(qrPayload);
+  const baseFooterY = layout.footerY ?? Math.round(heightPx * 0.73);
+  const footerY =
+    isExact && footerStyle === 'monogram' && hasQrText
+      ? mmY(18.55)
+      : isExact && !hasQrText
+      ? mmY(20.1)
+      : isPortrait && footerStyle === 'monogram' && hasQrText
+      ? baseFooterY - Math.round(refScale * 0.03)
+      : baseFooterY;
   ctx.direction = 'ltr';
   ctx.fillStyle = theme.footerColor;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
   if (footerStyle === 'monogram') {
-    const boxSize = isExact ? mmMin(4.8) : Math.round(refScale * 0.24);
+    const boxSize = isExact
+      ? mmMin(hasQrText ? 3.5 : 4.8)
+      : isPortrait && hasQrText
+      ? Math.round(refScale * 0.14)
+      : Math.round(refScale * (hasQrText ? 0.175 : 0.24));
     ctx.save();
     ctx.strokeStyle = theme.footerColor;
-    ctx.lineWidth = Math.max(1.2, mmMin(0.2));
-    drawRoundedRectPath(ctx, centerX - boxSize * 0.68, footerY - boxSize * 0.48, boxSize * 1.36, boxSize * 0.96, mmMin(0.45));
+    ctx.lineWidth = Math.max(1.2, mmMin(0.18));
+    drawRoundedRectPath(
+      ctx,
+      centerX - boxSize * 0.68,
+      footerY - boxSize * 0.48,
+      boxSize * 1.36,
+      boxSize * 0.96,
+      mmMin(0.4)
+    );
     ctx.stroke();
     ctx.font = `700 ${boxSize * 0.56}px Georgia, "Times New Roman", serif`;
-    ctx.fillText('MO', centerX, footerY + mmMin(0.08));
+    ctx.fillText('MO', centerX, footerY + mmMin(0.06));
     ctx.restore();
   } else {
     const wordmark = 'MIDO OPTICS';
-    const wordFont = isExact ? mmMin(1.78) : Math.round(refScale * 0.088);
+    const wordFont = isExact ? mmMin(hasQrText ? 1.62 : 1.78) : Math.round(refScale * (hasQrText ? 0.082 : 0.088));
     fitCanvasText(
       ctx,
       wordmark,
       availW,
       wordFont,
-      Math.max(8, mmMin(1.05)),
+      Math.max(8, mmMin(1.0)),
       700,
       'Georgia, "Times New Roman", serif'
     );
     ctx.fillText(wordmark, centerX, footerY, availW);
+  }
+
+  // (e) QR code payload text directly beneath MIDO OPTICS / MO
+  if (hasQrText) {
+    const codeY = isExact
+      ? mmY(footerStyle === 'monogram' ? 22.05 : 21.65)
+      : Math.min(
+          heightPx - mmY(borderInset + (theme.borderInner ? 1.35 : 0.95)),
+          layout.codeY ?? Math.round(heightPx * 0.845)
+        );
+    const preferredCodePx = isExact
+      ? mmMin(1.52) * Math.min(1.12, textScale)
+      : Math.round(refScale * 0.082);
+    ctx.save();
+    ctx.direction = 'ltr';
+    ctx.fillStyle = theme.nameColor;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    fitCanvasText(
+      ctx,
+      qrPayload,
+      availW,
+      preferredCodePx,
+      Math.max(8, mmMin(0.95)),
+      700,
+      '"JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace'
+    );
+    ctx.fillText(qrPayload, centerX, codeY, availW);
+    ctx.restore();
   }
 
   return canvas;

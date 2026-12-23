@@ -236,10 +236,6 @@ export const BranchesView: React.FC<BranchesViewProps> = ({
   };
 
   const openDeleteModal = (branch: InvBranch) => {
-    if (isDefaultMainBranch(branch)) {
-      onToast(isAr ? 'لا يمكن حذف الفرع الرئيسي الافتراضي' : 'Default branch cannot be deleted');
-      return;
-    }
     const others = activeBranches.filter((b) => b.id !== branch.id);
     const defaultDest = others.find((b) => isDefaultMainBranch(b)) || others[0];
     setTransferDestBranchId(defaultDest?.id || '');
@@ -247,15 +243,17 @@ export const BranchesView: React.FC<BranchesViewProps> = ({
     setDeleteTargetBranch(branch);
   };
 
-  const handleConfirmDelete = async (permanent = false) => {
+  const handleConfirmDelete = async (permanent = false, transferFirst = true) => {
     if (!deleteTargetBranch) return;
     const stats = branchStatsMap.get(deleteTargetBranch.id);
     const activeUnits = stats?.totalUnits ?? 0;
+    const otherBranches = activeBranches.filter((b) => b.id !== deleteTargetBranch.id);
+    const shouldTransfer = activeUnits > 0 && transferFirst && otherBranches.length > 0;
 
     setDeleting(true);
     setDeleteError(null);
     try {
-      if (activeUnits > 0) {
+      if (shouldTransfer) {
         if (!onTransferAndDeleteBranch) {
           throw new Error(
             isAr
@@ -367,7 +365,6 @@ export const BranchesView: React.FC<BranchesViewProps> = ({
           };
           const isCurrent = activeBranchId === branch.id;
           const displayName = getBranchDisplayName(branch, lang);
-          const deleteBlocked = isDefaultMainBranch(branch);
 
           return (
             <div
@@ -419,26 +416,17 @@ export const BranchesView: React.FC<BranchesViewProps> = ({
                     <button
                       type="button"
                       onClick={() => openDeleteModal(branch)}
-                      aria-disabled={deleteBlocked}
                       aria-label={isAr ? `حذف فرع ${displayName}` : `Delete branch ${displayName}`}
                       title={
-                        deleteBlocked
+                        stats.totalUnits > 0
                           ? isAr
-                            ? 'لا يمكن حذف الفرع الرئيسي'
-                            : 'Default branch cannot be deleted'
-                          : stats.totalUnits > 0
-                            ? isAr
-                              ? `حذف الفرع (سيتم نقل ${stats.totalUnits} قطعة أولاً)`
-                              : `Delete branch (will transfer ${stats.totalUnits} units first)`
-                            : isAr
-                              ? 'حذف الفرع'
-                              : 'Delete branch'
+                            ? `حذف الفرع (به ${stats.totalUnits} قطعة — يمكنك النقل أو الحذف المباشر)`
+                            : `Delete branch (${stats.totalUnits} units — transfer or delete directly)`
+                          : isAr
+                            ? 'حذف الفرع'
+                            : 'Delete branch'
                       }
-                      className={`p-2 rounded-lg bg-[#0d1722] border border-white/10 text-rose-300 transition ${
-                        deleteBlocked
-                          ? 'opacity-35 cursor-not-allowed'
-                          : 'hover:bg-rose-500/15 hover:border-rose-400/40 cursor-pointer'
-                      }`}
+                      className="p-2 rounded-lg bg-[#0d1722] border border-white/10 text-rose-300 transition hover:bg-rose-500/15 hover:border-rose-400/40 cursor-pointer"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -714,14 +702,29 @@ export const BranchesView: React.FC<BranchesViewProps> = ({
                   </div>
                 )}
 
-                {activeUnits > 0 ? (
+                {isDefaultMainBranch(deleteTargetBranch) && (
+                  <div className="p-3 rounded-xl bg-sky-50 dark:bg-sky-500/15 border border-sky-300 dark:border-sky-400/30 text-sky-900 dark:text-sky-200 text-xs font-medium leading-relaxed flex items-start gap-2">
+                    <Building2 className="w-4 h-4 shrink-0 mt-0.5 text-sky-600 dark:text-sky-300" />
+                    <span>
+                      {isAr
+                        ? otherBranches.length > 0
+                          ? `هذا هو الفرع الرئيسي الحالي. عند حذفه سيتم تعيين "${getBranchDisplayName(otherBranches[0], lang)}" تلقائياً كفرع رئيسي.`
+                          : 'هذا هو الفرع الرئيسي والوحيد حالياً. يمكنك حذفه وإضافة فرع جديد لاحقاً.'
+                        : otherBranches.length > 0
+                          ? `This is the current main branch. After deleting it, "${getBranchDisplayName(otherBranches[0], lang)}" will become the main branch automatically.`
+                          : 'This is the main and only active branch. You can delete it and add a new branch later.'}
+                    </span>
+                  </div>
+                )}
+
+                {activeUnits > 0 && otherBranches.length > 0 ? (
                   <>
                     <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-500/15 border border-amber-300 dark:border-amber-400/30 text-amber-900 dark:text-amber-200 text-xs font-medium leading-relaxed flex items-start gap-2">
                       <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-300" />
                       <span>
                         {isAr
-                          ? `يحتوي هذا الفرع على ${activeUnits} قطعة مخزون نشطة (${targetStats?.inStockVariants ?? 0} صنف). اختر الفرع البديل لنقل كل الكميات إليه تلقائياً ثم نقل الفرع إلى سلة المحذوفات.`
-                          : `This branch has ${activeUnits} active units across ${targetStats?.inStockVariants ?? 0} variants. Choose a destination branch to transfer all stock before moving this branch to trash.`}
+                          ? `يحتوي هذا الفرع على ${activeUnits} قطعة مخزون نشطة (${targetStats?.inStockVariants ?? 0} صنف). يمكنك نقلها للفرع البديل ثم الحذف، أو الحذف المباشر بدون نقل.`
+                          : `This branch has ${activeUnits} active units across ${targetStats?.inStockVariants ?? 0} variants. Transfer them to another branch before deleting, or delete directly without transferring.`}
                       </span>
                     </div>
 
@@ -744,6 +747,15 @@ export const BranchesView: React.FC<BranchesViewProps> = ({
                       </select>
                     </div>
                   </>
+                ) : activeUnits > 0 ? (
+                  <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-500/15 border border-amber-300 dark:border-amber-400/30 text-amber-900 dark:text-amber-200 text-xs font-medium leading-relaxed flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-300" />
+                    <span>
+                      {isAr
+                        ? `يحتوي هذا الفرع على ${activeUnits} قطعة مخزون ولا يوجد فرع آخر للنقل إليه. سيتم نقله للسلة أو حذفه نهائياً مع إزالة أرصدة هذا الفرع.`
+                        : `This branch has ${activeUnits} active units and no other branch to transfer to. You can still move it to trash or permanently delete it along with its branch stock rows.`}
+                    </span>
+                  </div>
                 ) : (
                   <p className="text-sm text-slate-700 dark:text-[#c7d6e4] leading-relaxed">
                     {isAr
@@ -761,53 +773,85 @@ export const BranchesView: React.FC<BranchesViewProps> = ({
                   >
                     {dict.actions.cancel}
                   </button>
-                  <button
-                    type="button"
-                    disabled={deleting || (activeUnits > 0 && !transferDestBranchId)}
-                    onClick={() => void handleConfirmDelete(false)}
-                    className="px-4 py-2.5 rounded-xl text-xs font-bold border border-rose-300 dark:border-rose-400/40 bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-200 hover:bg-rose-100 dark:hover:bg-rose-500/20 disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>
-                      {deleting
-                        ? isAr
-                          ? 'جاري التنفيذ...'
-                          : 'Working...'
-                        : activeUnits > 0
-                          ? isAr
-                            ? 'نقل وسلة المحذوفات'
-                            : 'Transfer & Trash'
-                          : isAr
-                            ? 'نقل إلى المحذوفات'
-                            : 'Move to Trash'}
-                    </span>
-                  </button>
-                  {(onPermanentDeleteBranch || (activeUnits > 0 && onTransferAndDeleteBranch)) && (
-                    <button
-                      type="button"
-                      disabled={deleting || (activeUnits > 0 && !transferDestBranchId)}
-                      onClick={() => void handleConfirmDelete(true)}
-                      className="px-5 py-2.5 rounded-xl text-xs font-bold bg-rose-600 text-white hover:bg-rose-500 disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>
-                        {deleting
-                          ? isAr
-                            ? activeUnits > 0
-                              ? 'جاري النقل والحذف...'
-                              : 'جاري الحذف...'
-                            : activeUnits > 0
-                              ? 'Transferring & deleting...'
-                              : 'Deleting...'
-                          : activeUnits > 0
+                  {activeUnits > 0 && otherBranches.length > 0 ? (
+                    <>
+                      <button
+                        type="button"
+                        disabled={deleting || !transferDestBranchId}
+                        onClick={() => void handleConfirmDelete(false, true)}
+                        className="px-4 py-2.5 rounded-xl text-xs font-bold border border-amber-300 dark:border-amber-400/40 bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-500/25 disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <ArrowRightLeft className="w-3.5 h-3.5" />
+                        <span>
+                          {deleting
                             ? isAr
-                              ? 'نقل وحذف نهائي'
-                              : 'Transfer & Delete Permanently'
+                              ? 'جاري التنفيذ...'
+                              : 'Working...'
                             : isAr
-                              ? 'حذف نهائي'
-                              : 'Delete Permanently'}
-                      </span>
-                    </button>
+                              ? 'نقل ثم حذف'
+                              : 'Transfer & Trash'}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={deleting}
+                        onClick={() => void handleConfirmDelete(false, false)}
+                        className="px-4 py-2.5 rounded-xl text-xs font-bold border border-rose-300 dark:border-rose-400/40 bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-200 hover:bg-rose-100 dark:hover:bg-rose-500/20 disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>{isAr ? 'حذف للسلة مباشرة' : 'Trash Directly'}</span>
+                      </button>
+                      {onPermanentDeleteBranch && (
+                        <button
+                          type="button"
+                          disabled={deleting}
+                          onClick={() => void handleConfirmDelete(true, false)}
+                          className="px-4 py-2.5 rounded-xl text-xs font-bold bg-rose-600 text-white hover:bg-rose-500 disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>{isAr ? 'حذف نهائي مباشر' : 'Delete Directly'}</span>
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        disabled={deleting}
+                        onClick={() => void handleConfirmDelete(false, false)}
+                        className="px-4 py-2.5 rounded-xl text-xs font-bold border border-rose-300 dark:border-rose-400/40 bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-200 hover:bg-rose-100 dark:hover:bg-rose-500/20 disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>
+                          {deleting
+                            ? isAr
+                              ? 'جاري التنفيذ...'
+                              : 'Working...'
+                            : isAr
+                              ? 'نقل إلى المحذوفات'
+                              : 'Move to Trash'}
+                        </span>
+                      </button>
+                      {onPermanentDeleteBranch && (
+                        <button
+                          type="button"
+                          disabled={deleting}
+                          onClick={() => void handleConfirmDelete(true, false)}
+                          className="px-5 py-2.5 rounded-xl text-xs font-bold bg-rose-600 text-white hover:bg-rose-500 disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>
+                            {deleting
+                              ? isAr
+                                ? 'جاري الحذف...'
+                                : 'Deleting...'
+                              : isAr
+                                ? 'حذف نهائي'
+                                : 'Delete Permanently'}
+                          </span>
+                        </button>
+                      )}
+                    </>
                   )}
                 </div>
               </div>

@@ -14,14 +14,26 @@ export function sanitizeBarcodeValue(raw: string): string {
     .slice(0, 64);
 }
 
+/** Natural numeric comparison so MO00000002 < MO00000010 and MO2 < MO10. */
+export function compareBarcodeCodes(a: string, b: string): number {
+  const cleanA = String(a || '').trim().toUpperCase();
+  const cleanB = String(b || '').trim().toUpperCase();
+  if (!cleanA && !cleanB) return 0;
+  if (!cleanA) return 1;
+  if (!cleanB) return -1;
+  return cleanA.localeCompare(cleanB, 'en', { numeric: true, sensitivity: 'base' });
+}
+
 export function allocateUniqueBarcodes(params: {
   count: number;
   existingBarcodes: Set<string>;
   startCounter: number;
   requestedCodes?: Array<string | undefined>;
+  reuseGaps?: boolean;
 }): { codes: string[]; nextCounter: number } {
   const used = new Set(Array.from(params.existingBarcodes).map((c) => c.toUpperCase()));
-  let cursor = Math.max(1, Math.trunc(params.startCounter));
+  const baseStartCounter = Math.max(1, Math.trunc(params.startCounter));
+  let cursor = params.reuseGaps ? 1 : baseStartCounter;
   const codes: string[] = [];
 
   for (let i = 0; i < params.count; i++) {
@@ -44,7 +56,7 @@ export function allocateUniqueBarcodes(params: {
     cursor += 1;
   }
 
-  return { codes, nextCounter: cursor };
+  return { codes, nextCounter: Math.max(baseStartCounter, cursor) };
 }
 
 export function renderCode128ToCanvas(
