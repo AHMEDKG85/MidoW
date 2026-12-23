@@ -14,7 +14,6 @@ import {
   Plus,
   Send,
   Settings,
-  Star,
   Tag,
   Users,
   Wrench,
@@ -34,7 +33,6 @@ interface HeaderProps {
   onToggleLang?: () => void;
   shopName: string;
   syncIssuesCount?: number;
-  unreadReviewsCount?: number;
   inventoryLowStockCount?: number;
 }
 
@@ -59,13 +57,6 @@ const ALL_NAV_ITEMS: NavItemDef[] = [
     subtitle: 'مخزن العدسات البصرية (SPH / CYL) والباركود والجرد',
     icon: Disc3,
     highlight: true,
-  },
-  {
-    id: 'reviews',
-    label: 'تقييمات',
-    shortLabel: 'تقييمات',
-    subtitle: 'تقييمات ورسائل العملاء وطلبات الضبط بعد الاستلام',
-    icon: Star,
   },
   {
     id: 'settings',
@@ -150,7 +141,6 @@ export const Header: React.FC<HeaderProps> = ({
   onToggleLang,
   shopName,
   syncIssuesCount = 0,
-  unreadReviewsCount = 0,
   inventoryLowStockCount = 0,
 }) => {
   const navLabels = NAV_TRANSLATIONS[lang];
@@ -545,7 +535,6 @@ export const Header: React.FC<HeaderProps> = ({
               {barItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = activePage === item.id;
-                const showReviewsBadge = item.id === 'reviews' && unreadReviewsCount > 0;
                 const showLowStockBadge = item.id === 'inventory' && lowStockBadge > 0;
                 return (
                   <a
@@ -565,11 +554,6 @@ export const Header: React.FC<HeaderProps> = ({
                   >
                     <Icon className="w-5 h-5 shrink-0" />
                     <span>{item.label}</span>
-                    {showReviewsBadge && (
-                      <span className="min-w-[18px] h-[18px] px-1 rounded-md bg-amber-600 text-white text-[10px] font-extrabold inline-flex items-center justify-center tabular-nums">
-                        {unreadReviewsCount > 99 ? '99+' : unreadReviewsCount}
-                      </span>
-                    )}
                     {showLowStockBadge && (
                       <span
                         title={lang === 'en' ? 'Low stock alerts' : 'تنبيهات انخفاض المخزون'}
@@ -606,11 +590,6 @@ export const Header: React.FC<HeaderProps> = ({
                 <span className="hidden sm:inline">
                   {activeMenuItem ? activeMenuItem.shortLabel : t(lang, 'more')}
                 </span>
-                {unreadReviewsCount > 0 && !barIds.includes('reviews') && (
-                  <span className="min-w-[18px] h-[18px] px-1 rounded-md bg-amber-600 text-white text-[10px] font-extrabold inline-flex items-center justify-center tabular-nums">
-                    {unreadReviewsCount > 99 ? '99+' : unreadReviewsCount}
-                  </span>
-                )}
                 <ChevronDown
                   className={`hidden sm:inline md:hidden w-3.5 h-3.5 transition-transform ${
                     menuOpen ? 'rotate-180' : ''
@@ -675,11 +654,6 @@ export const Header: React.FC<HeaderProps> = ({
                           <span className="min-w-0 flex-1">
                             <span className="flex items-center justify-between gap-2 text-xs sm:text-sm font-bold leading-tight">
                               <span>{item.label}</span>
-                              {item.id === 'reviews' && unreadReviewsCount > 0 && (
-                                <span className="min-w-[18px] h-[18px] px-1 rounded-md bg-amber-600 text-white text-[10px] font-extrabold inline-flex items-center justify-center tabular-nums">
-                                  {unreadReviewsCount > 99 ? '99+' : unreadReviewsCount}
-                                </span>
-                              )}
                               {item.id === 'inventory' && lowStockBadge > 0 && (
                                 <span className="min-w-[18px] h-[18px] px-1 rounded-md bg-amber-600 text-white text-[10px] font-extrabold inline-flex items-center justify-center tabular-nums">
                                   {lowStockBadge}
@@ -792,11 +766,6 @@ export const Header: React.FC<HeaderProps> = ({
                 <X className="w-[22px] h-[22px] shrink-0" />
               ) : (
                 <Menu className="w-[22px] h-[22px] shrink-0" />
-              )}
-              {unreadReviewsCount > 0 && !barIds.includes('reviews') && (
-                <span className="absolute -top-1.5 -right-4 min-w-[15px] h-[15px] px-1 rounded-md bg-amber-600 text-white text-[9px] font-extrabold inline-flex items-center justify-center tabular-nums">
-                  {unreadReviewsCount > 99 ? '99+' : unreadReviewsCount}
-                </span>
               )}
             </span>
             <span className="text-[10px] leading-tight whitespace-nowrap">

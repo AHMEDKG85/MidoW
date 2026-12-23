@@ -425,7 +425,6 @@ export type NavPage =
   | 'inventory'
   | 'lens-inventory'
   | 'web-orders'
-  | 'reviews'
   | 'repairs'
   | 'repair-orders'
   | 'archive'

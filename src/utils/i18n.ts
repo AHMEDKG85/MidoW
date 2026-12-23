@@ -43,11 +43,6 @@ export const NAV_TRANSLATIONS: Record<UiLanguage, Record<NavPage, NavTranslation
       shortLabel: 'العدسات',
       subtitle: 'مخزن العدسات البصرية (SPH / CYL) والباركود والجرد',
     },
-    reviews: {
-      label: 'تقييمات',
-      shortLabel: 'تقييمات',
-      subtitle: 'تقييمات ورسائل العملاء وطلبات الضبط بعد الاستلام',
-    },
     settings: {
       label: 'الإعدادات',
       shortLabel: 'الإعدادات',
@@ -102,11 +97,6 @@ export const NAV_TRANSLATIONS: Record<UiLanguage, Record<NavPage, NavTranslation
       label: 'Lens Inventory',
       shortLabel: 'Lenses',
       subtitle: 'Optical lenses matrix (SPH / CYL), barcode & audits',
-    },
-    reviews: {
-      label: 'Reviews',
-      shortLabel: 'Reviews',
-      subtitle: 'Post-delivery ratings & adjustment requests',
     },
     settings: {
       label: 'Settings',

@@ -63,9 +63,6 @@ const PriceListPage = lazyWithChunkRetry(() =>
 const ArchivePage = lazyWithChunkRetry(() =>
   import('./components/ArchivePage').then((m) => ({ default: m.ArchivePage }))
 );
-const ReviewsPage = lazyWithChunkRetry(() =>
-  import('./components/ReviewsPage').then((m) => ({ default: m.ReviewsPage }))
-);
 const SyncStatusPage = lazyWithChunkRetry(() =>
   import('./components/SyncStatusPage').then((m) => ({ default: m.SyncStatusPage }))
 );
@@ -99,7 +96,6 @@ import {
   CustomerRecord,
   NavPage,
   ORDER_READY_STAGE,
-  OrderFeedbackRecord,
   RepairRecord,
 } from './types/optics';
 import { resolveInvoiceProfileId } from './utils/family';
@@ -112,13 +108,11 @@ import {
   buildRepairStageWhatsAppDispatch,
   buildRepairTrackingUrl,
   buildStageWhatsAppDispatch,
-  countUnreadOrPendingFeedbacks,
   formatFirebaseAuthError,
   generateCustomerId,
   normalizeCustomerStageValue,
   resolveCustomerTrackingUrl,
   sanitizeId,
-  summarizeOrderFeedbacks,
 } from './utils/optics';
 import {
   copyReceiptImageToClipboard,
@@ -127,18 +121,6 @@ import {
   ThermalRollWidth,
   triggerImageDownload,
 } from './utils/receiptImage';
-
-const REVIEWS_LAST_SEEN_STORAGE_KEY = 'mido_reviews_last_seen_v1';
-
-function getInitialReviewsLastSeenAt(): number {
-  try {
-    const raw = localStorage.getItem(REVIEWS_LAST_SEEN_STORAGE_KEY);
-    const parsed = raw ? Number(raw) : 0;
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
-  } catch {
-    return 0;
-  }
-}
 
 function getInitialTheme(): 'light' | 'dark' {
   try {
@@ -196,17 +178,7 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
     useState<RepairWhatsAppDispatchItem | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [authError, setAuthError] = useState<AuthErrorSummary | null>(null);
-  const [reviewsLastSeenAtMs, setReviewsLastSeenAtMs] = useState<number>(
-    getInitialReviewsLastSeenAt
-  );
-  const [visitReviewCutoffMs, setVisitReviewCutoffMs] = useState<number>(
-    getInitialReviewsLastSeenAt
-  );
-  const [incomingFeedbackAlert, setIncomingFeedbackAlert] =
-    useState<OrderFeedbackRecord | null>(null);
   const previousPageRef = useRef<NavPage>('customers');
-  const sessionStartedAtRef = useRef<number>(Date.now());
-  const knownFeedbackTokensRef = useRef<Set<string> | null>(null);
   const deliveringIdsRef = useRef<Set<string>>(new Set());
   const [deliveringCustomerIds, setDeliveringCustomerIds] = useState<string[]>([]);
   const [quickSearchOpen, setQuickSearchOpen] = useState(false);
@@ -270,56 +242,6 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
     const timer = window.setTimeout(() => setToastMsg(null), 2800);
     return () => window.clearTimeout(timer);
   }, [toastMsg]);
-
-  const markReviewsAsRead = useCallback((clearHighlight = false) => {
-    const now = Date.now();
-    setReviewsLastSeenAtMs(now);
-    if (clearHighlight) {
-      setVisitReviewCutoffMs(now);
-    }
-    try {
-      localStorage.setItem(REVIEWS_LAST_SEEN_STORAGE_KEY, String(now));
-    } catch {
-      // ignore storage errors
-    }
-  }, []);
-
-  // Detect brand-new incoming customer feedback / messages during active session
-  useEffect(() => {
-    if (knownFeedbackTokensRef.current === null) {
-      knownFeedbackTokensRef.current = new Set(store.orderFeedbacks.map((fb) => fb.tok));
-      return;
-    }
-    const known = knownFeedbackTokensRef.current;
-    const newlyArrived = store.orderFeedbacks.filter((fb) => !known.has(fb.tok));
-    if (newlyArrived.length === 0) return;
-
-    for (const fb of newlyArrived) {
-      known.add(fb.tok);
-    }
-
-    const recentNewest = newlyArrived
-      .filter((fb) => fb.submittedAtMs >= sessionStartedAtRef.current - 15000)
-      .sort((a, b) => b.submittedAtMs - a.submittedAtMs)[0];
-
-    if (recentNewest) {
-      setIncomingFeedbackAlert(recentNewest);
-      if (routeState.page !== 'track' && routeState.page !== 'rtrack') {
-        showToast(`وصل تقييم جديد من العميل ${recentNewest.customerName}`);
-      }
-    }
-  }, [store.orderFeedbacks, routeState.page, showToast]);
-
-  // Clear header unread indicator on visiting #reviews while preserving in-page "new" labels during the visit
-  useEffect(() => {
-    if (routeState.page === 'reviews') {
-      setVisitReviewCutoffMs(reviewsLastSeenAtMs);
-      setIncomingFeedbackAlert(null);
-      markReviewsAsRead(false);
-    }
-    // Only trigger when switching into reviews page
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [routeState.page]);
 
   const navigate = useCallback((page: NavPage) => {
     previousPageRef.current = page;
@@ -1243,12 +1165,6 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
     ? store.repairs.find((r) => r.id === invoiceRepairId) ?? null
     : null;
 
-  const feedbackSummary = summarizeOrderFeedbacks(store.orderFeedbacks);
-  const unreadReviewsCount = countUnreadOrPendingFeedbacks(
-    store.orderFeedbacks,
-    reviewsLastSeenAtMs
-  );
-
   const handleToggleLanguage = useCallback(() => {
     const nextLang = uiLanguage === 'en' ? 'ar' : 'en';
     void store.updateSettings({ uiLanguage: nextLang });
@@ -1284,7 +1200,6 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
           onToggleLang={handleToggleLanguage}
           shopName={store.settings.shopName}
           syncIssuesCount={store.syncErrorLogs.length + store.pendingCount}
-          unreadReviewsCount={unreadReviewsCount}
           inventoryLowStockCount={inventoryStore.lowStockAlerts.length}
         />
 
@@ -1299,49 +1214,6 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
             routeState.page === 'orders' ? 'pt-2 sm:pt-3' : 'pt-5 sm:pt-6'
           }`}
         >
-          {incomingFeedbackAlert && routeState.page !== 'reviews' && (
-            <div
-              role="status"
-              aria-label="إشعار وصول تقييم جديد من العميل"
-              className="mb-4 rounded-2xl border border-[#c9a24b] bg-[#fbf6ea] dark:bg-[#1a2936] p-4 flex flex-wrap items-center justify-between gap-3"
-            >
-              <div className="min-w-0 flex-1 space-y-1">
-                <p className="text-xs sm:text-sm font-extrabold text-[#8f6c1e] dark:text-[#e8cf8b] flex items-center gap-1.5 flex-wrap">
-                  <Star className="w-4 h-4 fill-[#c9a24b] text-[#c9a24b]" />
-                  <span>وصل تقييم جديد من العميل: {incomingFeedbackAlert.customerName}</span>
-                  <span className="text-xs font-bold tabular-nums text-slate-600 dark:text-slate-300">
-                    · النظارة {incomingFeedbackAlert.glassesRating}/5 · الخدمة{' '}
-                    {incomingFeedbackAlert.serviceRating}/5
-                  </span>
-                </p>
-                {incomingFeedbackAlert.comment.trim() && (
-                  <p className="text-xs text-slate-700 dark:text-slate-200 line-clamp-2">
-                    «{incomingFeedbackAlert.comment.trim()}»
-                  </p>
-                )}
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIncomingFeedbackAlert(null);
-                    navigate('reviews');
-                  }}
-                  className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white text-xs font-bold cursor-pointer whitespace-nowrap"
-                >
-                  فتح في صفحة تقييمات
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIncomingFeedbackAlert(null)}
-                  aria-label="إغلاق إشعار التقييم الجديد"
-                  className="text-xs font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 px-2 py-1 cursor-pointer"
-                >
-                  إغلاق ✕
-                </button>
-              </div>
-            </div>
-          )}
           {pendingDispatch?.isReadyNotification &&
             routeState.page !== 'orders' &&
             !orderModalCustomer && (
@@ -1750,50 +1622,8 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
                 setInvoiceRepairId(null);
                 setInvoiceCustomerId(c.id);
               }}
-              pendingAdjustmentCount={feedbackSummary.pendingAdjustmentCount}
-              onOpenReviews={() => navigate('reviews')}
               onToast={showToast}
             />
-          )}
-
-          {routeState.page === 'reviews' && (
-            <Suspense
-              fallback={
-                <div className="p-8 text-center text-sm font-bold text-slate-500">
-                  {t(uiLanguage, 'loadingPage')}
-                </div>
-              }
-            >
-              <ReviewsPage
-                feedbacks={store.orderFeedbacks}
-                customers={store.customers}
-                shopName={store.settings.shopName}
-                lastSeenAtMs={visitReviewCutoffMs}
-                onResolveAdjustment={(tok) => {
-                  void store.resolveOrderFeedbackAdjustment(tok).then((res) => {
-                    if (res) {
-                      showToast(`تم تسجيل إتمام الضبط لطلب ${res.customerName}`);
-                    }
-                  });
-                }}
-                onDeleteFeedback={(tok) => {
-                  void store.deleteOrderFeedback(tok).then((deleted) => {
-                    if (deleted) {
-                      if (incomingFeedbackAlert?.tok === tok) {
-                        setIncomingFeedbackAlert(null);
-                      }
-                      showToast(`تم حذف تقييم ${deleted.customerName}`);
-                    }
-                  });
-                }}
-                onMarkAllRead={() => {
-                  markReviewsAsRead(true);
-                  showToast('تم تحديد جميع التقييمات كمقروءة');
-                }}
-                onOpenCustomerOrder={(c) => setOrderModalCustomerId(c.id)}
-                onOpenArchive={() => navigate('archive')}
-              />
-            </Suspense>
           )}
 
           {routeState.page === 'repairs' && (
