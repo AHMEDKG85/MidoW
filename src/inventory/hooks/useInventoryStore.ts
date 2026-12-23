@@ -285,6 +285,7 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
   const dailyBackupCheckedRef = useRef<string | null>(null);
   const quotaPausedRef = useRef<boolean>(false);
   const invSettingsExistOnServerRef = useRef<boolean | null>(null);
+  const invSettingsDocIdRef = useRef<string>('mido_shop_shared');
   const activeCloudUnsubsRef = useRef<Array<() => void>>([]);
   const heavyHistoryLoadedForUidRef = useRef<string | null>(null);
 
@@ -297,6 +298,7 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
       setUser(u);
       quotaPausedRef.current = false;
       invSettingsExistOnServerRef.current = null;
+      invSettingsDocIdRef.current = 'mido_shop_shared';
       if (!u || !u.emailVerified) {
         setCloudLoaded(false);
         seededDefaultCategoriesForUidRef.current = null;
@@ -454,15 +456,36 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
       }
 
       // 1. Probe lightweight settings doc first; abort remaining reads if daily quota is exhausted
+      let activeSettingsLabel = 'inv_settings/mido_shop_shared';
       try {
-        const sharedSettingsSnap = await getDoc(invDoc('settings', 'mido_shop_shared'));
+        let settingsSnap;
+        let usedSharedSettings = false;
+        let fallbackToOwnerDoc = false;
+        try {
+          const sharedSettingsSnap = await getDoc(invDoc('settings', 'mido_shop_shared'));
+          if (cancelled) return;
+          invSettingsDocIdRef.current = 'mido_shop_shared';
+          usedSharedSettings = sharedSettingsSnap.exists();
+          if (usedSharedSettings) {
+            settingsSnap = sharedSettingsSnap;
+          } else {
+            activeSettingsLabel = `inv_settings/${uid}`;
+            settingsSnap = await getDoc(invDoc('settings', uid));
+          }
+        } catch (sharedErr) {
+          if (!isFirestorePermissionDeniedError(sharedErr)) {
+            throw sharedErr;
+          }
+          // Older owner-isolated Firestore rules are still deployed; fall back transparently to inv_settings/{uid}.
+          fallbackToOwnerDoc = true;
+          invSettingsDocIdRef.current = uid;
+          activeSettingsLabel = `inv_settings/${uid}`;
+          settingsSnap = await getDoc(invDoc('settings', uid));
+        }
         if (cancelled) return;
-        const usedSharedSettings = sharedSettingsSnap.exists();
-        const settingsSnap = usedSharedSettings
-          ? sharedSettingsSnap
-          : await getDoc(invDoc('settings', uid));
-        if (cancelled) return;
-        invSettingsExistOnServerRef.current = usedSharedSettings;
+        invSettingsExistOnServerRef.current = fallbackToOwnerDoc
+          ? settingsSnap.exists()
+          : usedSharedSettings;
         if (settingsSnap.exists()) {
           const mergedSettings: InvSettings = {
             ...DEFAULT_INV_SETTINGS,
@@ -481,66 +504,98 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
           markSynced();
         }
       } catch (err) {
-        handleErr('inv_settings')(err);
+        handleErr(activeSettingsLabel)(err);
         if (cancelled || quotaPausedRef.current) return;
       }
 
       if (cancelled || quotaPausedRef.current) return;
 
       // 2. Real-time listeners ONLY for core live inventory collections
-      unsubs.push(
-        onSnapshot(
-          query(invCol('models'), limit(300)),
-          (snap) => {
-            setCloudModels(snap.docs.map((d) => d.data() as InvModel));
-            markSynced();
-          },
-          handleErr('inv_models')
-        )
+      const attachSharedOrOwnedListener = (
+        colName: 'models' | 'variants' | 'branchStock' | 'saleLinks',
+        maxRows: number,
+        onDocs: (docs: Array<{ data: () => unknown }>) => void,
+        errLabel: string
+      ) => {
+        let activeUnsub = () => {};
+        const attach = (useOwnedFilter: boolean) => {
+          const q = useOwnedFilter
+            ? query(invCol(colName), where('ownerId', '==', uid), limit(maxRows))
+            : query(invCol(colName), limit(maxRows));
+          activeUnsub = onSnapshot(
+            q,
+            (snap) => {
+              onDocs(snap.docs);
+              markSynced();
+            },
+            (err) => {
+              if (!useOwnedFilter && isFirestorePermissionDeniedError(err) && !cancelled) {
+                activeUnsub();
+                attach(true);
+                return;
+              }
+              handleErr(errLabel)(err);
+            }
+          );
+        };
+        attach(false);
+        unsubs.push(() => activeUnsub());
+      };
+
+      attachSharedOrOwnedListener(
+        'models',
+        300,
+        (docs) => setCloudModels(docs.map((d) => d.data() as InvModel)),
+        'inv_models'
       );
 
-      unsubs.push(
-        onSnapshot(
-          query(invCol('variants'), limit(400)),
-          (snap) => {
-            setCloudVariants(snap.docs.map((d) => d.data() as InvVariant));
-            markSynced();
-          },
-          handleErr('inv_variants')
-        )
+      attachSharedOrOwnedListener(
+        'variants',
+        400,
+        (docs) => setCloudVariants(docs.map((d) => d.data() as InvVariant)),
+        'inv_variants'
       );
 
-      unsubs.push(
-        onSnapshot(
-          query(invCol('branchStock'), limit(500)),
-          (snap) => {
-            setCloudBranchStock(snap.docs.map((d) => d.data() as InvBranchStock));
-            markSynced();
-          },
-          handleErr('inv_branchStock')
-        )
+      attachSharedOrOwnedListener(
+        'branchStock',
+        500,
+        (docs) => setCloudBranchStock(docs.map((d) => d.data() as InvBranchStock)),
+        'inv_branchStock'
       );
 
-      unsubs.push(
-        onSnapshot(
-          query(invCol('saleLinks'), limit(250)),
-          (snap) => {
-            setCloudSaleLinks(snap.docs.map((d) => d.data() as InvSaleLink));
-            markSynced();
-          },
-          handleErr('inv_saleLinks')
-        )
+      attachSharedOrOwnedListener(
+        'saleLinks',
+        250,
+        (docs) => setCloudSaleLinks(docs.map((d) => d.data() as InvSaleLink)),
+        'inv_saleLinks'
       );
 
       // 3. One-time reads for low-churn & heavy collections (cache-first within 6-hour TTL to preserve free daily read quota)
       const fetchSecondaryFromServer = shouldFetchSecondaryFromServer(readSecondarySyncAt());
       const useSecondaryCacheOnly = !fetchSecondaryFromServer;
 
+      const getSharedOrOwnedOnce = async (
+        colName: 'branches' | 'categories' | 'images',
+        maxRows: number
+      ) => {
+        const sharedQ = query(invCol(colName), limit(maxRows));
+        if (useSecondaryCacheOnly) {
+          return getDocsFromCache(sharedQ);
+        }
+        try {
+          return await getDocs(sharedQ);
+        } catch (err) {
+          if (isFirestorePermissionDeniedError(err)) {
+            return await getDocs(query(invCol(colName), where('ownerId', '==', uid), limit(maxRows)));
+          }
+          throw err;
+        }
+      };
+
       const loadBranchesOnce = async () => {
         if (cancelled || quotaPausedRef.current) return;
-        const q = query(invCol('branches'), limit(50));
         try {
-          const snap = useSecondaryCacheOnly ? await getDocsFromCache(q) : await getDocs(q);
+          const snap = await getSharedOrOwnedOnce('branches', 50);
           if (cancelled) return;
           const list = snap.docs
             .map((d) => d.data() as InvBranch)
@@ -579,9 +634,8 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
 
       const loadCategoriesOnce = async () => {
         if (cancelled || quotaPausedRef.current) return;
-        const q = query(invCol('categories'), limit(100));
         try {
-          const snap = useSecondaryCacheOnly ? await getDocsFromCache(q) : await getDocs(q);
+          const snap = await getSharedOrOwnedOnce('categories', 100);
           if (cancelled) return;
           const list = snap.docs
             .map((d) => d.data() as InvCategory)
@@ -622,9 +676,8 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
 
       const loadImagesOnce = async () => {
         if (cancelled || quotaPausedRef.current) return;
-        const q = query(invCol('images'), limit(80));
         try {
-          const snap = useSecondaryCacheOnly ? await getDocsFromCache(q) : await getDocs(q);
+          const snap = await getSharedOrOwnedOnce('images', 80);
           if (!cancelled && (!snap.empty || !useSecondaryCacheOnly)) {
             setCloudImages(snap.docs.map((d) => d.data() as InvImage));
           }
@@ -713,8 +766,23 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
             items.sort((a, b) => ((b[orderField] as number) || 0) - ((a[orderField] as number) || 0));
             setter(items);
           }
-        } catch {
-          // keep local/cached fallback silently
+        } catch (fallbackErr) {
+          if (isFirestorePermissionDeniedError(fallbackErr)) {
+            try {
+              const ownedSnap = await getDocs(
+                query(invCol(colName), where('ownerId', '==', uid), limit(maxRows))
+              );
+              if (!cancelled) {
+                const items = ownedSnap.docs.map((d) => d.data() as T);
+                items.sort(
+                  (a, b) => ((b[orderField] as number) || 0) - ((a[orderField] as number) || 0)
+                );
+                setter(items);
+              }
+            } catch {
+              // keep local/cached fallback silently
+            }
+          }
         }
       }
     };
@@ -734,28 +802,44 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
   // Active counting session items listener when cloud-active
   useEffect(() => {
     if (!isCloudActive || !userUid || !activeCountSessionId || quotaPausedRef.current || isFirestoreQuotaCooldownActive()) return;
-    const unsub = onSnapshot(
-      query(invCountItemsCol(activeCountSessionId), limit(500)),
-      (snap) => {
-        const rows = snap.docs.map((d) => d.data() as InvCountItem);
-        setCloudCountItems((prev) => ({ ...prev, [activeCountSessionId]: rows }));
-      },
-      (err) => {
-        if (isFirestoreQuotaError(err)) {
-          markFirestoreQuotaExceeded();
-          quotaPausedRef.current = true;
-          setSyncError('تم تجاوز الحصة اليومية المجانية لقراءات Firestore مؤقتاً؛ يعمل المخزن محلياً.');
-          unsub();
-          return;
+    let cancelled = false;
+    let activeUnsub = () => {};
+    const attachItemsListener = (useOwnedFilter: boolean) => {
+      const q = useOwnedFilter
+        ? query(invCountItemsCol(activeCountSessionId), where('ownerId', '==', userUid), limit(500))
+        : query(invCountItemsCol(activeCountSessionId), limit(500));
+      activeUnsub = onSnapshot(
+        q,
+        (snap) => {
+          const rows = snap.docs.map((d) => d.data() as InvCountItem);
+          setCloudCountItems((prev) => ({ ...prev, [activeCountSessionId]: rows }));
+        },
+        (err) => {
+          if (!useOwnedFilter && isFirestorePermissionDeniedError(err) && !cancelled) {
+            activeUnsub();
+            attachItemsListener(true);
+            return;
+          }
+          if (isFirestoreQuotaError(err)) {
+            markFirestoreQuotaExceeded();
+            quotaPausedRef.current = true;
+            setSyncError('تم تجاوز الحصة اليومية المجانية لقراءات Firestore مؤقتاً؛ يعمل المخزن محلياً.');
+            activeUnsub();
+            return;
+          }
+          if (isFirestoreUnavailableError(err)) {
+            setSyncError('جاري إعادة الاتصال بخادم Firestore؛ المخزن يعمل محلياً.');
+            return;
+          }
+          setSyncError(`inv_countItems: ${err.message}`);
         }
-        if (isFirestoreUnavailableError(err)) {
-          setSyncError('جاري إعادة الاتصال بخادم Firestore؛ المخزن يعمل محلياً.');
-          return;
-        }
-        setSyncError(`inv_countItems: ${err.message}`);
-      }
-    );
-    return () => unsub();
+      );
+    };
+    attachItemsListener(false);
+    return () => {
+      cancelled = true;
+      activeUnsub();
+    };
   }, [isCloudActive, userUid, activeCountSessionId]);
 
   const branches = isCloudActive
@@ -3280,8 +3364,26 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
           );
           return;
         }
+        const targetSettingsDocId = invSettingsDocIdRef.current || 'mido_shop_shared';
         try {
-          await saveInvSettingsInFirestore(next, invSettingsExistOnServerRef.current, 'mido_shop_shared');
+          try {
+            await saveInvSettingsInFirestore(
+              next,
+              invSettingsExistOnServerRef.current,
+              targetSettingsDocId
+            );
+          } catch (saveErr) {
+            if (
+              targetSettingsDocId === 'mido_shop_shared' &&
+              isFirestorePermissionDeniedError(saveErr)
+            ) {
+              invSettingsDocIdRef.current = ownerId;
+              invSettingsExistOnServerRef.current = null;
+              await saveInvSettingsInFirestore(next, null, ownerId);
+            } else {
+              throw saveErr;
+            }
+          }
           invSettingsExistOnServerRef.current = true;
           setLastSyncedAtMs(Date.now());
           setSyncError(null);

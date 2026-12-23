@@ -25,6 +25,7 @@ import {
   LensMovementRecord,
   LensOrderLedgerEntry,
 } from '../utils/lensOrders';
+import { isFirestorePermissionDeniedError } from '../utils/firestoreWriteGuard';
 
 export const LENS_LEDGERS_COLLECTION = 'inv_lensLedgers';
 export const LENS_MOVEMENTS_COLLECTION = 'inv_lensMovements';
@@ -78,71 +79,97 @@ export function subscribeToLensOrdersFirestore(
     if (onError) onError(err instanceof Error ? err : new Error(String(err)));
   };
 
-  const ledgersQ = query(
-    collection(db, LENS_LEDGERS_COLLECTION),
-    limit(400)
-  );
-  unsubLedgers = onSnapshot(
-    ledgersQ,
-    (snap) => {
-      const map: Record<string, LensOrderLedgerEntry> = {};
-      for (const d of snap.docs) {
-        const data = d.data() || {};
-        const customerId = String(data.customerId || d.id).trim();
-        if (!customerId) continue;
-        const allocations = sanitizeLedgerAllocations(data.allocations);
-        const state = data.state === 'restored' ? 'restored' : 'deducted';
-        map[customerId] = {
-          customerId,
-          ownerId: typeof data.ownerId === 'string' ? data.ownerId : scopeId,
-          state,
-          allocations,
-          ...(typeof data.deductedAtMs === 'number' ? { deductedAtMs: data.deductedAtMs } : {}),
-          ...(typeof data.restoredAtMs === 'number' ? { restoredAtMs: data.restoredAtMs } : {}),
-          updatedAtMs: typeof data.updatedAtMs === 'number' ? data.updatedAtMs : Date.now(),
-        };
+  const attachLedgersListener = (useOwnedFilter: boolean) => {
+    const ledgersQ = useOwnedFilter
+      ? query(
+          collection(db, LENS_LEDGERS_COLLECTION),
+          where('ownerId', 'in', scopeOwners),
+          limit(400)
+        )
+      : query(collection(db, LENS_LEDGERS_COLLECTION), limit(400));
+    unsubLedgers = onSnapshot(
+      ledgersQ,
+      (snap) => {
+        const map: Record<string, LensOrderLedgerEntry> = {};
+        for (const d of snap.docs) {
+          const data = d.data() || {};
+          const customerId = String(data.customerId || d.id).trim();
+          if (!customerId) continue;
+          const allocations = sanitizeLedgerAllocations(data.allocations);
+          const state = data.state === 'restored' ? 'restored' : 'deducted';
+          map[customerId] = {
+            customerId,
+            ownerId: typeof data.ownerId === 'string' ? data.ownerId : scopeId,
+            state,
+            allocations,
+            ...(typeof data.deductedAtMs === 'number' ? { deductedAtMs: data.deductedAtMs } : {}),
+            ...(typeof data.restoredAtMs === 'number' ? { restoredAtMs: data.restoredAtMs } : {}),
+            updatedAtMs: typeof data.updatedAtMs === 'number' ? data.updatedAtMs : Date.now(),
+          };
+        }
+        onLedgers(map);
+      },
+      (err) => {
+        if (!useOwnedFilter && isFirestorePermissionDeniedError(err) && !stopped) {
+          unsubLedgers();
+          attachLedgersListener(true);
+          return;
+        }
+        reportError(err);
       }
-      onLedgers(map);
-    },
-    reportError
-  );
+    );
+  };
+  attachLedgersListener(false);
 
-  const movementsQ = query(
-    collection(db, LENS_MOVEMENTS_COLLECTION),
-    limit(150)
-  );
-  unsubMovements = onSnapshot(
-    movementsQ,
-    (snap) => {
-      const list: LensMovementRecord[] = [];
-      for (const d of snap.docs) {
-        const data = d.data() || {};
-        const id = String(data.id || d.id).trim();
-        const customerId = String(data.customerId || '').trim();
-        const sheetId = String(data.sheetId || '').trim();
-        const cellKey = String(data.cellKey || '').trim();
-        if (!id || !customerId || !sheetId || !cellKey) continue;
-        list.push({
-          id,
-          ownerId: typeof data.ownerId === 'string' ? data.ownerId : scopeId,
-          type: data.type === 'sale_restore' ? 'sale_restore' : 'sale_out',
-          customerId,
-          customerName: String(data.customerName || '').slice(0, 120),
-          sheetId,
-          sheetName: String(data.sheetName || sheetId).slice(0, 80),
-          cellKey,
-          qtyBefore: Math.max(0, Math.trunc(Number(data.qtyBefore) || 0)),
-          qtyAfter: Math.max(0, Math.trunc(Number(data.qtyAfter) || 0)),
-          delta: Math.trunc(Number(data.delta) || 0),
-          reason: String(data.reason || '').slice(0, 240),
-          createdAtMs: typeof data.createdAtMs === 'number' ? data.createdAtMs : 0,
-        });
+  const attachMovementsListener = (useOwnedFilter: boolean) => {
+    const movementsQ = useOwnedFilter
+      ? query(
+          collection(db, LENS_MOVEMENTS_COLLECTION),
+          where('ownerId', 'in', scopeOwners),
+          limit(150)
+        )
+      : query(collection(db, LENS_MOVEMENTS_COLLECTION), limit(150));
+    unsubMovements = onSnapshot(
+      movementsQ,
+      (snap) => {
+        const list: LensMovementRecord[] = [];
+        for (const d of snap.docs) {
+          const data = d.data() || {};
+          const id = String(data.id || d.id).trim();
+          const customerId = String(data.customerId || '').trim();
+          const sheetId = String(data.sheetId || '').trim();
+          const cellKey = String(data.cellKey || '').trim();
+          if (!id || !customerId || !sheetId || !cellKey) continue;
+          list.push({
+            id,
+            ownerId: typeof data.ownerId === 'string' ? data.ownerId : scopeId,
+            type: data.type === 'sale_restore' ? 'sale_restore' : 'sale_out',
+            customerId,
+            customerName: String(data.customerName || '').slice(0, 120),
+            sheetId,
+            sheetName: String(data.sheetName || sheetId).slice(0, 80),
+            cellKey,
+            qtyBefore: Math.max(0, Math.trunc(Number(data.qtyBefore) || 0)),
+            qtyAfter: Math.max(0, Math.trunc(Number(data.qtyAfter) || 0)),
+            delta: Math.trunc(Number(data.delta) || 0),
+            reason: String(data.reason || '').slice(0, 240),
+            createdAtMs: typeof data.createdAtMs === 'number' ? data.createdAtMs : 0,
+          });
+        }
+        list.sort((a, b) => b.createdAtMs - a.createdAtMs);
+        onMovements(list);
+      },
+      (err) => {
+        if (!useOwnedFilter && isFirestorePermissionDeniedError(err) && !stopped) {
+          unsubMovements();
+          attachMovementsListener(true);
+          return;
+        }
+        reportError(err);
       }
-      list.sort((a, b) => b.createdAtMs - a.createdAtMs);
-      onMovements(list);
-    },
-    reportError
-  );
+    );
+  };
+  attachMovementsListener(false);
 
   const parseSnapshotDoc = (rawData: Record<string, unknown> | undefined) => {
     const data = rawData || {};
@@ -162,33 +189,49 @@ export function subscribeToLensOrdersFirestore(
 
   if (onSnapshotDoc) {
     let checkedLegacySnapshot = false;
-    unsubSnapshot = onSnapshot(
-      doc(db, LENS_SNAPSHOTS_COLLECTION, scopeId),
-      (snap) => {
-        if (!snap.exists()) {
-          if (!checkedLegacySnapshot && uid && uid !== scopeId) {
-            checkedLegacySnapshot = true;
-            void getDoc(doc(db, LENS_SNAPSHOTS_COLLECTION, uid))
-              .then((legacySnap) => {
-                if (stopped) return;
-                if (legacySnap.exists()) {
-                  onSnapshotDoc(parseSnapshotDoc(legacySnap.data()));
-                } else {
-                  onSnapshotDoc(null);
-                }
-              })
-              .catch(() => {
-                if (!stopped) onSnapshotDoc(null);
-              });
+    const attachSnapshotListener = (targetDocId: string, allowFallback: boolean) => {
+      unsubSnapshot = onSnapshot(
+        doc(db, LENS_SNAPSHOTS_COLLECTION, targetDocId),
+        (snap) => {
+          if (!snap.exists()) {
+            if (allowFallback && !checkedLegacySnapshot && uid && uid !== scopeId) {
+              checkedLegacySnapshot = true;
+              void getDoc(doc(db, LENS_SNAPSHOTS_COLLECTION, uid))
+                .then((legacySnap) => {
+                  if (stopped) return;
+                  if (legacySnap.exists()) {
+                    onSnapshotDoc(parseSnapshotDoc(legacySnap.data()));
+                  } else {
+                    onSnapshotDoc(null);
+                  }
+                })
+                .catch(() => {
+                  if (!stopped) onSnapshotDoc(null);
+                });
+              return;
+            }
+            onSnapshotDoc(null);
             return;
           }
-          onSnapshotDoc(null);
-          return;
+          onSnapshotDoc(parseSnapshotDoc(snap.data()));
+        },
+        (err) => {
+          if (
+            allowFallback &&
+            uid &&
+            uid !== targetDocId &&
+            isFirestorePermissionDeniedError(err) &&
+            !stopped
+          ) {
+            unsubSnapshot();
+            attachSnapshotListener(uid, false);
+            return;
+          }
+          reportError(err);
         }
-        onSnapshotDoc(parseSnapshotDoc(snap.data()));
-      },
-      reportError
-    );
+      );
+    };
+    attachSnapshotListener(scopeId, true);
   }
 
   return stopAll;

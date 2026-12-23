@@ -848,6 +848,7 @@ export function useOpticsStore() {
   const recentFailedCustomerRetryAtRef = useRef<Map<string, number>>(new Map());
   const settingsExistsOnServerRef = useRef<boolean | null>(null);
   const settingsCreatedAtRef = useRef<unknown>(null);
+  const settingsDocIdRef = useRef<string>('mido_shop_shared');
 
   const customersRef = useRef<CustomerRecord[]>(customers);
   const pendingOpsRef = useRef<PendingSyncOp[]>(pendingOps);
@@ -2830,22 +2831,63 @@ export function useOpticsStore() {
         return getDocs(q);
       };
 
+      const fetchSharedOrOwned = async (
+        colName: string,
+        maxRows: number,
+        hasLocalMirror: boolean
+      ) => {
+        try {
+          return await fetchCollectionCacheFirst(
+            query(collection(db, colName), limit(maxRows)),
+            hasLocalMirror
+          );
+        } catch (err) {
+          if (isFirestorePermissionDeniedError(err)) {
+            return await fetchCollectionCacheFirst(
+              query(collection(db, colName), where('ownerId', '==', uid), limit(maxRows)),
+              hasLocalMirror
+            );
+          }
+          throw err;
+        }
+      };
+
       // Read settings first so a quota/429 failure short-circuits remaining reads immediately.
+      let activeSettingsPath = 'settings/mido_shop_shared';
       try {
-        const sharedSnap = await getDoc(doc(db, 'settings', 'mido_shop_shared'));
-        if (cancelledRef?.current) return;
-        const usedSharedSettings = sharedSnap.exists();
-        const snap = usedSharedSettings
-          ? sharedSnap
-          : await getDoc(doc(db, 'settings', uid));
+        let snap;
+        let usedSharedSettings = false;
+        let fallbackToOwnerDoc = false;
+        try {
+          const sharedSnap = await getDoc(doc(db, 'settings', 'mido_shop_shared'));
+          if (cancelledRef?.current) return;
+          settingsDocIdRef.current = 'mido_shop_shared';
+          usedSharedSettings = sharedSnap.exists();
+          if (usedSharedSettings) {
+            snap = sharedSnap;
+          } else {
+            activeSettingsPath = `settings/${uid}`;
+            snap = await getDoc(doc(db, 'settings', uid));
+          }
+        } catch (sharedErr) {
+          if (!isFirestorePermissionDeniedError(sharedErr)) {
+            throw sharedErr;
+          }
+          // Older owner-isolated Firestore rules are still deployed; fall back transparently to settings/{uid}.
+          fallbackToOwnerDoc = true;
+          settingsDocIdRef.current = uid;
+          activeSettingsPath = `settings/${uid}`;
+          snap = await getDoc(doc(db, 'settings', uid));
+        }
         if (cancelledRef?.current) return;
         if (!snap.metadata.fromCache) {
           markSyncSuccess();
         }
-        settingsExistsOnServerRef.current = usedSharedSettings;
+        settingsExistsOnServerRef.current = fallbackToOwnerDoc ? snap.exists() : usedSharedSettings;
         if (snap.exists()) {
           const d = snap.data();
-          settingsCreatedAtRef.current = usedSharedSettings ? (d.createdAt ?? null) : null;
+          settingsCreatedAtRef.current =
+            usedSharedSettings || fallbackToOwnerDoc ? (d.createdAt ?? null) : null;
           const savedUrl = sanitizeWebsiteUrl(d.websiteUrl);
           const currentLocal = settingsRef.current;
           setSettings({
@@ -2923,7 +2965,7 @@ export function useOpticsStore() {
           });
         }
       } catch (err) {
-        handleListenerFailure(err, OperationType.GET, `settings/${uid}`);
+        handleListenerFailure(err, OperationType.GET, activeSettingsPath);
         if (quotaPausedRef.current || cancelledRef?.current) return;
       }
 
@@ -2931,8 +2973,9 @@ export function useOpticsStore() {
 
       const loadPrices = async () => {
         try {
-          const snapshot = await fetchCollectionCacheFirst(
-            query(collection(db, 'prices'), limit(300)),
+          const snapshot = await fetchSharedOrOwned(
+            'prices',
+            300,
             readLocalPriceItems().length > 0
           );
           if (cancelledRef?.current) return;
@@ -3003,8 +3046,9 @@ export function useOpticsStore() {
 
       const loadWebProducts = async () => {
         try {
-          const snapshot = await fetchCollectionCacheFirst(
-            query(collection(db, 'webProducts'), limit(250)),
+          const snapshot = await fetchSharedOrOwned(
+            'webProducts',
+            250,
             readLocalWebProducts().length > 0
           );
           if (cancelledRef?.current) return;
@@ -3075,10 +3119,7 @@ export function useOpticsStore() {
 
       const loadOrderFeedbacks = async () => {
         try {
-          const snapshot = await fetchCollectionCacheFirst(
-            query(collection(db, 'orderFeedback'), limit(300)),
-            true
-          );
+          const snapshot = await fetchSharedOrOwned('orderFeedback', 300, true);
           if (cancelledRef?.current) return;
           const serverFeedbacks: OrderFeedbackRecord[] = [];
           for (const docSnap of snapshot.docs) {
@@ -3114,8 +3155,9 @@ export function useOpticsStore() {
 
       const loadCustomerProfiles = async () => {
         try {
-          const snapshot = await fetchCollectionCacheFirst(
-            query(collection(db, 'customerProfiles'), limit(500)),
+          const snapshot = await fetchSharedOrOwned(
+            'customerProfiles',
+            500,
             readLocalCustomerProfiles().length > 0
           );
           if (cancelledRef?.current) return;
@@ -3186,8 +3228,9 @@ export function useOpticsStore() {
 
       const loadFamilies = async () => {
         try {
-          const snapshot = await fetchCollectionCacheFirst(
-            query(collection(db, 'families'), limit(300)),
+          const snapshot = await fetchSharedOrOwned(
+            'families',
+            300,
             readLocalFamilies().length > 0
           );
           if (cancelledRef?.current) return;
@@ -3283,6 +3326,9 @@ export function useOpticsStore() {
       knownServerPriceIds.current.clear();
       knownServerRepairIds.current.clear();
       knownServerWebProductIds.current.clear();
+      settingsDocIdRef.current = 'mido_shop_shared';
+      settingsExistsOnServerRef.current = null;
+      settingsCreatedAtRef.current = null;
       setFirestorePendingWrites(false);
       return;
     }
@@ -3309,268 +3355,295 @@ export function useOpticsStore() {
       }
     };
 
-    const q = query(collection(db, 'customers'), limit(500));
-    let isFirstSnapshot = true;
+    const attachCustomersListener = (useOwnedFilter: boolean) => {
+      const q = useOwnedFilter
+        ? query(collection(db, 'customers'), where('ownerId', '==', uid), limit(500))
+        : query(collection(db, 'customers'), limit(500));
+      let isFirstSnapshot = true;
 
-    unsubCustomers = onSnapshot(
-      q,
-      { includeMetadataChanges: true },
-      (snapshot) => {
-        setFirestorePendingWrites(snapshot.metadata.hasPendingWrites);
-        if (!snapshot.metadata.fromCache) {
-          markSyncSuccess();
-        }
-
-        const serverList: CustomerRecord[] = [];
-        const nextKnown = new Set<string>();
-
-        for (const docSnap of snapshot.docs) {
-          const normalized = normalizeCustomerRecord(docSnap.data());
-          if (normalized) {
-            serverList.push(normalized);
-            nextKnown.add(normalized.id);
+      unsubCustomers = onSnapshot(
+        q,
+        { includeMetadataChanges: true },
+        (snapshot) => {
+          setFirestorePendingWrites(snapshot.metadata.hasPendingWrites);
+          if (!snapshot.metadata.fromCache) {
+            markSyncSuccess();
           }
-        }
 
-        knownServerCustomerIds.current = nextKnown;
+          const serverList: CustomerRecord[] = [];
+          const nextKnown = new Set<string>();
 
-        // If cloud is empty on first sign-in and device has local records, queue them for upload!
-        if (isFirstSnapshot && serverList.length === 0) {
-          const localOnly = readLocalCustomers().filter(
-            (c) => !c.ownerId || c.ownerId === 'local' || c.ownerId === uid
+          for (const docSnap of snapshot.docs) {
+            const normalized = normalizeCustomerRecord(docSnap.data());
+            if (normalized) {
+              serverList.push(normalized);
+              nextKnown.add(normalized.id);
+            }
+          }
+
+          knownServerCustomerIds.current = nextKnown;
+
+          // If cloud is empty on first sign-in and device has local records, queue them for upload!
+          if (isFirstSnapshot && serverList.length === 0) {
+            const localOnly = readLocalCustomers().filter(
+              (c) => !c.ownerId || c.ownerId === 'local' || c.ownerId === uid
+            );
+            if (localOnly.length > 0) {
+              isFirstSnapshot = false;
+              applyPendingOpsUpdate((prev) => {
+                const existingCustIds = new Set(prev.map((p) => p.customerId));
+                const additions: PendingSyncOp[] = localOnly
+                  .filter((c) => !existingCustIds.has(c.id))
+                  .map((c) => ({
+                    id: `migrate_${c.id}_${Date.now()}`,
+                    type: 'upsert',
+                    customerId: c.id,
+                    record: { ...c, ownerId: uid },
+                    tok: c.tok,
+                    queuedAt: Date.now(),
+                  }));
+                return additions.length ? [...prev, ...additions] : prev;
+              });
+              return;
+            }
+          }
+          isFirstSnapshot = false;
+
+          releaseConfirmedInFlightEntries({
+            inFlightUpserts: inFlightCustomerUpsertsRef.current,
+            serverList,
+            snapshotFromCache: snapshot.metadata.fromCache,
+            snapshotHasPendingWrites: snapshot.metadata.hasPendingWrites,
+            matchesServer: customerSyncRecordsMatch,
+          });
+
+          // Merge any un-flushed local pending operations AND active in-flight optimistic updates
+          // on top of the Firestore snapshot so stages and deliveries never revert mid-sync.
+          const currentPending = pendingOpsRef.current;
+          const pendingDeletes = new Set(
+            currentPending.filter((op) => op.type === 'delete').map((op) => op.customerId)
           );
-          if (localOnly.length > 0) {
-            isFirstSnapshot = false;
-            applyPendingOpsUpdate((prev) => {
-              const existingCustIds = new Set(prev.map((p) => p.customerId));
-              const additions: PendingSyncOp[] = localOnly
-                .filter((c) => !existingCustIds.has(c.id))
-                .map((c) => ({
-                  id: `migrate_${c.id}_${Date.now()}`,
-                  type: 'upsert',
-                  customerId: c.id,
-                  record: { ...c, ownerId: uid },
-                  tok: c.tok,
-                  queuedAt: Date.now(),
-                }));
-              return additions.length ? [...prev, ...additions] : prev;
-            });
+          const pendingUpserts = new Map<string, CustomerRecord>();
+          for (const op of currentPending) {
+            if (
+              op.type === 'upsert' &&
+              op.record &&
+              (!op.id.startsWith('migrate_') ||
+                !op.record.ownerId ||
+                op.record.ownerId === 'local' ||
+                op.record.ownerId === uid)
+            ) {
+              pendingUpserts.set(op.customerId, op.record);
+            }
+          }
+
+          const sorted = mergeSnapshotWithPendingAndInFlight<CustomerRecord>({
+            serverList,
+            pendingDeletes,
+            pendingUpserts,
+            inFlightUpserts: inFlightCustomerUpsertsRef.current,
+            sortFn: (a, b) => Date.parse(b.date) - Date.parse(a.date),
+          });
+          applyCustomersUpdate(sorted);
+        },
+        (err) => {
+          if (!useOwnedFilter && isFirestorePermissionDeniedError(err) && !cancelledRef.current) {
+            unsubCustomers();
+            attachCustomersListener(true);
             return;
           }
+          handleListenerFailure(err, OperationType.LIST, 'customers');
+          stopAllListenersOnQuota(err);
         }
-        isFirstSnapshot = false;
+      );
+    };
+    attachCustomersListener(false);
 
-        releaseConfirmedInFlightEntries({
-          inFlightUpserts: inFlightCustomerUpsertsRef.current,
-          serverList,
-          snapshotFromCache: snapshot.metadata.fromCache,
-          snapshotHasPendingWrites: snapshot.metadata.hasPendingWrites,
-          matchesServer: customerSyncRecordsMatch,
-        });
+    const attachRepairsListener = (useOwnedFilter: boolean) => {
+      const repairsQuery = useOwnedFilter
+        ? query(collection(db, 'repairs'), where('ownerId', '==', uid), limit(300))
+        : query(collection(db, 'repairs'), limit(300));
+      let isFirstRepairSnapshot = true;
 
-        // Merge any un-flushed local pending operations AND active in-flight optimistic updates
-        // on top of the Firestore snapshot so stages and deliveries never revert mid-sync.
-        const currentPending = pendingOpsRef.current;
-        const pendingDeletes = new Set(
-          currentPending.filter((op) => op.type === 'delete').map((op) => op.customerId)
-        );
-        const pendingUpserts = new Map<string, CustomerRecord>();
-        for (const op of currentPending) {
-          if (
-            op.type === 'upsert' &&
-            op.record &&
-            (!op.id.startsWith('migrate_') ||
-              !op.record.ownerId ||
-              op.record.ownerId === 'local' ||
-              op.record.ownerId === uid)
-          ) {
-            pendingUpserts.set(op.customerId, op.record);
+      unsubRepairs = onSnapshot(
+        repairsQuery,
+        { includeMetadataChanges: true },
+        (snapshot) => {
+          if (!snapshot.metadata.fromCache) {
+            markSyncSuccess();
           }
-        }
+          const serverRepairs: RepairRecord[] = [];
+          const nextKnownRepairs = new Set<string>();
 
-        const sorted = mergeSnapshotWithPendingAndInFlight<CustomerRecord>({
-          serverList,
-          pendingDeletes,
-          pendingUpserts,
-          inFlightUpserts: inFlightCustomerUpsertsRef.current,
-          sortFn: (a, b) => Date.parse(b.date) - Date.parse(a.date),
-        });
-        applyCustomersUpdate(sorted);
-      },
-      (err) => {
-        handleListenerFailure(err, OperationType.LIST, 'customers');
-        stopAllListenersOnQuota(err);
-      }
-    );
-
-    const repairsQuery = query(collection(db, 'repairs'), limit(300));
-    let isFirstRepairSnapshot = true;
-
-    unsubRepairs = onSnapshot(
-      repairsQuery,
-      { includeMetadataChanges: true },
-      (snapshot) => {
-        if (!snapshot.metadata.fromCache) {
-          markSyncSuccess();
-        }
-        const serverRepairs: RepairRecord[] = [];
-        const nextKnownRepairs = new Set<string>();
-
-        for (const docSnap of snapshot.docs) {
-          const normalized = normalizeRepairRecord(docSnap.data());
-          if (normalized) {
-            serverRepairs.push(normalized);
-            nextKnownRepairs.add(normalized.id);
+          for (const docSnap of snapshot.docs) {
+            const normalized = normalizeRepairRecord(docSnap.data());
+            if (normalized) {
+              serverRepairs.push(normalized);
+              nextKnownRepairs.add(normalized.id);
+            }
           }
-        }
 
-        knownServerRepairIds.current = nextKnownRepairs;
+          knownServerRepairIds.current = nextKnownRepairs;
 
-        if (isFirstRepairSnapshot && serverRepairs.length === 0) {
-          const localOnlyRepairs = readLocalRepairs().filter(
-            (r) => !r.ownerId || r.ownerId === 'local' || r.ownerId === uid
+          if (isFirstRepairSnapshot && serverRepairs.length === 0) {
+            const localOnlyRepairs = readLocalRepairs().filter(
+              (r) => !r.ownerId || r.ownerId === 'local' || r.ownerId === uid
+            );
+            if (localOnlyRepairs.length > 0) {
+              isFirstRepairSnapshot = false;
+              applyPendingRepairOpsUpdate((prev) => {
+                const existingRepairIds = new Set(prev.map((p) => p.repairId));
+                const additions: PendingRepairSyncOp[] = localOnlyRepairs
+                  .filter((r) => !existingRepairIds.has(r.id))
+                  .map((r) => ({
+                    id: `migrate_rep_${r.id}_${Date.now()}`,
+                    type: 'upsert',
+                    repairId: r.id,
+                    record: { ...r, ownerId: uid },
+                    tok: r.tok,
+                    queuedAt: Date.now(),
+                  }));
+                return additions.length ? [...prev, ...additions] : prev;
+              });
+              return;
+            }
+          }
+          isFirstRepairSnapshot = false;
+
+          releaseConfirmedInFlightEntries({
+            inFlightUpserts: inFlightRepairUpsertsRef.current,
+            serverList: serverRepairs,
+            snapshotFromCache: snapshot.metadata.fromCache,
+            snapshotHasPendingWrites: snapshot.metadata.hasPendingWrites,
+            matchesServer: repairSyncRecordsMatch,
+          });
+
+          const currentPendingRepairs = pendingRepairOpsRef.current;
+          const pendingDeletes = new Set(
+            currentPendingRepairs.filter((op) => op.type === 'delete').map((op) => op.repairId)
           );
-          if (localOnlyRepairs.length > 0) {
-            isFirstRepairSnapshot = false;
-            applyPendingRepairOpsUpdate((prev) => {
-              const existingRepairIds = new Set(prev.map((p) => p.repairId));
-              const additions: PendingRepairSyncOp[] = localOnlyRepairs
-                .filter((r) => !existingRepairIds.has(r.id))
-                .map((r) => ({
-                  id: `migrate_rep_${r.id}_${Date.now()}`,
-                  type: 'upsert',
-                  repairId: r.id,
-                  record: { ...r, ownerId: uid },
-                  tok: r.tok,
-                  queuedAt: Date.now(),
-                }));
-              return additions.length ? [...prev, ...additions] : prev;
-            });
+          const pendingUpserts = new Map<string, RepairRecord>();
+          for (const op of currentPendingRepairs) {
+            if (
+              op.type === 'upsert' &&
+              op.record &&
+              (!op.id.startsWith('migrate_') ||
+                !op.record.ownerId ||
+                op.record.ownerId === 'local' ||
+                op.record.ownerId === uid)
+            ) {
+              pendingUpserts.set(op.repairId, op.record);
+            }
+          }
+
+          const sortedRepairs = mergeSnapshotWithPendingAndInFlight<RepairRecord>({
+            serverList: serverRepairs,
+            pendingDeletes,
+            pendingUpserts,
+            inFlightUpserts: inFlightRepairUpsertsRef.current,
+            sortFn: (a, b) => Date.parse(b.date) - Date.parse(a.date),
+          });
+          applyRepairsUpdate(sortedRepairs);
+        },
+        (err) => {
+          if (!useOwnedFilter && isFirestorePermissionDeniedError(err) && !cancelledRef.current) {
+            unsubRepairs();
+            attachRepairsListener(true);
             return;
           }
+          handleListenerFailure(err, OperationType.LIST, 'repairs');
+          stopAllListenersOnQuota(err);
         }
-        isFirstRepairSnapshot = false;
+      );
+    };
+    attachRepairsListener(false);
 
-        releaseConfirmedInFlightEntries({
-          inFlightUpserts: inFlightRepairUpsertsRef.current,
-          serverList: serverRepairs,
-          snapshotFromCache: snapshot.metadata.fromCache,
-          snapshotHasPendingWrites: snapshot.metadata.hasPendingWrites,
-          matchesServer: repairSyncRecordsMatch,
-        });
+    const attachWebOrdersListener = (useOwnedFilter: boolean) => {
+      const webOrdersQuery = useOwnedFilter
+        ? query(collection(db, 'webOrders'), where('ownerId', '==', uid), limit(250))
+        : query(collection(db, 'webOrders'), limit(250));
+      let isFirstWebOrderSnapshot = true;
 
-        const currentPendingRepairs = pendingRepairOpsRef.current;
-        const pendingDeletes = new Set(
-          currentPendingRepairs.filter((op) => op.type === 'delete').map((op) => op.repairId)
-        );
-        const pendingUpserts = new Map<string, RepairRecord>();
-        for (const op of currentPendingRepairs) {
-          if (
-            op.type === 'upsert' &&
-            op.record &&
-            (!op.id.startsWith('migrate_') ||
-              !op.record.ownerId ||
-              op.record.ownerId === 'local' ||
-              op.record.ownerId === uid)
-          ) {
-            pendingUpserts.set(op.repairId, op.record);
+      unsubWebOrders = onSnapshot(
+        webOrdersQuery,
+        (snapshot) => {
+          if (!snapshot.metadata.fromCache) {
+            markSyncSuccess();
           }
-        }
+          const serverOrders: WebOrder[] = [];
+          const nextKnownOrders = new Set<string>();
 
-        const sortedRepairs = mergeSnapshotWithPendingAndInFlight<RepairRecord>({
-          serverList: serverRepairs,
-          pendingDeletes,
-          pendingUpserts,
-          inFlightUpserts: inFlightRepairUpsertsRef.current,
-          sortFn: (a, b) => Date.parse(b.date) - Date.parse(a.date),
-        });
-        applyRepairsUpdate(sortedRepairs);
-      },
-      (err) => {
-        handleListenerFailure(err, OperationType.LIST, 'repairs');
-        stopAllListenersOnQuota(err);
-      }
-    );
-
-    const webOrdersQuery = query(
-      collection(db, 'webOrders'),
-      limit(250)
-    );
-    let isFirstWebOrderSnapshot = true;
-
-    unsubWebOrders = onSnapshot(
-      webOrdersQuery,
-      (snapshot) => {
-        if (!snapshot.metadata.fromCache) {
-          markSyncSuccess();
-        }
-        const serverOrders: WebOrder[] = [];
-        const nextKnownOrders = new Set<string>();
-
-        for (const docSnap of snapshot.docs) {
-          const normalized = normalizeWebOrder(docSnap.data(), 'webhook');
-          if (normalized) {
-            serverOrders.push(normalized);
-            nextKnownOrders.add(normalized.id);
+          for (const docSnap of snapshot.docs) {
+            const normalized = normalizeWebOrder(docSnap.data(), 'webhook');
+            if (normalized) {
+              serverOrders.push(normalized);
+              nextKnownOrders.add(normalized.id);
+            }
           }
-        }
 
-        knownServerWebOrderIds.current = nextKnownOrders;
+          knownServerWebOrderIds.current = nextKnownOrders;
 
-        if (isFirstWebOrderSnapshot && serverOrders.length === 0) {
-          const localOnlyOrders = readLocalWebOrders().filter(
-            (item) => !item.ownerId || item.ownerId === 'local' || item.ownerId === uid
+          if (isFirstWebOrderSnapshot && serverOrders.length === 0) {
+            const localOnlyOrders = readLocalWebOrders().filter(
+              (item) => !item.ownerId || item.ownerId === 'local' || item.ownerId === uid
+            );
+            if (localOnlyOrders.length > 0) {
+              isFirstWebOrderSnapshot = false;
+              setPendingWebOrderOps((prev) => {
+                const existingIds = new Set(prev.map((p) => p.orderId));
+                const additions: PendingWebOrderSyncOp[] = localOnlyOrders
+                  .filter((item) => !existingIds.has(item.id))
+                  .map((item) => ({
+                    id: `migrate_wo_${item.id}_${Date.now()}`,
+                    type: 'upsert',
+                    orderId: item.id,
+                    order: { ...item, ownerId: uid },
+                    queuedAt: Date.now(),
+                  }));
+                return additions.length ? [...prev, ...additions] : prev;
+              });
+              return;
+            }
+          }
+          isFirstWebOrderSnapshot = false;
+
+          const currentPendingOrders = readPendingWebOrderOps();
+          const pendingDeletes = new Set(
+            currentPendingOrders.filter((op) => op.type === 'delete').map((op) => op.orderId)
           );
-          if (localOnlyOrders.length > 0) {
-            isFirstWebOrderSnapshot = false;
-            setPendingWebOrderOps((prev) => {
-              const existingIds = new Set(prev.map((p) => p.orderId));
-              const additions: PendingWebOrderSyncOp[] = localOnlyOrders
-                .filter((item) => !existingIds.has(item.id))
-                .map((item) => ({
-                  id: `migrate_wo_${item.id}_${Date.now()}`,
-                  type: 'upsert',
-                  orderId: item.id,
-                  order: { ...item, ownerId: uid },
-                  queuedAt: Date.now(),
-                }));
-              return additions.length ? [...prev, ...additions] : prev;
-            });
+          const pendingUpserts = new Map<string, WebOrder>();
+          for (const op of currentPendingOrders) {
+            if (op.type === 'upsert' && op.order) {
+              pendingUpserts.set(op.orderId, op.order);
+            }
+          }
+
+          const mergedOrders = new Map<string, WebOrder>();
+          for (const item of serverOrders) {
+            if (!pendingDeletes.has(item.id)) {
+              mergedOrders.set(item.id, item);
+            }
+          }
+          for (const [id, item] of pendingUpserts.entries()) {
+            mergedOrders.set(id, item);
+          }
+
+          setWebOrders(
+            Array.from(mergedOrders.values()).sort((a, b) => b.createdAtMs - a.createdAtMs)
+          );
+        },
+        (err) => {
+          if (!useOwnedFilter && isFirestorePermissionDeniedError(err) && !cancelledRef.current) {
+            unsubWebOrders();
+            attachWebOrdersListener(true);
             return;
           }
+          handleListenerFailure(err, OperationType.LIST, 'webOrders');
+          stopAllListenersOnQuota(err);
         }
-        isFirstWebOrderSnapshot = false;
-
-        const currentPendingOrders = readPendingWebOrderOps();
-        const pendingDeletes = new Set(
-          currentPendingOrders.filter((op) => op.type === 'delete').map((op) => op.orderId)
-        );
-        const pendingUpserts = new Map<string, WebOrder>();
-        for (const op of currentPendingOrders) {
-          if (op.type === 'upsert' && op.order) {
-            pendingUpserts.set(op.orderId, op.order);
-          }
-        }
-
-        const mergedOrders = new Map<string, WebOrder>();
-        for (const item of serverOrders) {
-          if (!pendingDeletes.has(item.id)) {
-            mergedOrders.set(item.id, item);
-          }
-        }
-        for (const [id, item] of pendingUpserts.entries()) {
-          mergedOrders.set(id, item);
-        }
-
-        setWebOrders(
-          Array.from(mergedOrders.values()).sort((a, b) => b.createdAtMs - a.createdAtMs)
-        );
-      },
-      (err) => {
-        handleListenerFailure(err, OperationType.LIST, 'webOrders');
-        stopAllListenersOnQuota(err);
-      }
-    );
+      );
+    };
+    attachWebOrdersListener(false);
 
     void loadSecondaryCollections(uid, cancelledRef);
 
@@ -4859,9 +4932,10 @@ export function useOpticsStore() {
           );
           return;
         }
-        const settingsRefDoc = doc(db, 'settings', 'mido_shop_shared');
-        const corePayload = {
-          ownerId: 'mido_shop_shared',
+        let activeSettingsDocId = settingsDocIdRef.current || 'mido_shop_shared';
+        let activeSettingsRefDoc = doc(db, 'settings', activeSettingsDocId);
+        const buildCorePayload = (ownerIdValue: string) => ({
+          ownerId: ownerIdValue,
           shopName: next.shopName,
           autoWhatsApp: next.autoWhatsApp,
           waTemplate: next.waTemplate,
@@ -4874,9 +4948,9 @@ export function useOpticsStore() {
           linktreeUrl: next.linktreeUrl || '',
           autoTransferWebOrdersToWhatsApp: Boolean(next.autoTransferWebOrdersToWhatsApp),
           updatedAt: serverTimestamp(),
-        };
-        const extendedPayload = {
-          ...corePayload,
+        });
+        const buildExtendedPayload = (core: ReturnType<typeof buildCorePayload>) => ({
+          ...core,
           uiLanguage: next.uiLanguage || 'ar',
           examRenewalEnabled: Boolean(next.examRenewalEnabled ?? true),
           examRenewalMonths: Number(next.examRenewalMonths ?? 12),
@@ -4891,11 +4965,14 @@ export function useOpticsStore() {
           referralWaTemplate: next.referralWaTemplate || DEFAULT_REFERRAL_WA_TEMPLATE,
           lensSuggestionEnabled: Boolean(next.lensSuggestionEnabled ?? true),
           phoneValidationEnabled: Boolean(next.phoneValidationEnabled ?? true),
-        };
-        const writeSettingsPayload = async (payloadToWrite: Record<string, unknown>) => {
+        });
+        const writeSettingsPayload = async (
+          targetRef: typeof activeSettingsRefDoc,
+          payloadToWrite: Record<string, unknown>
+        ) => {
           if (settingsExistsOnServerRef.current === true && settingsCreatedAtRef.current != null) {
             await setDoc(
-              settingsRefDoc,
+              targetRef,
               {
                 ...payloadToWrite,
                 createdAt: settingsCreatedAtRef.current,
@@ -4903,20 +4980,20 @@ export function useOpticsStore() {
               { merge: false }
             );
           } else if (settingsExistsOnServerRef.current === true) {
-            await updateDoc(settingsRefDoc, payloadToWrite);
+            await updateDoc(targetRef, payloadToWrite);
           } else if (settingsExistsOnServerRef.current === false) {
-            await setDoc(settingsRefDoc, {
+            await setDoc(targetRef, {
               ...payloadToWrite,
               createdAt: serverTimestamp(),
             });
             settingsExistsOnServerRef.current = true;
           } else {
-            const snap = await getDoc(settingsRefDoc);
+            const snap = await getDoc(targetRef);
             settingsExistsOnServerRef.current = snap.exists();
             if (snap.exists()) {
               settingsCreatedAtRef.current = snap.data().createdAt ?? null;
               await setDoc(
-                settingsRefDoc,
+                targetRef,
                 {
                   ...payloadToWrite,
                   createdAt: snap.data().createdAt,
@@ -4924,7 +5001,7 @@ export function useOpticsStore() {
                 { merge: false }
               );
             } else {
-              await setDoc(settingsRefDoc, {
+              await setDoc(targetRef, {
                 ...payloadToWrite,
                 createdAt: serverTimestamp(),
               });
@@ -4932,15 +5009,37 @@ export function useOpticsStore() {
             }
           }
         };
-        try {
+        const writeWithFieldFallback = async (docId: string) => {
+          const targetRef = doc(db, 'settings', docId);
+          activeSettingsDocId = docId;
+          activeSettingsRefDoc = targetRef;
+          const corePayload = buildCorePayload(docId);
+          const extendedPayload = buildExtendedPayload(corePayload);
           try {
-            await writeSettingsPayload(extendedPayload);
+            await writeSettingsPayload(targetRef, extendedPayload);
           } catch (extErr) {
             // If older Firestore security rules are still deployed, fallback to writing core settings cleanly
             if (isFirestorePermissionDeniedError(extErr)) {
-              await writeSettingsPayload(corePayload);
+              await writeSettingsPayload(targetRef, corePayload);
             } else {
               throw extErr;
+            }
+          }
+        };
+        try {
+          try {
+            await writeWithFieldFallback(activeSettingsDocId);
+          } catch (writeErr) {
+            if (
+              activeSettingsDocId === 'mido_shop_shared' &&
+              isFirestorePermissionDeniedError(writeErr)
+            ) {
+              settingsDocIdRef.current = user.uid;
+              settingsExistsOnServerRef.current = null;
+              settingsCreatedAtRef.current = null;
+              await writeWithFieldFallback(user.uid);
+            } else {
+              throw writeErr;
             }
           }
           markSyncSuccess();
@@ -4951,7 +5050,7 @@ export function useOpticsStore() {
             appendSyncErrorLog({
               source: 'settings',
               operationType: OperationType.WRITE,
-              path: `settings/${user.uid}`,
+              path: `settings/${activeSettingsDocId}`,
               error: err,
             });
             return;
@@ -4965,10 +5064,10 @@ export function useOpticsStore() {
           appendSyncErrorLog({
             source: 'settings',
             operationType: OperationType.WRITE,
-            path: `settings/${user.uid}`,
+            path: `settings/${activeSettingsDocId}`,
             error: err,
           });
-          handleFirestoreWriteError(err, OperationType.WRITE, `settings/${user.uid}`);
+          handleFirestoreWriteError(err, OperationType.WRITE, `settings/${activeSettingsDocId}`);
         }
       }
     },
