@@ -17,12 +17,21 @@ import {
 } from './types';
 import {
   buildDefaultBranch,
+  buildSanitizedBranchPayload,
+  formatBranchActionError,
   getVariantBranchBreakdown,
+  isDefaultMainBranch,
+  planBranchStockTransfers,
   projectVariantsForBranch,
   resolveEffectiveBranch,
   resolveVariantBranchQty,
 } from './lib/branches';
 import { makeBarcodeDocId, makeBranchStockId } from './lib/inventoryDb';
+import {
+  normalizeInvSettings,
+  parseThresholdInputValue,
+  resolvePresetAfterDimensionChange,
+} from './lib/settings';
 import {
   buildModelSearchText,
   normalizeSearchText,
@@ -1322,6 +1331,153 @@ test('parseInventoryBackupPayload supports GitHub nightly v2 Firestore REST, ful
   assert.equal(detectNonInventoryBackupKind(lensBackupJson), 'lenses');
   assert.equal(detectNonInventoryBackupKind(customersOnlyJson), 'customers_or_repairs');
   assert.equal(detectNonInventoryBackupKind('not json'), 'unknown');
+});
+
+test('Branch delete helpers identify main branch, sanitize payloads, plan legacy/duplicate stock transfers, and format Firestore errors', () => {
+  // 1) Default branch detection
+  assert.equal(isDefaultMainBranch({ id: DEFAULT_MAIN_BRANCH_ID, isDefault: false }), true);
+  assert.equal(isDefaultMainBranch({ id: 'branch_uid_123', isDefault: true }), true);
+  assert.equal(isDefaultMainBranch({ id: 'br_nasr_ab12', isDefault: false }), false);
+  assert.equal(isDefaultMainBranch(null), false);
+
+  // 2) Payload sanitization strips undefined fields and keeps deletedAtMs only when trashed
+  const activePayload = buildSanitizedBranchPayload({
+    id: 'br_nasr_1',
+    ownerId: 'u1',
+    code: 'nasr',
+    name: '',
+    nameAr: 'مدينة نصر',
+    address: undefined,
+    phone: undefined,
+    isDefault: false,
+    sortOrder: 2.9,
+    status: 'active',
+    deletedAtMs: 12345,
+  });
+  assert.equal(activePayload.code, 'NASR');
+  assert.equal(activePayload.name, 'مدينة نصر');
+  assert.equal(activePayload.nameAr, 'مدينة نصر');
+  assert.equal(activePayload.address, '');
+  assert.equal(activePayload.phone, '');
+  assert.equal(activePayload.sortOrder, 2);
+  assert.equal('deletedAtMs' in activePayload, false);
+
+  const trashedPayload = buildSanitizedBranchPayload({
+    ...activePayload,
+    status: 'trashed',
+    deletedAtMs: undefined,
+  });
+  assert.equal(trashedPayload.status, 'trashed');
+  assert.equal(typeof trashedPayload.deletedAtMs, 'number');
+
+  // 3) Transfer planning aggregates canonical + non-canonical duplicate rows and ignores trashed variants
+  const vActive: InvVariant = {
+    id: 'var_1',
+    ownerId: 'u1',
+    modelId: 'mod_1',
+    colorName: 'Black',
+    qty: 10,
+    price: 500,
+    barcode: 'MO00001001',
+    lowStockThreshold: 2,
+    status: 'active',
+    sku: 'M-1',
+    modelName: 'Model 1',
+    brand: 'Mido',
+    categoryId: 'cat_1',
+    size: '52-18-140',
+  };
+  const vTrashed: InvVariant = { ...vActive, id: 'var_2', status: 'trashed' };
+  const branchStock: InvBranchStock[] = [
+    {
+      id: makeBranchStockId('br_nasr_1', 'var_1'),
+      ownerId: 'u1',
+      branchId: 'br_nasr_1',
+      variantId: 'var_1',
+      modelId: 'mod_1',
+      qty: 3,
+      lowStockThreshold: 1,
+    },
+    {
+      id: 'legacy_stock_row_var_1',
+      ownerId: 'u1',
+      branchId: 'br_nasr_1',
+      variantId: 'var_1',
+      modelId: 'mod_1',
+      qty: 4,
+      lowStockThreshold: 1,
+    },
+    {
+      id: 'trashed_var_row',
+      ownerId: 'u1',
+      branchId: 'br_nasr_1',
+      variantId: 'var_2',
+      modelId: 'mod_1',
+      qty: 9,
+      lowStockThreshold: 1,
+    },
+  ];
+  const plan = planBranchStockTransfers({
+    branchId: 'br_nasr_1',
+    activeVariants: [vActive, vTrashed],
+    branchStock,
+  });
+  assert.equal(plan.totalUnits, 7);
+  assert.equal(plan.items.length, 1);
+  assert.equal(plan.items[0].variant.id, 'var_1');
+  assert.equal(plan.items[0].qty, 7);
+  assert.deepEqual(plan.items[0].stockDocIds, [
+    makeBranchStockId('br_nasr_1', 'var_1'),
+    'legacy_stock_row_var_1',
+  ]);
+
+  // 4) Error formatting converts raw Firestore JSON permission errors into clear messages
+  const rawPermJson = JSON.stringify({
+    error: 'Missing or insufficient permissions.',
+    operationType: 'write',
+    path: 'inv_branches/br_nasr_1',
+  });
+  assert.match(formatBranchActionError(new Error(rawPermJson), 'ar'), /صلاحيات Firestore مرفوضة/);
+  assert.match(formatBranchActionError(new Error(rawPermJson), 'en'), /permission denied/i);
+  assert.equal(formatBranchActionError(new Error('رسالة مخصصة'), 'ar'), 'رسالة مخصصة');
+});
+
+test('Inventory settings helpers preserve threshold=0, sync label presets with dimensions, and sanitize Firestore payloads', () => {
+  assert.equal(parseThresholdInputValue('0', 3), 0);
+  assert.equal(parseThresholdInputValue('', 3), 0);
+  assert.equal(parseThresholdInputValue('5.9', 3), 5);
+  assert.equal(parseThresholdInputValue('-4', 3), 0);
+  assert.equal(parseThresholdInputValue('abc', 3), 3);
+
+  assert.equal(resolvePresetAfterDimensionChange('thermal_40x60', 40, 60), 'thermal_40x60');
+  assert.equal(resolvePresetAfterDimensionChange('thermal_40x60', 50, 30), 'thermal_50x30');
+  assert.equal(resolvePresetAfterDimensionChange('thermal_40x60', 40, 20), 'thermal_40x20');
+  assert.equal(resolvePresetAfterDimensionChange('thermal_40x60', 45, 25), 'custom');
+  assert.equal(resolvePresetAfterDimensionChange('a4_grid', 45, 25), 'a4_grid');
+
+  const normalized = normalizeInvSettings({
+    defaultLowStockThreshold: 0,
+    labelPreset: 'thermal_50x30',
+    labelWidthMm: 99,
+    labelHeightMm: 99,
+    language: 'en',
+  });
+  assert.equal(normalized.defaultLowStockThreshold, 0);
+  assert.equal(normalized.labelPreset, 'thermal_50x30');
+  assert.equal(normalized.labelWidthMm, 50);
+  assert.equal(normalized.labelHeightMm, 30);
+  assert.equal(normalized.language, 'en');
+  assert.equal(normalized.activeBranchId, DEFAULT_MAIN_BRANCH_ID);
+
+  const a4Clamped = normalizeInvSettings({
+    labelPreset: 'a4_grid',
+    labelWidthMm: 10,
+    labelHeightMm: 200,
+    language: 'ar',
+  });
+  assert.equal(a4Clamped.labelWidthMm, 25);
+  assert.equal(a4Clamped.labelHeightMm, 70);
+  assert.equal(a4Clamped.language, 'ar');
 });
 
 

@@ -607,6 +607,30 @@ button, [role="button"], .lg-actions > label { -webkit-user-select: none; user-s
     height: 64px;
     padding: 6px;
   }
+  .lg-report-nav {
+    height: 46px;
+    padding: 4px;
+    flex-wrap: nowrap;
+  }
+  .lg-report-nav > button.lg-inv-btn[aria-selected="true"] {
+    touch-action: none;
+  }
+  .lg-report-thumb {
+    background: linear-gradient(180deg, rgba(244,218,154,.92), rgba(201,162,75,.48) 62%, rgba(232,199,120,.66));
+    border: 1px solid rgba(255,255,255,.92);
+    box-shadow:
+      inset 0 1.5px 1.5px rgba(255,255,255,.95),
+      inset 0 -1px 1.5px rgba(168,131,47,.32),
+      0 6px 16px -6px rgba(168,131,47,.42);
+  }
+  :root.dark .lg-report-thumb {
+    background: linear-gradient(180deg, rgba(232,207,139,.34), rgba(168,131,47,.20) 60%, rgba(217,182,92,.28));
+    border-color: rgba(244,215,139,.48);
+    box-shadow:
+      inset 0 1px 1.5px rgba(255,244,214,.42),
+      inset 0 -1px 1.5px rgba(0,0,0,.22),
+      0 8px 18px -6px rgba(0,0,0,.55);
+  }
 
   .lg-inv-nav > button.lg-inv-btn {
     position: relative;

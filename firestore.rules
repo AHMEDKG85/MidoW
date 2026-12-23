@@ -311,7 +311,7 @@ service cloud.firestore {
     match /inv_branches/{branchId} {
       allow get: if isShopAdmin() && (resource == null || resource.data.ownerId == request.auth.uid);
       allow list: if isShopAdmin() && resource.data.ownerId == request.auth.uid;
-      allow delete: if isShopAdmin() && isValidId(branchId) && (resource == null || (resource.data.ownerId == request.auth.uid && resource.data.isDefault == false));
+      allow delete: if isShopAdmin() && isValidId(branchId) && (resource == null || (resource.data.ownerId == request.auth.uid && (!('isDefault' in resource.data) || resource.data.isDefault == false)));
       allow create, update: if isShopAdmin()
         && isValidId(branchId) && branchId.size() <= 64
         && request.resource.data.keys().hasOnly(['id', 'ownerId', 'code', 'name', 'nameAr', 'address', 'phone', 'isDefault', 'sortOrder', 'status', 'deletedAtMs', 'createdAt', 'updatedAt'])
@@ -321,7 +321,11 @@ service cloud.firestore {
         && request.resource.data.status in ['active', 'trashed']
         && request.resource.data.updatedAt == request.time
         && ((resource == null && request.resource.data.createdAt == request.time)
-          || (resource != null && resource.data.ownerId == request.auth.uid && request.resource.data.isDefault == resource.data.isDefault && request.resource.data.createdAt == resource.data.createdAt && (!resource.data.isDefault || request.resource.data.status == resource.data.status)));
+          || (resource != null
+            && resource.data.ownerId == request.auth.uid
+            && ((!('isDefault' in resource.data) && request.resource.data.isDefault == false) || request.resource.data.isDefault == resource.data.isDefault)
+            && (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt)
+            && (!('isDefault' in resource.data) || !resource.data.isDefault || request.resource.data.status == resource.data.status)));
     }
 
     match /inv_branchStock/{stockId} {
@@ -557,7 +561,7 @@ service cloud.firestore {
         && request.resource.data.language in ['ar', 'en']
         && request.resource.data.updatedAt == request.time
         && ((resource == null && request.resource.data.createdAt == request.time)
-          || (resource != null && request.resource.data.createdAt == resource.data.createdAt));
+          || (resource != null && (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt)));
     }
 
     match /inv_backups/{backupId} {

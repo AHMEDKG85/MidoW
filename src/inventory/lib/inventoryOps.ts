@@ -57,6 +57,8 @@ import {
   computeSaleReconciliation,
   SaleReconciliationResult,
 } from './saleIntegration';
+import { buildSanitizedBranchPayload, isDefaultMainBranch } from './branches';
+import { normalizeInvSettings } from './settings';
 
 export async function ensureDefaultBranchInFirestore(
   ownerId: string,
@@ -91,37 +93,54 @@ export async function ensureDefaultBranchInFirestore(
 }
 
 export async function saveBranchInFirestore(branch: InvBranch): Promise<void> {
+  const sanitized = buildSanitizedBranchPayload(branch);
   try {
-    const ref = invDoc('branches', branch.id);
+    const ref = invDoc('branches', sanitized.id);
     const snap = await getDoc(ref);
     if (snap.exists()) {
-      const existing = snap.data() as InvBranch;
-      if (branch.status !== existing.status && existing.isDefault === false) {
+      const existing = snap.data() as Partial<InvBranch>;
+      const existingStatus = existing.status === 'trashed' ? 'trashed' : 'active';
+      const existingIsDefault = isDefaultMainBranch({
+        id: sanitized.id,
+        isDefault: Boolean(existing.isDefault),
+      });
+      if (sanitized.status !== existingStatus) {
+        if (existingIsDefault) {
+          throw new Error('لا يمكن حذف الفرع الرئيسي الافتراضي');
+        }
         await updateDoc(ref, {
-          status: branch.status,
-          deletedAtMs: branch.status === 'trashed' ? (branch.deletedAtMs ?? Date.now()) : deleteField(),
+          status: sanitized.status,
+          deletedAtMs:
+            sanitized.status === 'trashed'
+              ? (sanitized.deletedAtMs ?? Date.now())
+              : deleteField(),
+          ...(existing.isDefault === undefined ? { isDefault: false } : {}),
           updatedAt: serverTimestamp(),
         });
       } else {
         await updateDoc(ref, {
-          code: branch.code,
-          name: branch.name,
-          nameAr: branch.nameAr,
-          address: branch.address || '',
-          phone: branch.phone || '',
-          sortOrder: branch.sortOrder,
+          code: sanitized.code,
+          name: sanitized.name,
+          nameAr: sanitized.nameAr,
+          address: sanitized.address || '',
+          phone: sanitized.phone || '',
+          sortOrder: sanitized.sortOrder,
+          ...(existing.isDefault === undefined ? { isDefault: false } : {}),
           updatedAt: serverTimestamp(),
         });
       }
     } else {
       await setDoc(ref, {
-        ...branch,
+        ...sanitized,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
     }
   } catch (error) {
-    handleFirestoreWriteError(error, OperationType.WRITE, `${INV_COLLECTIONS.branches}/${branch.id}`);
+    if (error instanceof Error && error.message === 'لا يمكن حذف الفرع الرئيسي الافتراضي') {
+      throw error;
+    }
+    handleFirestoreWriteError(error, OperationType.WRITE, `${INV_COLLECTIONS.branches}/${sanitized.id}`);
   }
 }
 
@@ -130,14 +149,26 @@ export async function permanentlyDeleteBranchInFirestore(
   branchStockIds: string[] = []
 ): Promise<void> {
   try {
-    const batch = writeBatch(db);
-    batch.delete(invDoc('branches', branchId));
-    for (const stockId of branchStockIds) {
-      batch.delete(invDoc('branchStock', stockId));
+    const uniqueStockIds = Array.from(new Set(branchStockIds.filter(Boolean)));
+    const CHUNK_SIZE = 400;
+    if (uniqueStockIds.length === 0) {
+      await deleteDoc(invDoc('branches', branchId));
+      return;
     }
-    await batch.commit();
+    for (let i = 0; i < uniqueStockIds.length; i += CHUNK_SIZE) {
+      const chunk = uniqueStockIds.slice(i, i + CHUNK_SIZE);
+      const isLastChunk = i + CHUNK_SIZE >= uniqueStockIds.length;
+      const batch = writeBatch(db);
+      for (const stockId of chunk) {
+        batch.delete(invDoc('branchStock', stockId));
+      }
+      if (isLastChunk) {
+        batch.delete(invDoc('branches', branchId));
+      }
+      await batch.commit();
+    }
   } catch (error) {
-    handleFirestoreWriteError(error, OperationType.DELETE, INV_COLLECTIONS.branches);
+    handleFirestoreWriteError(error, OperationType.DELETE, `${INV_COLLECTIONS.branches}/${branchId}`);
   }
 }
 
@@ -661,6 +692,7 @@ export async function adjustVariantStockTx(params: {
 export async function transferStockTx(params: {
   ownerId: string;
   input: TransferStockInput;
+  legacyFromStockIds?: string[];
 }): Promise<[InvMovement, InvMovement]> {
   const { ownerId, input } = params;
   const qty = Math.max(1, Math.trunc(Number(input.quantity) || 0));
@@ -690,14 +722,22 @@ export async function transferStockTx(params: {
       const toStockRef = invDoc('branchStock', toStockId);
       const outMovRef = invDoc('movements', outMovId);
       const inMovRef = invDoc('movements', inMovId);
+      const extraFromStockIds = Array.from(
+        new Set(
+          (params.legacyFromStockIds || []).filter((id) => Boolean(id) && id !== fromStockId)
+        )
+      );
+      const extraFromStockRefs = extraFromStockIds.map((id) => invDoc('branchStock', id));
 
-      const [fromSnap, toSnap, fromStockSnap, toStockSnap, outExist] = await Promise.all([
-        tx.get(fromRef),
-        sameVariant ? Promise.resolve(null) : tx.get(toRef),
-        tx.get(fromStockRef),
-        tx.get(toStockRef),
-        tx.get(outMovRef),
-      ]);
+      const [fromSnap, toSnap, fromStockSnap, toStockSnap, outExist, ...extraFromSnaps] =
+        await Promise.all([
+          tx.get(fromRef),
+          sameVariant ? Promise.resolve(null) : tx.get(toRef),
+          tx.get(fromStockRef),
+          tx.get(toStockRef),
+          tx.get(outMovRef),
+          ...extraFromStockRefs.map((r) => tx.get(r)),
+        ]);
 
       if (outExist.exists()) {
         outMov = outExist.data() as InvMovement;
@@ -716,11 +756,27 @@ export async function transferStockTx(params: {
         throw new Error('التحويل مسموح بين الأصناف النشطة فقط');
       }
 
-      const fromQtyBefore = fromStockSnap.exists()
+      const existingExtraSnaps = extraFromSnaps
+        .map((snap, idx) => ({ snap, ref: extraFromStockRefs[idx] }))
+        .filter(({ snap }) => {
+          if (!snap.exists()) return false;
+          const data = snap.data() as Partial<InvBranchStock>;
+          return data.branchId === fromBranchId && data.variantId === input.fromVariantId;
+        });
+
+      const extraFromQty = existingExtraSnaps.reduce(
+        (sum, { snap }) => sum + Math.max(0, Math.trunc(Number(snap.data()?.qty) || 0)),
+        0
+      );
+      const canonicalFromQty = fromStockSnap.exists()
         ? Math.max(0, Math.trunc(Number(fromStockSnap.data().qty) || 0))
-        : fromBranchId === DEFAULT_MAIN_BRANCH_ID
-          ? Math.max(0, Math.trunc(fromV.qty))
-          : 0;
+        : 0;
+      const fromQtyBefore =
+        fromStockSnap.exists() || existingExtraSnaps.length > 0
+          ? canonicalFromQty + extraFromQty
+          : fromBranchId === DEFAULT_MAIN_BRANCH_ID
+            ? Math.max(0, Math.trunc(fromV.qty))
+            : 0;
 
       const toQtyBefore = toStockSnap.exists()
         ? Math.max(0, Math.trunc(Number(toStockSnap.data().qty) || 0))
@@ -735,6 +791,8 @@ export async function transferStockTx(params: {
       const nowMs = Date.now();
       const fromAfter = fromQtyBefore - qty;
       const toAfter = toQtyBefore + qty;
+      const safeFromThreshold = Math.max(0, Math.trunc(Number(fromV.lowStockThreshold) || 0));
+      const safeToThreshold = Math.max(0, Math.trunc(Number(toV.lowStockThreshold) || 0));
 
       if (fromStockSnap.exists()) {
         tx.update(fromStockRef, {
@@ -750,11 +808,15 @@ export async function transferStockTx(params: {
           variantId: fromV.id,
           modelId: fromV.modelId,
           qty: fromAfter,
-          lowStockThreshold: fromV.lowStockThreshold,
+          lowStockThreshold: safeFromThreshold,
           lastMovementId: outMovId,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
+      }
+
+      for (const { ref: legacyRef } of existingExtraSnaps) {
+        tx.delete(legacyRef);
       }
 
       if (toStockSnap.exists()) {
@@ -771,7 +833,7 @@ export async function transferStockTx(params: {
           variantId: toV.id,
           modelId: toV.modelId,
           qty: toAfter,
-          lowStockThreshold: toV.lowStockThreshold,
+          lowStockThreshold: safeToThreshold,
           lastMovementId: inMovId,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
@@ -780,7 +842,7 @@ export async function transferStockTx(params: {
 
       if (sameVariant) {
         tx.update(fromRef, {
-          qty: Math.max(0, Math.trunc(fromV.qty)),
+          qty: Math.max(0, Math.trunc(Number(fromV.qty) || 0)),
           lastMovementId: inMovId,
           updatedAt: serverTimestamp(),
         });
@@ -2032,20 +2094,20 @@ export async function saveInvSettingsInFirestore(
   existsOnServer?: boolean | null
 ): Promise<void> {
   const ref = invDoc('settings', settings.ownerId);
+  const normalized = normalizeInvSettings(settings, settings);
   const updatePayload = {
-    defaultLowStockThreshold: settings.defaultLowStockThreshold,
-    labelPreset: settings.labelPreset,
-    labelWidthMm: settings.labelWidthMm,
-    labelHeightMm: settings.labelHeightMm,
-    language: settings.language,
-    activeBranchId: settings.activeBranchId || DEFAULT_MAIN_BRANCH_ID,
+    defaultLowStockThreshold: normalized.defaultLowStockThreshold,
+    labelPreset: normalized.labelPreset,
+    labelWidthMm: normalized.labelWidthMm,
+    labelHeightMm: normalized.labelHeightMm,
+    language: normalized.language,
+    activeBranchId: normalized.activeBranchId || DEFAULT_MAIN_BRANCH_ID,
     updatedAt: serverTimestamp(),
   };
   const createPayload = {
-    ...settings,
-    activeBranchId: settings.activeBranchId || DEFAULT_MAIN_BRANCH_ID,
+    ownerId: settings.ownerId,
+    ...updatePayload,
     createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
   };
   try {
     if (existsOnServer === true) {

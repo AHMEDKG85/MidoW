@@ -22,7 +22,10 @@ import type {
 import { ALL_BRANCHES_ID } from '../types';
 import { getInvDict } from '../i18n';
 import {
+  formatBranchActionError,
   getBranchDisplayName,
+  isDefaultMainBranch,
+  planBranchStockTransfers,
   resolveVariantBranchQty,
   resolveVariantBranchThreshold,
 } from '../lib/branches';
@@ -52,9 +55,11 @@ interface BranchesViewProps {
     },
   ) => Promise<void>;
   onSoftDeleteBranch: (branchId: string) => Promise<void>;
+  onPermanentDeleteBranch?: (branchId: string) => Promise<void>;
   onTransferAndDeleteBranch?: (
     branchId: string,
     targetBranchId: string,
+    options?: { permanent?: boolean },
   ) => Promise<{ movedUnits: number }>;
   onNavigateToProducts: () => void;
   onToast: (msg: string) => void;
@@ -70,6 +75,7 @@ export const BranchesView: React.FC<BranchesViewProps> = ({
   onAddBranch,
   onUpdateBranch,
   onSoftDeleteBranch,
+  onPermanentDeleteBranch,
   onTransferAndDeleteBranch,
   onNavigateToProducts,
   onToast,
@@ -132,9 +138,15 @@ export const BranchesView: React.FC<BranchesViewProps> = ({
         }
       }
 
+      const { totalUnits: plannedUnits } = planBranchStockTransfers({
+        branchId: branch.id,
+        activeVariants,
+        branchStock,
+      });
+
       map.set(branch.id, {
         inStockVariants,
-        totalUnits,
+        totalUnits: plannedUnits || totalUnits,
         lowStockCount,
         outOfStockCount,
         sellingValue,
@@ -224,18 +236,18 @@ export const BranchesView: React.FC<BranchesViewProps> = ({
   };
 
   const openDeleteModal = (branch: InvBranch) => {
-    if (branch.isDefault) {
+    if (isDefaultMainBranch(branch)) {
       onToast(isAr ? 'لا يمكن حذف الفرع الرئيسي الافتراضي' : 'Default branch cannot be deleted');
       return;
     }
     const others = activeBranches.filter((b) => b.id !== branch.id);
-    const defaultDest = others.find((b) => b.isDefault) || others[0];
+    const defaultDest = others.find((b) => isDefaultMainBranch(b)) || others[0];
     setTransferDestBranchId(defaultDest?.id || '');
     setDeleteError(null);
     setDeleteTargetBranch(branch);
   };
 
-  const handleConfirmDelete = async () => {
+  const handleConfirmDelete = async (permanent = false) => {
     if (!deleteTargetBranch) return;
     const stats = branchStatsMap.get(deleteTargetBranch.id);
     const activeUnits = stats?.totalUnits ?? 0;
@@ -259,11 +271,26 @@ export const BranchesView: React.FC<BranchesViewProps> = ({
           );
         }
         const destBranch = activeBranches.find((b) => b.id === transferDestBranchId);
-        const res = await onTransferAndDeleteBranch(deleteTargetBranch.id, transferDestBranchId);
+        const res = await onTransferAndDeleteBranch(
+          deleteTargetBranch.id,
+          transferDestBranchId,
+          { permanent },
+        );
         onToast(
           isAr
-            ? `تم نقل ${res.movedUnits} قطعة إلى "${getBranchDisplayName(destBranch, lang)}" وحذف الفرع "${getBranchDisplayName(deleteTargetBranch, lang)}"`
-            : `Transferred ${res.movedUnits} units to "${getBranchDisplayName(destBranch, lang)}" and moved branch to trash`,
+            ? permanent
+              ? `تم نقل ${res.movedUnits} قطعة إلى "${getBranchDisplayName(destBranch, lang)}" وحذف الفرع نهائياً`
+              : `تم نقل ${res.movedUnits} قطعة إلى "${getBranchDisplayName(destBranch, lang)}" وحذف الفرع "${getBranchDisplayName(deleteTargetBranch, lang)}"`
+            : permanent
+              ? `Transferred ${res.movedUnits} units to "${getBranchDisplayName(destBranch, lang)}" and permanently deleted branch`
+              : `Transferred ${res.movedUnits} units to "${getBranchDisplayName(destBranch, lang)}" and moved branch to trash`,
+        );
+      } else if (permanent && onPermanentDeleteBranch) {
+        await onPermanentDeleteBranch(deleteTargetBranch.id);
+        onToast(
+          isAr
+            ? `تم حذف فرع "${getBranchDisplayName(deleteTargetBranch, lang)}" نهائياً`
+            : `Permanently deleted branch "${getBranchDisplayName(deleteTargetBranch, lang)}"`,
         );
       } else {
         await onSoftDeleteBranch(deleteTargetBranch.id);
@@ -275,7 +302,7 @@ export const BranchesView: React.FC<BranchesViewProps> = ({
       }
       setDeleteTargetBranch(null);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : (isAr ? 'تعذر حذف الفرع' : 'Could not delete branch');
+      const msg = formatBranchActionError(err, lang);
       setDeleteError(msg);
       onToast(msg);
     } finally {
@@ -340,7 +367,7 @@ export const BranchesView: React.FC<BranchesViewProps> = ({
           };
           const isCurrent = activeBranchId === branch.id;
           const displayName = getBranchDisplayName(branch, lang);
-          const deleteBlocked = branch.isDefault;
+          const deleteBlocked = isDefaultMainBranch(branch);
 
           return (
             <div
@@ -392,10 +419,10 @@ export const BranchesView: React.FC<BranchesViewProps> = ({
                     <button
                       type="button"
                       onClick={() => openDeleteModal(branch)}
-                      disabled={deleteBlocked}
+                      aria-disabled={deleteBlocked}
                       aria-label={isAr ? `حذف فرع ${displayName}` : `Delete branch ${displayName}`}
                       title={
-                        branch.isDefault
+                        deleteBlocked
                           ? isAr
                             ? 'لا يمكن حذف الفرع الرئيسي'
                             : 'Default branch cannot be deleted'
@@ -407,7 +434,11 @@ export const BranchesView: React.FC<BranchesViewProps> = ({
                               ? 'حذف الفرع'
                               : 'Delete branch'
                       }
-                      className="p-2 rounded-lg bg-[#0d1722] border border-white/10 text-rose-300 hover:bg-rose-500/15 hover:border-rose-400/40 disabled:opacity-35 disabled:cursor-not-allowed transition cursor-pointer"
+                      className={`p-2 rounded-lg bg-[#0d1722] border border-white/10 text-rose-300 transition ${
+                        deleteBlocked
+                          ? 'opacity-35 cursor-not-allowed'
+                          : 'hover:bg-rose-500/15 hover:border-rose-400/40 cursor-pointer'
+                      }`}
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -733,28 +764,51 @@ export const BranchesView: React.FC<BranchesViewProps> = ({
                   <button
                     type="button"
                     disabled={deleting || (activeUnits > 0 && !transferDestBranchId)}
-                    onClick={() => void handleConfirmDelete()}
-                    className="px-5 py-2.5 rounded-xl text-xs font-bold bg-rose-600 text-white hover:bg-rose-500 disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer"
+                    onClick={() => void handleConfirmDelete(false)}
+                    className="px-4 py-2.5 rounded-xl text-xs font-bold border border-rose-300 dark:border-rose-400/40 bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-200 hover:bg-rose-100 dark:hover:bg-rose-500/20 disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>
                       {deleting
                         ? isAr
-                          ? activeUnits > 0
-                            ? 'جاري النقل والحذف...'
-                            : 'جاري الحذف...'
-                          : activeUnits > 0
-                            ? 'Transferring & deleting...'
-                            : 'Deleting...'
+                          ? 'جاري التنفيذ...'
+                          : 'Working...'
                         : activeUnits > 0
                           ? isAr
-                            ? 'نقل كل المخزون وحذف الفرع'
-                            : 'Transfer Stock & Delete'
+                            ? 'نقل وسلة المحذوفات'
+                            : 'Transfer & Trash'
                           : isAr
-                            ? 'تأكيد حذف الفرع'
-                            : 'Confirm Delete'}
+                            ? 'نقل إلى المحذوفات'
+                            : 'Move to Trash'}
                     </span>
                   </button>
+                  {(onPermanentDeleteBranch || (activeUnits > 0 && onTransferAndDeleteBranch)) && (
+                    <button
+                      type="button"
+                      disabled={deleting || (activeUnits > 0 && !transferDestBranchId)}
+                      onClick={() => void handleConfirmDelete(true)}
+                      className="px-5 py-2.5 rounded-xl text-xs font-bold bg-rose-600 text-white hover:bg-rose-500 disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>
+                        {deleting
+                          ? isAr
+                            ? activeUnits > 0
+                              ? 'جاري النقل والحذف...'
+                              : 'جاري الحذف...'
+                            : activeUnits > 0
+                              ? 'Transferring & deleting...'
+                              : 'Deleting...'
+                          : activeUnits > 0
+                            ? isAr
+                              ? 'نقل وحذف نهائي'
+                              : 'Transfer & Delete Permanently'
+                            : isAr
+                              ? 'حذف نهائي'
+                              : 'Delete Permanently'}
+                      </span>
+                    </button>
+                  )}
                 </div>
               </div>
             </div>

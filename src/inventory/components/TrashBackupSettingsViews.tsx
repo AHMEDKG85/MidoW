@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Download, RotateCcw, Settings, ShieldCheck, Trash2, Upload } from 'lucide-react';
 import { getInvDict } from '../i18n';
 import {
@@ -6,6 +6,13 @@ import {
   downloadInventoryBackupJson,
   parseInventoryBackupPayload,
 } from '../lib/backup';
+import { formatBranchActionError } from '../lib/branches';
+import { getLabelPresetDimensions } from '../lib/labelPdf';
+import {
+  normalizeInvSettings,
+  parseThresholdInputValue,
+  resolvePresetAfterDimensionChange,
+} from '../lib/settings';
 import { readUploadedTextFile } from '../../utils/customerBackup';
 import {
   InvBackupPayload,
@@ -549,20 +556,56 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [widthMm, setWidthMm] = useState(String(settings.labelWidthMm));
   const [heightMm, setHeightMm] = useState(String(settings.labelHeightMm));
   const [language, setLanguage] = useState<InvLanguage>(settings.language);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setThreshold(String(settings.defaultLowStockThreshold));
+    setPreset(settings.labelPreset);
+    setWidthMm(String(settings.labelWidthMm));
+    setHeightMm(String(settings.labelHeightMm));
+    setLanguage(settings.language);
+  }, [
+    settings.defaultLowStockThreshold,
+    settings.labelPreset,
+    settings.labelWidthMm,
+    settings.labelHeightMm,
+    settings.language,
+  ]);
+
+  const activeIsEn = language === 'en';
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
+    setSaving(true);
     try {
-      await onUpdateSettings({
-        defaultLowStockThreshold: Math.max(0, Math.trunc(Number(threshold) || 3)),
-        labelPreset: preset,
-        labelWidthMm: Math.max(20, Math.min(200, Number(widthMm) || 50)),
-        labelHeightMm: Math.max(12, Math.min(150, Number(heightMm) || 30)),
-        language,
-      });
-      onToast(language === 'en' ? 'Inventory settings saved' : 'تم حفظ إعدادات المخزون');
+      const normalized = normalizeInvSettings(
+        {
+          defaultLowStockThreshold: parseThresholdInputValue(
+            threshold,
+            settings.defaultLowStockThreshold
+          ),
+          labelPreset: preset,
+          labelWidthMm: Number(widthMm),
+          labelHeightMm: Number(heightMm),
+          language,
+          activeBranchId: settings.activeBranchId,
+        },
+        settings
+      );
+      await onUpdateSettings(normalized);
+      setThreshold(String(normalized.defaultLowStockThreshold));
+      setPreset(normalized.labelPreset);
+      setWidthMm(String(normalized.labelWidthMm));
+      setHeightMm(String(normalized.labelHeightMm));
+      setLanguage(normalized.language);
+      onToast(
+        normalized.language === 'en' ? 'Inventory settings saved' : 'تم حفظ إعدادات المخزون'
+      );
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Error');
+      onToast(formatBranchActionError(err, language));
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -577,13 +620,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </h2>
 
       <div>
-        <label className="text-xs font-semibold block mb-1">
-          {lang === 'en' ? 'Interface Language' : 'لغة الواجهة'}
+        <label htmlFor="inv-settings-lang" className="text-xs font-semibold block mb-1">
+          {activeIsEn ? 'Interface Language' : 'لغة الواجهة'}
         </label>
         <select
+          id="inv-settings-lang"
           value={language}
           onChange={(e) => setLanguage(e.target.value as InvLanguage)}
-          className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-sm"
+          className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-sm cursor-pointer"
         >
           <option value="ar">العربية (RTL)</option>
           <option value="en">English (LTR)</option>
@@ -591,12 +635,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </div>
 
       <div>
-        <label className="text-xs font-semibold block mb-1">
-          {lang === 'en' ? 'Default Low-Stock Alert Threshold' : 'الحد الافتراضي لتنبيه انخفاض المخزون'}
+        <label htmlFor="inv-settings-threshold" className="text-xs font-semibold block mb-1">
+          {activeIsEn
+            ? 'Default Low-Stock Alert Threshold'
+            : 'الحد الافتراضي لتنبيه انخفاض المخزون'}
         </label>
         <input
+          id="inv-settings-threshold"
           type="number"
           min="0"
+          step="1"
           value={threshold}
           onChange={(e) => setThreshold(e.target.value)}
           className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-sm tabular-nums"
@@ -605,53 +653,75 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div>
-          <label className="text-xs font-semibold block mb-1">
-            {lang === 'en' ? 'Default Label Preset' : 'مقاس الملصق الافتراضي'}
+          <label htmlFor="inv-settings-preset" className="text-xs font-semibold block mb-1">
+            {activeIsEn ? 'Default Label Preset' : 'مقاس الملصق الافتراضي'}
           </label>
           <select
+            id="inv-settings-preset"
             value={preset}
             onChange={(e) => {
               const nextPreset = e.target.value as InvLabelPreset;
               setPreset(nextPreset);
-              if (nextPreset === 'thermal_40x60') {
-                setWidthMm('40');
-                setHeightMm('60');
-              } else if (nextPreset === 'thermal_50x30') {
-                setWidthMm('50');
-                setHeightMm('30');
-              } else if (nextPreset === 'thermal_40x20') {
-                setWidthMm('40');
-                setHeightMm('20');
+              if (nextPreset !== 'custom') {
+                const dims = getLabelPresetDimensions(
+                  nextPreset,
+                  Number(widthMm) || settings.labelWidthMm,
+                  Number(heightMm) || settings.labelHeightMm
+                );
+                setWidthMm(String(dims.widthMm));
+                setHeightMm(String(dims.heightMm));
               }
             }}
-            className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-xs"
+            className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-xs cursor-pointer"
           >
             <option value="thermal_40x60">40 × 60 mm (4×6 سم)</option>
             <option value="thermal_50x30">50 × 30 mm</option>
             <option value="thermal_40x20">40 × 20 mm</option>
-            <option value="a4_grid">A4 Grid</option>
-            <option value="custom">Custom</option>
+            <option value="a4_grid">{activeIsEn ? 'A4 Grid' : 'شبكة A4'}</option>
+            <option value="custom">{activeIsEn ? 'Custom' : 'مقاس مخصص'}</option>
           </select>
         </div>
         <div>
-          <label className="text-xs font-semibold block mb-1">Width (mm)</label>
+          <label htmlFor="inv-settings-width" className="text-xs font-semibold block mb-1">
+            {activeIsEn ? 'Width (mm)' : 'العرض (مم)'}
+          </label>
           <input
+            id="inv-settings-width"
             type="number"
             min="20"
             max="200"
             value={widthMm}
-            onChange={(e) => setWidthMm(e.target.value)}
+            onChange={(e) => {
+              const val = e.target.value;
+              setWidthMm(val);
+              const w = Number(val);
+              const h = Number(heightMm);
+              if (Number.isFinite(w) && w > 0 && Number.isFinite(h) && h > 0) {
+                setPreset((prev) => resolvePresetAfterDimensionChange(prev, w, h));
+              }
+            }}
             className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-sm tabular-nums"
           />
         </div>
         <div>
-          <label className="text-xs font-semibold block mb-1">Height (mm)</label>
+          <label htmlFor="inv-settings-height" className="text-xs font-semibold block mb-1">
+            {activeIsEn ? 'Height (mm)' : 'الارتفاع (مم)'}
+          </label>
           <input
+            id="inv-settings-height"
             type="number"
             min="12"
             max="150"
             value={heightMm}
-            onChange={(e) => setHeightMm(e.target.value)}
+            onChange={(e) => {
+              const val = e.target.value;
+              setHeightMm(val);
+              const w = Number(widthMm);
+              const h = Number(val);
+              if (Number.isFinite(w) && w > 0 && Number.isFinite(h) && h > 0) {
+                setPreset((prev) => resolvePresetAfterDimensionChange(prev, w, h));
+              }
+            }}
             className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-sm tabular-nums"
           />
         </div>
@@ -659,9 +729,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       <button
         type="submit"
-        className="min-h-[42px] px-6 rounded-xl bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white text-sm font-bold cursor-pointer"
+        disabled={saving}
+        className="min-h-[42px] px-6 rounded-xl bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white text-sm font-bold cursor-pointer disabled:opacity-60"
       >
-        {dict.actions.save}
+        {saving ? (activeIsEn ? 'Saving...' : 'جاري الحفظ...') : dict.actions.save}
       </button>
     </form>
   );

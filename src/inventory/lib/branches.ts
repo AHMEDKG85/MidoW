@@ -176,3 +176,130 @@ export function getVariantBranchBreakdown(params: {
     }),
   }));
 }
+
+export function isDefaultMainBranch(
+  branch: Pick<InvBranch, 'id' | 'isDefault'> | null | undefined
+): boolean {
+  if (!branch) return false;
+  return Boolean(branch.isDefault) || branch.id === DEFAULT_MAIN_BRANCH_ID;
+}
+
+export function buildSanitizedBranchPayload(branch: InvBranch): InvBranch {
+  const code = String(branch.code || 'BR').trim().toUpperCase().slice(0, 24) || 'BR';
+  const name = String(branch.name || branch.nameAr || code).trim().slice(0, 80) || code;
+  const nameAr = String(branch.nameAr || branch.name || code).trim().slice(0, 80) || name;
+  const payload: InvBranch = {
+    id: String(branch.id || '').trim().slice(0, 64),
+    ownerId: String(branch.ownerId || '').trim(),
+    code,
+    name,
+    nameAr,
+    address: String(branch.address || '').trim().slice(0, 200),
+    phone: String(branch.phone || '').trim().slice(0, 40),
+    isDefault: Boolean(branch.isDefault),
+    sortOrder: Math.min(10000, Math.max(0, Math.trunc(Number(branch.sortOrder) || 0))),
+    status: branch.status === 'trashed' ? 'trashed' : 'active',
+  };
+  if (payload.status === 'trashed') {
+    payload.deletedAtMs =
+      typeof branch.deletedAtMs === 'number' && Number.isFinite(branch.deletedAtMs) && branch.deletedAtMs >= 0
+        ? Math.trunc(branch.deletedAtMs)
+        : Date.now();
+  }
+  return payload;
+}
+
+export interface PlannedBranchStockTransfer {
+  variant: InvVariant;
+  qty: number;
+  stockDocIds: string[];
+}
+
+export function planBranchStockTransfers(params: {
+  branchId: string;
+  activeVariants: InvVariant[];
+  branchStock: InvBranchStock[];
+}): { items: PlannedBranchStockTransfer[]; totalUnits: number } {
+  const { branchId, activeVariants, branchStock } = params;
+  const rowsByVariant = new Map<string, InvBranchStock[]>();
+  for (const row of branchStock) {
+    if (row.branchId !== branchId) continue;
+    const list = rowsByVariant.get(row.variantId) || [];
+    list.push(row);
+    rowsByVariant.set(row.variantId, list);
+  }
+
+  const items: PlannedBranchStockTransfer[] = [];
+  let totalUnits = 0;
+
+  for (const variant of activeVariants) {
+    if (variant.status !== 'active') continue;
+    const rows = rowsByVariant.get(variant.id) || [];
+    let qty = 0;
+    const stockDocIds: string[] = [];
+
+    if (rows.length > 0) {
+      for (const row of rows) {
+        const rowQty = Math.max(0, Math.trunc(Number(row.qty) || 0));
+        if (rowQty > 0) {
+          qty += rowQty;
+        }
+        if (row.id) {
+          stockDocIds.push(row.id);
+        }
+      }
+    } else if (branchId === DEFAULT_MAIN_BRANCH_ID) {
+      const hasAnyBranchRow = branchStock.some((s) => s.variantId === variant.id);
+      if (!hasAnyBranchRow) {
+        qty = Math.max(0, Math.trunc(Number(variant.qty) || 0));
+      }
+    }
+
+    if (qty > 0) {
+      items.push({ variant, qty, stockDocIds });
+      totalUnits += qty;
+    }
+  }
+
+  return { items, totalUnits };
+}
+
+export function formatBranchActionError(err: unknown, lang: InvLanguage = 'ar'): string {
+  const isAr = lang === 'ar';
+  const fallback = isAr ? 'تعذر حذف الفرع' : 'Could not delete branch';
+  if (!err) return fallback;
+  const raw = err instanceof Error ? err.message : String(err);
+  const trimmed = raw.trim();
+  if (!trimmed) return fallback;
+
+  let extracted = trimmed;
+  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+    try {
+      const parsed = JSON.parse(trimmed) as { error?: unknown };
+      if (typeof parsed.error === 'string' && parsed.error.trim()) {
+        extracted = parsed.error.trim();
+      }
+    } catch {
+      // keep raw message
+    }
+  }
+
+  const lower = extracted.toLowerCase();
+  if (lower.includes('missing or insufficient permissions') || lower.includes('permission-denied') || lower.includes('permission_denied')) {
+    return isAr
+      ? 'صلاحيات Firestore مرفوضة لحذف الفرع. تأكد من تسجيل الدخول بحساب الإدارة ونشر قواعد قاعدة البيانات.'
+      : 'Firestore permission denied while deleting branch. Ensure you are signed in as admin and rules are deployed.';
+  }
+  if (lower.includes('resource-exhausted') || lower.includes('quota')) {
+    return isAr
+      ? 'تم تجاوز الحصة اليومية المجانية لـ Firestore مؤقتاً. حاول لاحقاً.'
+      : 'Firestore daily quota temporarily exceeded. Please try again later.';
+  }
+  if (lower.includes('unavailable') || lower.includes('offline') || lower.includes('could not reach')) {
+    return isAr
+      ? 'لا يوجد اتصال بـ Firestore حالياً. تحقق من الإنترنت وحاول مرة أخرى.'
+      : 'Could not reach Firestore right now. Check your connection and try again.';
+  }
+  return extracted;
+}
+

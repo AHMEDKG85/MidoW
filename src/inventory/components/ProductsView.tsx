@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRightLeft,
   Edit3,
@@ -13,6 +13,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { attachLens } from '../../components/lensEffect';
 import { getInvDict } from '../i18n';
 import type { ProductShareCardInput } from '../../utils/productShareCard';
 import {
@@ -132,6 +133,374 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
   const activeBranches = branches
     .filter((b) => b.status === 'active')
     .sort((a, b) => a.sortOrder - b.sortOrder);
+
+  const catBarRef = useRef<HTMLDivElement | null>(null);
+  const catThumbRef = useRef<HTMLSpanElement | null>(null);
+  const catBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const activeCatId = selectedCategoryId || 'all';
+  const prevCatIdRef = useRef<string>(activeCatId);
+  const activeCatIdRef = useRef<string>(activeCatId);
+  activeCatIdRef.current = activeCatId;
+  const onSelectCategoryRef = useRef(onSelectCategory);
+  onSelectCategoryRef.current = onSelectCategory;
+  const catPressTimerRef = useRef<number | null>(null);
+  const [catThumbRect, setCatThumbRect] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null>(null);
+
+  const measureCatThumb = useCallback(() => {
+    const bar = catBarRef.current;
+    const btn = catBtnRefs.current[activeCatId];
+    if (!bar || !btn) return;
+    if (btn.offsetParent === bar) {
+      setCatThumbRect({
+        left: btn.offsetLeft,
+        top: btn.offsetTop,
+        width: btn.offsetWidth,
+        height: btn.offsetHeight,
+      });
+      return;
+    }
+    const barRect = bar.getBoundingClientRect();
+    const btnRect = btn.getBoundingClientRect();
+    setCatThumbRect({
+      left: btnRect.left - barRect.left + bar.scrollLeft,
+      top: btnRect.top - barRect.top + bar.scrollTop,
+      width: btnRect.width,
+      height: btnRect.height,
+    });
+  }, [activeCatId]);
+
+  useEffect(() => {
+    return catThumbRef.current ? attachLens(catThumbRef.current) : undefined;
+  }, []);
+
+  useLayoutEffect(() => {
+    measureCatThumb();
+  }, [measureCatThumb, lang, activeCategories.length, activeModels.length]);
+
+  useEffect(() => {
+    const bar = catBarRef.current;
+    if (!bar) return;
+    const ro =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => measureCatThumb())
+        : null;
+    ro?.observe(bar);
+    window.addEventListener('resize', measureCatThumb);
+    document.fonts?.ready?.then(() => measureCatThumb()).catch(() => {});
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', measureCatThumb);
+    };
+  }, [measureCatThumb]);
+
+  useEffect(() => {
+    const btn = catBtnRefs.current[activeCatId];
+    const thumb = catThumbRef.current;
+    const changed = prevCatIdRef.current !== activeCatId;
+    prevCatIdRef.current = activeCatId;
+    if (!changed) return;
+    if (catPressTimerRef.current !== null) {
+      window.clearTimeout(catPressTimerRef.current);
+      catPressTimerRef.current = null;
+    }
+    if (btn && typeof btn.scrollIntoView === 'function') {
+      btn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    }
+    if (!thumb || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
+    thumb.classList.add('is-lens');
+    const anim = thumb.animate(
+      [
+        { transform: 'scale(1)' },
+        { transform: 'scale(1.16, 1.24)', offset: 0.3 },
+        { transform: 'scale(.97, .98)', offset: 0.78 },
+        { transform: 'scale(1)' },
+      ],
+      { duration: 480, easing: 'ease-out' },
+    );
+    anim.onfinish = () => thumb.classList.remove('is-lens');
+    return () => {
+      anim.cancel();
+      thumb.classList.remove('is-lens');
+    };
+  }, [activeCatId]);
+
+  useEffect(() => {
+    const bar = catBarRef.current;
+    const thumb = catThumbRef.current;
+    if (!bar || !thumb) return;
+
+    let startX: number | null = null;
+    let lastX = 0;
+    let grabOffset = 0;
+    let dragged = false;
+    let canDrag = false;
+    let suppressUntil = 0;
+    let autoScrollRaf = 0;
+    let settleAnim: Animation | null = null;
+    let currentTarget: string | null = null;
+    let highlightedBtn: HTMLButtonElement | null = null;
+
+    const clearHighlight = () => {
+      highlightedBtn?.removeAttribute('data-drag-target');
+      highlightedBtn = null;
+    };
+
+    const clearPressTimer = () => {
+      if (catPressTimerRef.current !== null) {
+        window.clearTimeout(catPressTimerRef.current);
+        catPressTimerRef.current = null;
+      }
+    };
+
+    const stopAutoScroll = () => {
+      if (autoScrollRaf) {
+        cancelAnimationFrame(autoScrollRaf);
+        autoScrollRaf = 0;
+      }
+    };
+
+    const getOrderedButtons = (): Array<{ id: string; el: HTMLButtonElement }> => {
+      const out: Array<{ id: string; el: HTMLButtonElement }> = [];
+      for (const [id, el] of Object.entries(catBtnRefs.current)) {
+        if (el && el.offsetParent === bar) {
+          out.push({ id, el });
+        }
+      }
+      out.sort((a, b) => a.el.offsetLeft - b.el.offsetLeft);
+      return out;
+    };
+
+    const clientXToBarLeft = (clientX: number, refBtn: HTMLButtonElement): number =>
+      clientX - refBtn.getBoundingClientRect().left + refBtn.offsetLeft;
+
+    const findClosestButton = (
+      centerX: number,
+      buttons: Array<{ id: string; el: HTMLButtonElement }>,
+    ) => {
+      let best = buttons[0];
+      let bestDist = Infinity;
+      for (const item of buttons) {
+        const cx = item.el.offsetLeft + item.el.offsetWidth / 2;
+        const d = Math.abs(centerX - cx);
+        if (d < bestDist) {
+          bestDist = d;
+          best = item;
+        }
+      }
+      return best;
+    };
+
+    const updateThumbAtClientX = (clientX: number, velocityDx: number) => {
+      const buttons = getOrderedButtons();
+      if (!buttons.length) return;
+      const first = buttons[0].el;
+      const last = buttons[buttons.length - 1].el;
+      const pointerX = clientXToBarLeft(clientX, first);
+      const currentWidth = thumb.offsetWidth || first.offsetWidth;
+      const minLeft = first.offsetLeft;
+      const maxLeft = Math.max(minLeft, last.offsetLeft + last.offsetWidth - currentWidth);
+      const clampedLeft = Math.min(maxLeft, Math.max(minLeft, pointerX - grabOffset));
+      const closest = findClosestButton(clampedLeft + currentWidth / 2, buttons);
+      currentTarget = closest.id;
+
+      if (highlightedBtn !== closest.el) {
+        highlightedBtn?.removeAttribute('data-drag-target');
+        closest.el.setAttribute('data-drag-target', 'true');
+        highlightedBtn = closest.el;
+      }
+
+      const stretch = Math.min(0.12, Math.abs(velocityDx) * 0.007);
+      thumb.style.left = `${clampedLeft}px`;
+      thumb.style.width = `${closest.el.offsetWidth}px`;
+      thumb.style.transform = `scale(${(1.14 + stretch).toFixed(3)}, ${(1.26 - stretch * 0.3).toFixed(3)})`;
+    };
+
+    const startAutoScrollIfNeeded = () => {
+      if (autoScrollRaf) return;
+      const step = () => {
+        if (!dragged || startX === null) {
+          autoScrollRaf = 0;
+          return;
+        }
+        const rect = bar.getBoundingClientRect();
+        const edge = 38;
+        let delta = 0;
+        if (lastX < rect.left + edge) {
+          delta = -Math.max(2, ((rect.left + edge - lastX) / edge) * 9);
+        } else if (lastX > rect.right - edge) {
+          delta = Math.max(2, ((lastX - (rect.right - edge)) / edge) * 9);
+        }
+        if (delta !== 0 && bar.scrollWidth > bar.clientWidth + 2) {
+          bar.scrollLeft += delta;
+          updateThumbAtClientX(lastX, 0);
+        }
+        autoScrollRaf = requestAnimationFrame(step);
+      };
+      autoScrollRaf = requestAnimationFrame(step);
+    };
+
+    const playSettle = () => {
+      settleAnim?.cancel();
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        thumb.classList.remove('is-lens');
+        return;
+      }
+      thumb.classList.add('is-lens');
+      const anim = thumb.animate(
+        [
+          { transform: 'scale(1.14, 1.24)' },
+          { transform: 'scale(.97, .98)', offset: 0.65 },
+          { transform: 'scale(1)' },
+        ],
+        { duration: 340, easing: 'cubic-bezier(.34,1.45,.5,1)' },
+      );
+      settleAnim = anim;
+      anim.onfinish = () => {
+        if (settleAnim === anim) settleAnim = null;
+        thumb.classList.remove('is-lens');
+      };
+    };
+
+    const onMove = (event: PointerEvent) => {
+      if (startX === null || !canDrag) return;
+      if (!dragged && Math.abs(event.clientX - startX) < 5) return;
+      clearPressTimer();
+      dragged = true;
+      const dx = event.clientX - lastX;
+      lastX = event.clientX;
+      thumb.classList.remove('is-pressed');
+      thumb.classList.add('is-lens', 'is-dragging');
+      updateThumbAtClientX(event.clientX, dx);
+      startAutoScrollIfNeeded();
+    };
+
+    const onTouchMove = (event: TouchEvent) => {
+      if (dragged && event.cancelable) {
+        event.preventDefault();
+      }
+    };
+
+    const onEnd = (event: PointerEvent) => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onEnd);
+      window.removeEventListener('pointercancel', onEnd);
+      window.removeEventListener('touchmove', onTouchMove);
+      stopAutoScroll();
+      clearHighlight();
+      startX = null;
+      thumb.classList.remove('is-pressed', 'is-dragging');
+      thumb.style.transform = '';
+
+      if (!dragged) {
+        if (event.type !== 'pointerup') {
+          thumb.classList.remove('is-lens');
+          return;
+        }
+        clearPressTimer();
+        catPressTimerRef.current = window.setTimeout(() => {
+          thumb.classList.remove('is-lens');
+          catPressTimerRef.current = null;
+        }, 200);
+        return;
+      }
+
+      dragged = false;
+      suppressUntil = Date.now() + 350;
+      const buttons = getOrderedButtons();
+      const target =
+        event.type === 'pointerup' && currentTarget ? currentTarget : activeCatIdRef.current;
+      const targetBtn =
+        buttons.find((b) => b.id === target)?.el ?? catBtnRefs.current[activeCatIdRef.current];
+      if (targetBtn) {
+        thumb.style.left = `${targetBtn.offsetLeft}px`;
+        thumb.style.width = `${targetBtn.offsetWidth}px`;
+      }
+
+      if (event.type === 'pointerup' && target !== activeCatIdRef.current) {
+        onSelectCategoryRef.current(target);
+      } else {
+        playSettle();
+      }
+      currentTarget = null;
+    };
+
+    const onDown = (event: PointerEvent) => {
+      if (event.button !== 0 && event.pointerType === 'mouse') return;
+      const btn = (event.target as HTMLElement | null)?.closest('button');
+      if (!btn || !bar.contains(btn)) return;
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
+      settleAnim?.cancel();
+      clearPressTimer();
+      stopAutoScroll();
+
+      const activeBtn = catBtnRefs.current[activeCatIdRef.current];
+      const overflows = bar.scrollWidth > bar.clientWidth + 2;
+      const isActiveBtn = btn === activeBtn || btn.getAttribute('aria-selected') === 'true';
+      canDrag = isActiveBtn || event.pointerType === 'mouse' || !overflows;
+
+      thumb.classList.add('is-lens', 'is-pressed');
+
+      if (!canDrag) {
+        window.addEventListener('pointerup', onEnd);
+        window.addEventListener('pointercancel', onEnd);
+        return;
+      }
+
+      const buttons = getOrderedButtons();
+      const refBtn = buttons[0]?.el || (btn as HTMLButtonElement);
+      const pointerX = clientXToBarLeft(event.clientX, refBtn);
+      const thumbLeft = activeBtn ? activeBtn.offsetLeft : thumb.offsetLeft;
+      const thumbWidth = activeBtn ? activeBtn.offsetWidth : thumb.offsetWidth;
+
+      startX = event.clientX;
+      lastX = event.clientX;
+      grabOffset = isActiveBtn
+        ? Math.min(Math.max(0, pointerX - thumbLeft), Math.max(12, thumbWidth))
+        : thumbWidth / 2;
+      currentTarget = activeCatIdRef.current;
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onEnd);
+      window.addEventListener('pointercancel', onEnd);
+      window.addEventListener('touchmove', onTouchMove, { passive: false });
+    };
+
+    const onClickCapture = (event: MouseEvent) => {
+      if (event.isTrusted && Date.now() < suppressUntil) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+
+    const onDragStart = (event: Event) => event.preventDefault();
+
+    bar.addEventListener('pointerdown', onDown);
+    bar.addEventListener('click', onClickCapture, true);
+    bar.addEventListener('dragstart', onDragStart);
+
+    return () => {
+      clearPressTimer();
+      stopAutoScroll();
+      clearHighlight();
+      settleAnim?.cancel();
+      thumb.classList.remove('is-pressed', 'is-dragging', 'is-lens');
+      thumb.style.transform = '';
+      bar.removeEventListener('pointerdown', onDown);
+      bar.removeEventListener('click', onClickCapture, true);
+      bar.removeEventListener('dragstart', onDragStart);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onEnd);
+      window.removeEventListener('pointercancel', onEnd);
+      window.removeEventListener('touchmove', onTouchMove);
+    };
+  }, []);
 
   // Stock Op Modal State
   const [opTarget, setOpTarget] = useState<{
@@ -455,30 +824,61 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
 
       {/* Category Filter Bar + Add Button */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+        <div
+          ref={catBarRef}
+          role="tablist"
+          aria-label={lang === 'en' ? 'Product categories' : 'تصنيفات المنتجات'}
+          className="lg-inv-nav lg-report-nav flex items-center gap-0.5 overflow-x-auto flex-nowrap max-w-full"
+        >
+          <span
+            ref={catThumbRef}
+            aria-hidden="true"
+            data-liquid-thumb="true"
+            className="lg-inv-thumb lg-report-thumb"
+            style={
+              catThumbRect
+                ? {
+                    left: catThumbRect.left,
+                    top: catThumbRect.top,
+                    width: catThumbRect.width,
+                    height: catThumbRect.height,
+                  }
+                : { opacity: 0 }
+            }
+          />
           <button
+            ref={(el) => {
+              catBtnRefs.current.all = el;
+            }}
             type="button"
+            role="tab"
+            aria-selected={activeCatId === 'all'}
             onClick={() => onSelectCategory('all')}
-            className={`min-h-[36px] px-3.5 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer border transition-colors ${
-              selectedCategoryId === 'all'
-                ? 'bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white border-[#a8832f]'
-                : 'bg-white dark:bg-[#15232f] text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-[#c9a24b]'
+            className={`lg-inv-btn relative h-[36px] px-3.5 rounded-full text-xs whitespace-nowrap shrink-0 cursor-pointer ${
+              activeCatId === 'all'
+                ? 'text-[#7a5812] dark:text-[#f5dfa0] font-extrabold'
+                : 'text-slate-600 dark:text-slate-300 font-semibold hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             {lang === 'en' ? 'All Categories' : 'كل التصنيفات'} ({activeModels.length})
           </button>
           {activeCategories.map((cat) => {
             const count = activeModels.filter((m) => m.categoryId === cat.id).length;
-            const active = selectedCategoryId === cat.id;
+            const active = activeCatId === cat.id;
             return (
               <button
                 key={cat.id}
+                ref={(el) => {
+                  catBtnRefs.current[cat.id] = el;
+                }}
                 type="button"
+                role="tab"
+                aria-selected={active}
                 onClick={() => onSelectCategory(cat.id)}
-                className={`min-h-[36px] px-3.5 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer border transition-colors ${
+                className={`lg-inv-btn relative h-[36px] px-3.5 rounded-full text-xs whitespace-nowrap shrink-0 cursor-pointer ${
                   active
-                    ? 'bg-gradient-to-br from-[#d9b65c] to-[#a8832f] text-white border-[#a8832f]'
-                    : 'bg-white dark:bg-[#15232f] text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-[#c9a24b]'
+                    ? 'text-[#7a5812] dark:text-[#f5dfa0] font-extrabold'
+                    : 'text-slate-600 dark:text-slate-300 font-semibold hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 {lang === 'en' ? cat.name : cat.nameAr} ({count})

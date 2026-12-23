@@ -62,6 +62,8 @@ import {
   buildDefaultBranch,
   getBranchDisplayName,
   getVariantBranchBreakdown,
+  isDefaultMainBranch,
+  planBranchStockTransfers,
   projectVariantsForBranch,
   resolveEffectiveBranch,
   resolveVariantBranchQty,
@@ -108,6 +110,7 @@ import {
   saveSaleOutbox,
 } from '../lib/saleIntegration';
 import { buildModelSearchText, normalizeSearchText, normalizeSku, toFirestoreSafeId } from '../lib/search';
+import { normalizeInvSettings } from '../lib/settings';
 
 const LOCAL_STATE_KEY = 'mido_inv_local_state_v1';
 const ACTIVE_BRANCH_KEY = 'mido_inv_active_branch_v1';
@@ -975,16 +978,16 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
       assertOnlineForCloudMutation();
       const target = branches.find((b) => b.id === branchId);
       if (!target) throw new Error('الفرع غير موجود');
-      if (target.isDefault || branchId === DEFAULT_MAIN_BRANCH_ID) {
+      if (isDefaultMainBranch(target)) {
         throw new Error('لا يمكن حذف الفرع الرئيسي الافتراضي');
       }
       if (!options?.skipActiveStockCheck) {
-        const activeVariantIds = new Set(
-          variants.filter((v) => v.status === 'active').map((v) => v.id)
-        );
-        const stockUnits = branchStock
-          .filter((s) => s.branchId === branchId && activeVariantIds.has(s.variantId))
-          .reduce((sum, s) => sum + Math.max(0, Math.trunc(s.qty)), 0);
+        const activeVariantsList = variants.filter((v) => v.status === 'active');
+        const { totalUnits: stockUnits } = planBranchStockTransfers({
+          branchId,
+          activeVariants: activeVariantsList,
+          branchStock,
+        });
         if (stockUnits > 0) {
           throw new Error(`لا يمكن حذف الفرع لوجود ${stockUnits} قطعة مخزون نشطة به — انقل الكميات أولاً`);
         }
@@ -1043,26 +1046,38 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
   );
 
   const permanentDeleteBranch = useCallback(
-    async (branchId: string): Promise<void> => {
+    async (
+      branchId: string,
+      options?: { skipActiveStockCheck?: boolean; extraStockIds?: string[] }
+    ): Promise<void> => {
       assertOnlineForCloudMutation();
       const target = branches.find((b) => b.id === branchId);
       if (!target) return;
-      if (target.isDefault || branchId === DEFAULT_MAIN_BRANCH_ID) {
+      if (isDefaultMainBranch(target)) {
         throw new Error('لا يمكن حذف الفرع الرئيسي نهائياً');
       }
       const stockRows = branchStock.filter((s) => s.branchId === branchId);
-      const activeVariantIds = new Set(
-        variants.filter((v) => v.status === 'active').map((v) => v.id)
-      );
-      if (stockRows.some((s) => activeVariantIds.has(s.variantId) && s.qty > 0)) {
-        throw new Error('لا يمكن حذف فرع يحتوي على كميات مخزون نشطة غير صفرية');
-      }
-      if (isCloudActive) {
-        await permanentlyDeleteBranchInFirestore(
+      if (!options?.skipActiveStockCheck) {
+        const activeVariantsList = variants.filter((v) => v.status === 'active');
+        const { totalUnits: stockUnits } = planBranchStockTransfers({
           branchId,
-          stockRows.map((s) => s.id)
-        );
+          activeVariants: activeVariantsList,
+          branchStock,
+        });
+        if (stockUnits > 0) {
+          throw new Error('لا يمكن حذف فرع يحتوي على كميات مخزون نشطة غير صفرية');
+        }
+      }
+      const stockIdsToDelete = Array.from(
+        new Set([
+          ...stockRows.map((s) => s.id),
+          ...(options?.extraStockIds || []),
+        ])
+      );
+      if (isCloudActive) {
+        await permanentlyDeleteBranchInFirestore(branchId, stockIdsToDelete);
         setCloudBranches((prev) => prev.filter((b) => b.id !== branchId));
+        setCloudBranchStock((prev) => prev.filter((s) => s.branchId !== branchId));
       } else {
         commitLocalState((prev) => ({
           ...prev,
@@ -1070,8 +1085,24 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
           branchStock: prev.branchStock.filter((s) => s.branchId !== branchId),
         }));
       }
+      if (activeBranchIdState === branchId) {
+        const fallbackBranch =
+          branches.find(
+            (b) => b.status === 'active' && b.id !== branchId && isDefaultMainBranch(b)
+          ) || branches.find((b) => b.status === 'active' && b.id !== branchId);
+        setActiveBranchId(fallbackBranch ? fallbackBranch.id : ALL_BRANCHES_ID);
+      }
     },
-    [assertOnlineForCloudMutation, branchStock, branches, commitLocalState, isCloudActive, variants]
+    [
+      activeBranchIdState,
+      assertOnlineForCloudMutation,
+      branchStock,
+      branches,
+      commitLocalState,
+      isCloudActive,
+      setActiveBranchId,
+      variants,
+    ]
   );
 
   // --- Categories ---
@@ -2030,7 +2061,10 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
   );
 
   const transferStock = useCallback(
-    async (input: Omit<TransferStockInput, 'source'>): Promise<[InvMovement, InvMovement]> => {
+    async (
+      input: Omit<TransferStockInput, 'source'>,
+      options?: { legacyFromStockIds?: string[] }
+    ): Promise<[InvMovement, InvMovement]> => {
       assertOnlineForCloudMutation();
       const fromBranchId = input.fromBranchId || effectiveBranchId;
       const toBranchId = input.toBranchId || effectiveBranchId;
@@ -2050,7 +2084,11 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
         source,
       };
       if (isCloudActive) {
-        const movs = await transferStockTx({ ownerId, input: fullInput });
+        const movs = await transferStockTx({
+          ownerId,
+          input: fullInput,
+          legacyFromStockIds: options?.legacyFromStockIds,
+        });
         setCloudMovements((prev) => [movs[1], movs[0], ...prev].slice(0, 50));
         return movs;
       }
@@ -2068,11 +2106,18 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
         throw new Error('التحويل مسموح بين الأصناف النشطة فقط');
       }
 
-      const fromQtyBefore = resolveVariantBranchQty({
-        variant: fromV,
-        branchId: fromBranchId,
-        branchStock: curLocal.branchStock,
-      });
+      const legacyIdSet = new Set(options?.legacyFromStockIds || []);
+      const fromRows = curLocal.branchStock.filter(
+        (s) => s.branchId === fromBranchId && s.variantId === fromV.id
+      );
+      const fromQtyBefore =
+        fromRows.length > 0
+          ? fromRows.reduce((sum, r) => sum + Math.max(0, Math.trunc(Number(r.qty) || 0)), 0)
+          : resolveVariantBranchQty({
+              variant: fromV,
+              branchId: fromBranchId,
+              branchStock: curLocal.branchStock,
+            });
       const toQtyBefore = resolveVariantBranchQty({
         variant: toV,
         branchId: toBranchId,
@@ -2150,6 +2195,11 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
 
       commitLocalState((prev) => {
         const stockMap = new Map<string, InvBranchStock>(prev.branchStock.map((s) => [s.id, s]));
+        for (const legacyId of legacyIdSet) {
+          if (legacyId !== fromStockId) {
+            stockMap.delete(legacyId);
+          }
+        }
         stockMap.set(fromStockId, {
           id: fromStockId,
           ownerId,
@@ -2206,11 +2256,15 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
   );
 
   const transferAndDeleteBranch = useCallback(
-    async (branchId: string, targetBranchId: string): Promise<{ movedUnits: number }> => {
+    async (
+      branchId: string,
+      targetBranchId: string,
+      options?: { permanent?: boolean }
+    ): Promise<{ movedUnits: number }> => {
       assertOnlineForCloudMutation();
       const sourceBranch = branches.find((b) => b.id === branchId);
       if (!sourceBranch) throw new Error('الفرع غير موجود');
-      if (sourceBranch.isDefault || branchId === DEFAULT_MAIN_BRANCH_ID) {
+      if (isDefaultMainBranch(sourceBranch)) {
         throw new Error('لا يمكن حذف الفرع الرئيسي الافتراضي');
       }
       const destBranch = branches.find((b) => b.id === targetBranchId && b.status === 'active');
@@ -2224,29 +2278,40 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
         (v) => v.status === 'active'
       );
       const stockSource = isCloudActive ? branchStock : localStateRef.current.branchStock;
+      const { items: plannedTransfers } = planBranchStockTransfers({
+        branchId,
+        activeVariants: activeVariantsList,
+        branchStock: stockSource,
+      });
 
       let movedUnits = 0;
-      for (const variant of activeVariantsList) {
-        const qty = resolveVariantBranchQty({
-          variant,
-          branchId,
-          branchStock: stockSource,
-        });
-        if (qty <= 0) continue;
-        await transferStock({
-          fromVariantId: variant.id,
-          toVariantId: variant.id,
-          fromBranchId: branchId,
-          toBranchId: destBranch.id,
-          fromBranchName: sourceName,
-          toBranchName: destName,
-          quantity: qty,
-          reason: `نقل تلقائي قبل حذف فرع (${sourceName} → ${destName})`,
-        });
-        movedUnits += qty;
+      const touchedCanonicalStockIds: string[] = [];
+      for (const item of plannedTransfers) {
+        await transferStock(
+          {
+            fromVariantId: item.variant.id,
+            toVariantId: item.variant.id,
+            fromBranchId: branchId,
+            toBranchId: destBranch.id,
+            fromBranchName: sourceName,
+            toBranchName: destName,
+            quantity: item.qty,
+            reason: `نقل تلقائي قبل حذف فرع (${sourceName} → ${destName})`,
+          },
+          { legacyFromStockIds: item.stockDocIds }
+        );
+        touchedCanonicalStockIds.push(makeBranchStockId(branchId, item.variant.id));
+        movedUnits += item.qty;
       }
 
-      await softDeleteBranch(branchId, { skipActiveStockCheck: true });
+      if (options?.permanent) {
+        await permanentDeleteBranch(branchId, {
+          skipActiveStockCheck: true,
+          extraStockIds: touchedCanonicalStockIds,
+        });
+      } else {
+        await softDeleteBranch(branchId, { skipActiveStockCheck: true });
+      }
       return { movedUnits };
     },
     [
@@ -2254,6 +2319,7 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
       branchStock,
       branches,
       isCloudActive,
+      permanentDeleteBranch,
       settings.language,
       softDeleteBranch,
       transferStock,
@@ -3190,8 +3256,7 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
   const updateSettings = useCallback(
     async (patch: Partial<InvSettings>): Promise<void> => {
       const next: InvSettings = {
-        ...settings,
-        ...patch,
+        ...normalizeInvSettings({ ...settings, ...patch }, settings),
         ownerId,
       };
       // Always persist locally and update UI state immediately so settings work offline or under quota limits
@@ -3200,6 +3265,7 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
         settings: { ...next, ownerId: 'local' },
       }));
       if (isCloudActive) {
+        const prevCloud = cloudSettings;
         setCloudSettings(next);
         if (!isOnline || quotaPausedRef.current) {
           setSyncError(
@@ -3232,11 +3298,12 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
             setSyncError('تعذر الاتصال بخادم Firestore؛ تم حفظ الإعدادات محلياً.');
             return;
           }
+          if (prevCloud) setCloudSettings(prevCloud);
           throw err;
         }
       }
     },
-    [commitLocalState, isCloudActive, isOnline, ownerId, settings]
+    [cloudSettings, commitLocalState, isCloudActive, isOnline, ownerId, settings]
   );
 
   // --- Sales Invoice Integration ---
