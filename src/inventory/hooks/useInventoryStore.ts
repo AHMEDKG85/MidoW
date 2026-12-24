@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import {
   deleteField,
+  documentId,
   getDoc,
   getDocs,
   getDocsFromCache,
@@ -71,6 +72,7 @@ import {
 import { applyCountScan } from '../lib/counting';
 import { ExcelImportValidatedRow } from '../lib/excel';
 import { generateInvId, invCol, invCountItemsCol, invDoc, makeBarcodeDocId, makeBranchStockId, makeSkuDocId } from '../lib/inventoryDb';
+import { chunkImageIds, collectMissingImageIds, mergeInvImages } from '../lib/imageSync';
 import {
   addVariantToModelTx,
   adjustVariantStockTx,
@@ -278,6 +280,8 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
   const [lastSyncedAtMs, setLastSyncedAtMs] = useState<number>(() => Date.now());
   const [syncError, setSyncError] = useState<string | null>(null);
   const [cloudLoaded, setCloudLoaded] = useState(false);
+  const [imagesBootstrappedForUid, setImagesBootstrappedForUid] = useState<string | null>(null);
+  const [missingImageSweepTick, setMissingImageSweepTick] = useState(0);
 
   const channelRef = useRef<BroadcastChannel | null>(null);
   const seededDefaultCategoriesForUidRef = useRef<string | null>(null);
@@ -288,6 +292,8 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
   const invSettingsDocIdRef = useRef<string>('mido_shop_shared');
   const activeCloudUnsubsRef = useRef<Array<() => void>>([]);
   const heavyHistoryLoadedForUidRef = useRef<string | null>(null);
+  const attemptedMissingImageIdsRef = useRef<Set<string>>(new Set());
+  const missingImageFetchInFlightRef = useRef<boolean>(false);
 
   const isCloudActive = Boolean(user && user.emailVerified);
   const ownerId = user?.uid || 'local';
@@ -298,6 +304,9 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
       setUser(u);
       quotaPausedRef.current = false;
       invSettingsExistOnServerRef.current = null;
+      attemptedMissingImageIdsRef.current = new Set();
+      missingImageFetchInFlightRef.current = false;
+      setImagesBootstrappedForUid(null);
       invSettingsDocIdRef.current = 'mido_shop_shared';
       if (!u || !u.emailVerified) {
         setCloudLoaded(false);
@@ -679,10 +688,15 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
         try {
           const snap = await getSharedOrOwnedOnce('images', 80);
           if (!cancelled && (!snap.empty || !useSecondaryCacheOnly)) {
-            setCloudImages(snap.docs.map((d) => d.data() as InvImage));
+            const loaded = snap.docs.map((d) => d.data() as InvImage);
+            setCloudImages((prev) => mergeInvImages(prev, loaded));
           }
         } catch (err) {
           if (!useSecondaryCacheOnly) handleErr('inv_images')(err);
+        } finally {
+          if (!cancelled) {
+            setImagesBootstrappedForUid(uid);
+          }
         }
       };
 
@@ -693,6 +707,8 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
 
       if (!cancelled && !quotaPausedRef.current) {
         await loadImagesOnce();
+      } else if (!cancelled) {
+        setImagesBootstrappedForUid(uid);
       }
       if (!cancelled && !quotaPausedRef.current && fetchSecondaryFromServer) {
         writeSecondarySyncAt(Date.now());
@@ -707,6 +723,151 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
       activeCloudUnsubsRef.current = [];
     };
   }, [commitLocalState, isCloudActive, userUid]);
+
+  // Targeted missing-image fetch: bypasses the 80-doc bootstrap cap and 6-hour secondary cache TTL
+  // for any model or variant imageId that isn't currently loaded in memory (e.g. >80 total images,
+  // newly uploaded on another device/account, or cleared local cache).
+  const latestImageSyncDataRef = useRef({ cloudModels, cloudVariants, cloudImages });
+  latestImageSyncDataRef.current = { cloudModels, cloudVariants, cloudImages };
+
+  useEffect(() => {
+    if (!isCloudActive || !userUid || imagesBootstrappedForUid !== userUid) return;
+    if (quotaPausedRef.current || isFirestoreQuotaCooldownActive()) return;
+    if (missingImageFetchInFlightRef.current) return;
+
+    const loadedImageIds = new Set(cloudImages.map((img) => img.id));
+    const missingIds = collectMissingImageIds({
+      models: cloudModels,
+      variants: cloudVariants,
+      loadedImageIds,
+      attemptedIds: attemptedMissingImageIdsRef.current,
+    });
+    if (missingIds.length === 0) return;
+
+    let unmountedForUser = false;
+    let hadUnavailableError = false;
+    missingImageFetchInFlightRef.current = true;
+    const activeUid = userUid;
+
+    const fetchMissingImages = async () => {
+      try {
+        const chunks = chunkImageIds(missingIds, 30);
+        for (const chunk of chunks) {
+          if (unmountedForUser || quotaPausedRef.current || user?.uid !== activeUid) break;
+
+          const foundInCache: InvImage[] = [];
+          const foundIds = new Set<string>();
+          const chunkQ = query(invCol('images'), where(documentId(), 'in', chunk), limit(chunk.length));
+
+          try {
+            const cacheSnap = await getDocsFromCache(chunkQ);
+            for (const d of cacheSnap.docs) {
+              const data = d.data() as InvImage;
+              if (data?.id && data.dataUrl) {
+                foundInCache.push(data);
+                foundIds.add(data.id);
+              }
+            }
+          } catch {
+            // Cache miss or unavailable; fall through to server query
+          }
+
+          if (foundInCache.length > 0 && !unmountedForUser) {
+            setCloudImages((prev) => mergeInvImages(prev, foundInCache));
+          }
+
+          const stillMissing = chunk.filter((id) => !foundIds.has(id));
+          if (stillMissing.length === 0) continue;
+
+          try {
+            const serverQ = query(
+              invCol('images'),
+              where(documentId(), 'in', stillMissing),
+              limit(stillMissing.length)
+            );
+            const serverSnap = await getDocs(serverQ);
+            const foundOnServer = serverSnap.docs
+              .map((d) => d.data() as InvImage)
+              .filter((img) => Boolean(img?.id && img.dataUrl));
+            if (foundOnServer.length > 0 && !unmountedForUser) {
+              setCloudImages((prev) => mergeInvImages(prev, foundOnServer));
+            }
+            for (const id of stillMissing) {
+              attemptedMissingImageIdsRef.current.add(id);
+            }
+          } catch (err) {
+            if (isFirestoreQuotaError(err)) {
+              quotaPausedRef.current = true;
+              markFirestoreQuotaExceeded();
+              break;
+            }
+            if (isFirestoreUnavailableError(err)) {
+              hadUnavailableError = true;
+              break;
+            }
+            // Fallback to individual getDoc reads if `in` list query is restricted
+            const fallbackFound: InvImage[] = [];
+            for (const id of stillMissing) {
+              if (unmountedForUser || quotaPausedRef.current) break;
+              try {
+                const snap = await getDoc(invDoc('images', id));
+                if (snap.exists()) {
+                  const data = snap.data() as InvImage;
+                  if (data?.id && data.dataUrl) {
+                    fallbackFound.push(data);
+                  }
+                }
+                attemptedMissingImageIdsRef.current.add(id);
+              } catch (singleErr) {
+                if (isFirestoreQuotaError(singleErr)) {
+                  quotaPausedRef.current = true;
+                  markFirestoreQuotaExceeded();
+                  break;
+                }
+                if (isFirestoreUnavailableError(singleErr)) {
+                  hadUnavailableError = true;
+                  break;
+                }
+                attemptedMissingImageIdsRef.current.add(id);
+              }
+            }
+            if (fallbackFound.length > 0 && !unmountedForUser) {
+              setCloudImages((prev) => mergeInvImages(prev, fallbackFound));
+            }
+            if (hadUnavailableError) break;
+          }
+        }
+      } finally {
+        missingImageFetchInFlightRef.current = false;
+        if (
+          !unmountedForUser &&
+          !hadUnavailableError &&
+          !quotaPausedRef.current &&
+          !isFirestoreQuotaCooldownActive()
+        ) {
+          const latest = latestImageSyncDataRef.current;
+          const latestLoaded = new Set(latest.cloudImages.map((img) => img.id));
+          const remaining = collectMissingImageIds({
+            models: latest.cloudModels,
+            variants: latest.cloudVariants,
+            loadedImageIds: latestLoaded,
+            attemptedIds: attemptedMissingImageIdsRef.current,
+          });
+          if (remaining.length > 0) {
+            setMissingImageSweepTick((t) => t + 1);
+          }
+        }
+      }
+    };
+
+    void fetchMissingImages();
+
+    return () => {
+      unmountedForUser = true;
+    };
+    // Intentionally omit cloudImages/user object identity so transient writes don't abort in-flight sweeps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cloudModels, cloudVariants, imagesBootstrappedForUid, isCloudActive, missingImageSweepTick, userUid]);
 
   // Deferred fetch of heavy audit/purchase/count/backup collections ONLY when Inventory/Catalog is needed
   useEffect(() => {
@@ -1413,7 +1574,10 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
           existingBarcodes: existingBarcodesSet,
         });
         if (res.images.length > 0) {
-          setCloudImages((prev) => [...res.images, ...prev]);
+          for (const img of res.images) {
+            attemptedMissingImageIdsRef.current.delete(img.id);
+          }
+          setCloudImages((prev) => mergeInvImages(prev, res.images));
         }
         if (res.movements.length > 0) {
           setCloudMovements((prev) => [...res.movements, ...prev].slice(0, 50));
@@ -1609,7 +1773,8 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
           modelVariants,
         });
         if (addedImg) {
-          setCloudImages((prev) => [addedImg, ...prev]);
+          attemptedMissingImageIdsRef.current.delete(addedImg.id);
+          setCloudImages((prev) => mergeInvImages(prev, [addedImg]));
         }
         return;
       }
@@ -1717,7 +1882,8 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
           existingBarcodes: existingBarcodesSet,
         });
         if (res.image) {
-          setCloudImages((prev) => [res.image!, ...prev]);
+          attemptedMissingImageIdsRef.current.delete(res.image.id);
+          setCloudImages((prev) => mergeInvImages(prev, [res.image!]));
         }
         if (res.movement) {
           setCloudMovements((prev) => [res.movement!, ...prev].slice(0, 50));
@@ -1872,7 +2038,8 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
             .map((s) => s.id),
         });
         if (addedImg) {
-          setCloudImages((prev) => [addedImg, ...prev]);
+          attemptedMissingImageIdsRef.current.delete(addedImg.id);
+          setCloudImages((prev) => mergeInvImages(prev, [addedImg]));
         }
         return;
       }

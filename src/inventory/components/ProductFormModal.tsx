@@ -133,7 +133,14 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
         imageDataUrl: '',
       },
     ]);
-  }, [isOpen, editingModel, editingModelImageUrl, preselectedCategoryId, defaultThreshold]);
+  }, [isOpen, editingModel, preselectedCategoryId, defaultThreshold]);
+
+  useEffect(() => {
+    if (!isOpen || !editingModel || removeModelImage) return;
+    if (!imageDataUrl && editingModelImageUrl) {
+      setImageDataUrl(editingModelImageUrl);
+    }
+  }, [isOpen, editingModel, editingModelImageUrl, imageDataUrl, removeModelImage]);
 
   useEffect(() => {
     if (!isOpen || editingModel) return;

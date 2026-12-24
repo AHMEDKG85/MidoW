@@ -16,6 +16,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { compareBarcodeCodes } from '../lib/barcode';
+import { resolveModelDisplayImageUrl } from '../lib/imageSync';
 import { attachLens } from '../../components/lensEffect';
 import { getInvDict } from '../i18n';
 import type { ProductShareCardInput } from '../../utils/productShareCard';
@@ -961,7 +962,11 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
         <div className="space-y-4">
           {groupedByModel.map(({ model, variants: modelVariants }) => {
             const cat = categoryMap.get(model.categoryId);
-            const imgUrl = model.imageId ? imageMap.get(model.imageId) : undefined;
+            const imgUrl = resolveModelDisplayImageUrl({
+              model,
+              variants: modelVariants,
+              imageMap,
+            });
             const totalModelQty = modelVariants.reduce((s, v) => s + v.qty, 0);
 
             return (
