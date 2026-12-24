@@ -12,6 +12,8 @@ import {
   Tag,
   Trash2,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { compareBarcodeCodes } from '../lib/barcode';
 import { attachLens } from '../../components/lensEffect';
@@ -531,6 +533,38 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
   const [editVarPrice, setEditVarPrice] = useState('');
   const [editVarThreshold, setEditVarThreshold] = useState('');
 
+  // Image Lightbox Modal
+  const [lightboxImage, setLightboxImage] = useState<{
+    url: string;
+    title: string;
+    subtitle?: string;
+  } | null>(null);
+  const [lightboxZoomed, setLightboxZoomed] = useState(false);
+
+  const openLightbox = useCallback(
+    (payload: { url: string; title: string; subtitle?: string }) => {
+      setLightboxZoomed(false);
+      setLightboxImage(payload);
+    },
+    []
+  );
+
+  const closeLightbox = useCallback(() => {
+    setLightboxImage(null);
+    setLightboxZoomed(false);
+  }, []);
+
+  useEffect(() => {
+    if (!lightboxImage) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        closeLightbox();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [lightboxImage, closeLightbox]);
+
   const filteredVariants = useMemo<InvVariant[]>(() => {
     if (searchQuery.trim()) {
       return searchInventoryVariants({
@@ -939,11 +973,39 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
                 <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
                     {imgUrl ? (
-                      <img
-                        src={imgUrl}
-                        alt={model.name}
-                        className="w-14 h-14 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
-                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openLightbox({
+                            url: imgUrl,
+                            title: model.name,
+                            subtitle: [model.brand, model.sku, model.size]
+                              .filter(Boolean)
+                              .join(' · '),
+                          })
+                        }
+                        aria-label={
+                          lang === 'en'
+                            ? `Enlarge image ${model.name}`
+                            : `تكبير صورة ${model.name}`
+                        }
+                        title={
+                          lang === 'en' ? 'Tap to enlarge' : 'اضغط لتكبير الصورة'
+                        }
+                        className="group relative w-14 h-14 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 shrink-0 cursor-zoom-in transition hover:ring-2 hover:ring-[#c9a24b] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c9a24b]"
+                      >
+                        <img
+                          src={imgUrl}
+                          alt={model.name}
+                          className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-105"
+                        />
+                        <span
+                          aria-hidden="true"
+                          className="absolute bottom-0.5 end-0.5 w-5 h-5 rounded-md bg-slate-950/65 text-white grid place-items-center pointer-events-none"
+                        >
+                          <ZoomIn className="w-3 h-3" />
+                        </span>
+                      </button>
                     ) : (
                       <div className="w-14 h-14 rounded-xl bg-[#f3f9fd] dark:bg-[#1b3042] text-[#c9a24b] grid place-items-center shrink-0">
                         <Glasses className="w-6 h-6" />
@@ -1084,11 +1146,35 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
                             <td className="px-3 py-2.5 font-bold">
                               <div className="flex items-center gap-2">
                                 {vImg && (
-                                  <img
-                                    src={vImg}
-                                    alt={v.colorName}
-                                    className="w-8 h-8 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0"
-                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      openLightbox({
+                                        url: vImg,
+                                        title: `${model.name} · ${v.colorName}`,
+                                        subtitle: [v.barcode, model.sku]
+                                          .filter(Boolean)
+                                          .join(' · '),
+                                      })
+                                    }
+                                    aria-label={
+                                      lang === 'en'
+                                        ? `Enlarge image ${model.name} ${v.colorName}`
+                                        : `تكبير صورة ${model.name} ${v.colorName}`
+                                    }
+                                    title={
+                                      lang === 'en'
+                                        ? 'Tap to enlarge'
+                                        : 'اضغط لتكبير الصورة'
+                                    }
+                                    className="group relative w-8 h-8 rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 shrink-0 cursor-zoom-in transition hover:ring-2 hover:ring-[#c9a24b] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c9a24b]"
+                                  >
+                                    <img
+                                      src={vImg}
+                                      alt={v.colorName}
+                                      className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-105"
+                                    />
+                                  </button>
                                 )}
                                 <span>{v.colorName}</span>
                               </div>
@@ -1706,6 +1792,121 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Image Lightbox Modal */}
+      {lightboxImage && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={lightboxImage.title}
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/85 backdrop-blur-sm p-3 sm:p-6"
+          onClick={closeLightbox}
+        >
+          <div
+            className="w-full max-w-3xl rounded-3xl bg-white dark:bg-[#15232f] border border-slate-200/80 dark:border-slate-700 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white truncate">
+                  {lightboxImage.title}
+                </h3>
+                {lightboxImage.subtitle && (
+                  <p
+                    dir="ltr"
+                    className="text-xs text-slate-500 dark:text-slate-400 font-mono-num truncate mt-0.5 text-start"
+                  >
+                    {lightboxImage.subtitle}
+                  </p>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setLightboxZoomed((prev) => !prev)}
+                  aria-label={
+                    lightboxZoomed
+                      ? lang === 'en'
+                        ? 'Zoom out'
+                        : 'تصغير الصورة'
+                      : lang === 'en'
+                      ? 'Zoom in'
+                      : 'تكبير إضافي'
+                  }
+                  title={
+                    lightboxZoomed
+                      ? lang === 'en'
+                        ? 'Fit to screen'
+                        : 'إرجاع للحجم الطبيعي'
+                      : lang === 'en'
+                      ? 'Zoom 2x'
+                      : 'تكبير 2×'
+                  }
+                  className="min-h-[38px] min-w-[38px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#f3f9fd] dark:bg-[#1b3042] text-slate-700 dark:text-slate-200 hover:border-[#c9a24b] inline-flex items-center justify-center gap-1 text-xs font-bold cursor-pointer"
+                >
+                  {lightboxZoomed ? (
+                    <ZoomOut className="w-4 h-4" />
+                  ) : (
+                    <ZoomIn className="w-4 h-4" />
+                  )}
+                  <span className="hidden sm:inline">
+                    {lightboxZoomed
+                      ? lang === 'en'
+                        ? 'Fit'
+                        : 'ملاءمة'
+                      : lang === 'en'
+                      ? 'Zoom'
+                      : 'تكبير'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={closeLightbox}
+                  aria-label={lang === 'en' ? 'Close image preview' : 'إغلاق معاينة الصورة'}
+                  className="min-h-[38px] min-w-[38px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 dark:hover:bg-rose-950/50 dark:hover:text-rose-400 grid place-items-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div
+              className={`p-3 sm:p-4 overflow-auto flex-1 bg-slate-50 dark:bg-[#0d1722] ${
+                lightboxZoomed ? 'block' : 'flex items-center justify-center'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => setLightboxZoomed((prev) => !prev)}
+                aria-label={
+                  lightboxZoomed
+                    ? lang === 'en'
+                      ? 'Zoom out image'
+                      : 'تصغير الصورة'
+                    : lang === 'en'
+                    ? 'Zoom in image'
+                    : 'تكبير الصورة'
+                }
+                className={`block bg-white rounded-2xl overflow-hidden shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c9a24b] ${
+                  lightboxZoomed
+                    ? 'w-[200%] max-w-none cursor-zoom-out'
+                    : 'max-w-full cursor-zoom-in'
+                }`}
+              >
+                <img
+                  src={lightboxImage.url}
+                  alt={lightboxImage.title}
+                  className={
+                    lightboxZoomed
+                      ? 'w-full h-auto block object-contain'
+                      : 'max-h-[75vh] w-auto max-w-full object-contain mx-auto block'
+                  }
+                />
+              </button>
+            </div>
           </div>
         </div>
       )}

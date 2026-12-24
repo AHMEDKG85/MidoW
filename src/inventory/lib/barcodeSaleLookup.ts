@@ -143,6 +143,17 @@ export function removeSelectedLine(
   return currentLines.filter((line) => line.variant.id !== variantId);
 }
 
+export function formatVariantFrameLabel(
+  variant: Pick<InvVariant, 'brand' | 'modelName' | 'colorName'>,
+  qty = 1
+): string {
+  const brandOrModel = (variant.brand || '').trim() || (variant.modelName || '').trim();
+  const color = (variant.colorName || '').trim();
+  const base = color ? `${brandOrModel} (${color})` : brandOrModel;
+  const suffix = qty > 1 ? ` ×${qty}` : '';
+  return `${base}${suffix}`.slice(0, 120);
+}
+
 export function summarizeSelectedProducts(lines: SelectedSaleProductLine[]): {
   frameLabel: string;
   framePriceTotal: number;
@@ -159,10 +170,7 @@ export function summarizeSelectedProducts(lines: SelectedSaleProductLine[]): {
   }
 
   const frameLabel = lines
-    .map(
-      (s) =>
-        `${s.variant.modelName} (${s.variant.colorName})${s.qty > 1 ? ` ×${s.qty}` : ''}`
-    )
+    .map((s) => formatVariantFrameLabel(s.variant, s.qty))
     .join(' + ')
     .slice(0, 120);
 

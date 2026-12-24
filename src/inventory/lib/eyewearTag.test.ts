@@ -22,7 +22,11 @@ import {
   TAG_SIZE_PRESETS,
 } from './eyewearTag';
 import { buildEyewearTagsA4Pdf } from './eyewearTagPdf';
-import { findActiveVariantByBarcodeOrSku } from './barcodeSaleLookup';
+import {
+  findActiveVariantByBarcodeOrSku,
+  formatVariantFrameLabel,
+  summarizeSelectedProducts,
+} from './barcodeSaleLookup';
 
 function build32DistinctEyewearFixtures(): { models: InvModel[]; variants: InvVariant[] } {
   const brands = ['MIDO', 'Ray-Ban', 'Oakley', 'Prada', 'Gucci', 'Persol', 'Tom Ford', 'Carrera'];
@@ -449,3 +453,32 @@ test('splitPriceParts separates amount and currency cleanly for themed price pla
   assert.deepEqual(splitPriceParts('750'), { amount: '750', currency: '' });
   assert.deepEqual(splitPriceParts(''), { amount: '', currency: '' });
 });
+
+test('formatVariantFrameLabel and summarizeSelectedProducts use brand instead of modelName with fallback', () => {
+  assert.equal(
+    formatVariantFrameLabel({ brand: 'YAHORS', modelName: 'SQUARE', colorName: 'اسود' }, 1),
+    'YAHORS (اسود)'
+  );
+  assert.equal(
+    formatVariantFrameLabel({ brand: 'YAHORS', modelName: 'SQUARE', colorName: 'اسود' }, 2),
+    'YAHORS (اسود) ×2'
+  );
+  assert.equal(
+    formatVariantFrameLabel({ brand: '   ', modelName: 'SQUARE', colorName: 'اسود' }, 1),
+    'SQUARE (اسود)'
+  );
+  assert.equal(
+    formatVariantFrameLabel({ brand: 'MIDO', modelName: 'ROUND', colorName: '' }, 1),
+    'MIDO'
+  );
+
+  const { variants } = build32DistinctEyewearFixtures();
+  const summary = summarizeSelectedProducts([
+    { variant: { ...variants[0], brand: 'YAHORS', modelName: 'SQUARE', colorName: 'اسود', price: 450 }, qty: 1, imageUrl: '' },
+    { variant: { ...variants[1], brand: '', modelName: 'CLASSIC', colorName: 'ذهبي', price: 600 }, qty: 2, imageUrl: '' },
+  ]);
+  assert.equal(summary.frameLabel, 'YAHORS (اسود) + CLASSIC (ذهبي) ×2');
+  assert.equal(summary.framePriceTotal, 1650);
+  assert.equal(summary.totalUnits, 3);
+});
+

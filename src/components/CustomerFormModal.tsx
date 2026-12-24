@@ -46,6 +46,7 @@ import {
 import { getBranchDisplayName, projectVariantsForBranch } from '../inventory/lib/branches';
 import {
   findActiveVariantByBarcodeOrSku,
+  formatVariantFrameLabel,
   normalizeBarcodeQuery,
 } from '../inventory/lib/barcodeSaleLookup';
 import { buildSaleLinesFromVariantSelection } from '../inventory/lib/saleIntegration';
@@ -381,7 +382,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
       setPhone('');
       setBirthday('');
       if (initialInventoryVariant) {
-        const preLabel = `${initialInventoryVariant.modelName} (${initialInventoryVariant.colorName})`.slice(0, 120);
+        const preLabel = formatVariantFrameLabel(initialInventoryVariant, 1);
         const prePrice = Number(initialInventoryVariant.price) || 0;
         const prePriceStr = prePrice > 0 ? String(Math.round(prePrice * 100) / 100) : '';
         const preImgUrl =
@@ -894,7 +895,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
       return;
     }
 
-    const label = `${v.modelName} (${v.colorName})${desiredQty > 1 ? ` ×${desiredQty}` : ''}`.slice(0, 120);
+    const label = formatVariantFrameLabel(v, desiredQty);
     const priceVal = Math.round((Number(v.price) || 0) * desiredQty * 100) / 100;
 
     updateDraftAt(idx, {
@@ -909,7 +910,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
       setPhoto(imgUrl);
       setPhotoFromPriceList(true);
     }
-    onToast(`تم ربط الشمبر من المخزون لنظارة #${idx + 1}: ${v.modelName} (${v.colorName})`);
+    onToast(`تم ربط الشمبر من المخزون لنظارة #${idx + 1}: ${formatVariantFrameLabel(v, desiredQty)}`);
   };
 
   const handleAdjustDraftInventoryQty = (idx: number, nextQty: number) => {
@@ -934,7 +935,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
       return;
     }
 
-    const label = `${v.modelName} (${v.colorName})${nextQty > 1 ? ` ×${nextQty}` : ''}`.slice(0, 120);
+    const label = formatVariantFrameLabel(v, nextQty);
     const priceVal = Math.round((Number(v.price) || 0) * nextQty * 100) / 100;
     updateDraftAt(idx, {
       invQty: nextQty,
