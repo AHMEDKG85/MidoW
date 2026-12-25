@@ -464,62 +464,53 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
         return;
       }
 
-      // 1. Probe lightweight settings doc first; abort remaining reads if daily quota is exhausted
-      let activeSettingsLabel = 'inv_settings/mido_shop_shared';
-      try {
-        let settingsSnap;
-        let usedSharedSettings = false;
-        let fallbackToOwnerDoc = false;
-        try {
-          const sharedSettingsSnap = await getDoc(invDoc('settings', 'mido_shop_shared'));
-          if (cancelled) return;
-          invSettingsDocIdRef.current = 'mido_shop_shared';
-          usedSharedSettings = sharedSettingsSnap.exists();
-          if (usedSharedSettings) {
-            settingsSnap = sharedSettingsSnap;
-          } else {
-            activeSettingsLabel = `inv_settings/${uid}`;
-            settingsSnap = await getDoc(invDoc('settings', uid));
+      // 1. Real-time shared inventory settings listener (1 doc — instant sync across all authorized accounts)
+      let settingsUnsub = () => {};
+      const attachSettingsListener = (targetDocId: string) => {
+        settingsUnsub = onSnapshot(
+          invDoc('settings', targetDocId),
+          (settingsSnap) => {
+            if (cancelled) return;
+            invSettingsDocIdRef.current = targetDocId;
+            invSettingsExistOnServerRef.current = settingsSnap.exists();
+            if (settingsSnap.exists()) {
+              const mergedSettings: InvSettings = {
+                ...DEFAULT_INV_SETTINGS,
+                ...(settingsSnap.data() as Partial<InvSettings>),
+                ownerId: uid,
+              };
+              setCloudSettings(mergedSettings);
+              commitLocalState((prev) => ({
+                ...prev,
+                settings: { ...mergedSettings, ownerId: 'local' },
+              }));
+            } else {
+              setCloudSettings({ ...localStateRef.current.settings, ownerId: uid });
+            }
+            if (!settingsSnap.metadata.fromCache) {
+              markSynced();
+            }
+          },
+          (err) => {
+            if (
+              targetDocId === 'mido_shop_shared' &&
+              isFirestorePermissionDeniedError(err) &&
+              !cancelled
+            ) {
+              settingsUnsub();
+              attachSettingsListener(uid);
+              return;
+            }
+            handleErr(`inv_settings/${targetDocId}`)(err);
           }
-        } catch (sharedErr) {
-          if (!isFirestorePermissionDeniedError(sharedErr)) {
-            throw sharedErr;
-          }
-          // Older owner-isolated Firestore rules are still deployed; fall back transparently to inv_settings/{uid}.
-          fallbackToOwnerDoc = true;
-          invSettingsDocIdRef.current = uid;
-          activeSettingsLabel = `inv_settings/${uid}`;
-          settingsSnap = await getDoc(invDoc('settings', uid));
-        }
-        if (cancelled) return;
-        invSettingsExistOnServerRef.current = fallbackToOwnerDoc
-          ? settingsSnap.exists()
-          : usedSharedSettings;
-        if (settingsSnap.exists()) {
-          const mergedSettings: InvSettings = {
-            ...DEFAULT_INV_SETTINGS,
-            ...(settingsSnap.data() as Partial<InvSettings>),
-            ownerId: uid,
-          };
-          setCloudSettings(mergedSettings);
-          commitLocalState((prev) => ({
-            ...prev,
-            settings: { ...mergedSettings, ownerId: 'local' },
-          }));
-        } else {
-          setCloudSettings({ ...localStateRef.current.settings, ownerId: uid });
-        }
-        if (!settingsSnap.metadata.fromCache) {
-          markSynced();
-        }
-      } catch (err) {
-        handleErr(activeSettingsLabel)(err);
-        if (cancelled || quotaPausedRef.current) return;
-      }
+        );
+      };
+      attachSettingsListener('mido_shop_shared');
+      unsubs.push(() => settingsUnsub());
 
       if (cancelled || quotaPausedRef.current) return;
 
-      // 2. Real-time listeners ONLY for core live inventory collections
+      // 2. Real-time listeners for all live inventory collections (models, variants, branchStock, saleLinks, branches, categories)
       const attachSharedOrOwnedListener = (
         colName: 'models' | 'variants' | 'branchStock' | 'saleLinks',
         maxRows: number,
@@ -579,15 +570,120 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
         'inv_saleLinks'
       );
 
-      // 3. One-time reads for low-churn & heavy collections (cache-first within 6-hour TTL to preserve free daily read quota)
+      // Real-time branches listener (keeps branch creation/edit/deletion synced instantly across authorized accounts)
+      let branchesUnsub = () => {};
+      const attachBranchesListener = (useOwnedFilter: boolean) => {
+        const q = useOwnedFilter
+          ? query(invCol('branches'), where('ownerId', '==', uid), limit(50))
+          : query(invCol('branches'), limit(50));
+        branchesUnsub = onSnapshot(
+          q,
+          (snap) => {
+            if (cancelled) return;
+            const list = snap.docs
+              .map((d) => d.data() as InvBranch)
+              .sort((a, b) => a.sortOrder - b.sortOrder);
+            setCloudBranches(list);
+            if (!snap.metadata.fromCache) markSynced();
+            if (
+              !snap.metadata.fromCache &&
+              !quotaPausedRef.current &&
+              seededDefaultBranchForUidRef.current !== uid
+            ) {
+              seededDefaultBranchForUidRef.current = uid;
+              void ensureDefaultBranchInFirestore(uid, list)
+                .then((seeded) => {
+                  if (seeded && !cancelled) {
+                    setCloudBranches((prev) =>
+                      prev.some((b) => b.id === seeded.id) ? prev : [...prev, seeded]
+                    );
+                  }
+                })
+                .catch((err) => {
+                  if (isFirestoreQuotaError(err)) {
+                    pauseCloudForQuota();
+                  } else if (isFirestorePermissionDeniedError(err)) {
+                    setSyncError('صلاحيات الكتابة في Firestore مرفوضة للفروع؛ تأكد من نشر firestore.rules.');
+                  } else if (!isFirestoreUnavailableError(err)) {
+                    setSyncError(`inv_branches seed: ${err instanceof Error ? err.message : String(err)}`);
+                  }
+                });
+            }
+          },
+          (err) => {
+            if (!useOwnedFilter && isFirestorePermissionDeniedError(err) && !cancelled) {
+              branchesUnsub();
+              attachBranchesListener(true);
+              return;
+            }
+            handleErr('inv_branches')(err);
+          }
+        );
+      };
+      attachBranchesListener(false);
+      unsubs.push(() => branchesUnsub());
+
+      // Real-time categories listener
+      let categoriesUnsub = () => {};
+      const attachCategoriesListener = (useOwnedFilter: boolean) => {
+        const q = useOwnedFilter
+          ? query(invCol('categories'), where('ownerId', '==', uid), limit(100))
+          : query(invCol('categories'), limit(100));
+        categoriesUnsub = onSnapshot(
+          q,
+          (snap) => {
+            if (cancelled) return;
+            const list = snap.docs
+              .map((d) => d.data() as InvCategory)
+              .sort((a, b) => a.sortOrder - b.sortOrder);
+            setCloudCategories(list);
+            if (!snap.metadata.fromCache) markSynced();
+            if (
+              !snap.metadata.fromCache &&
+              !quotaPausedRef.current &&
+              seededDefaultCategoriesForUidRef.current !== uid
+            ) {
+              seededDefaultCategoriesForUidRef.current = uid;
+              void ensureDefaultCategoriesInFirestore(uid, list)
+                .then((added) => {
+                  if (added.length > 0 && !cancelled) {
+                    setCloudCategories((prev) => {
+                      const seen = new Set(prev.map((c) => c.id));
+                      const merged = [...prev, ...added.filter((c) => !seen.has(c.id))];
+                      return merged.sort((a, b) => a.sortOrder - b.sortOrder);
+                    });
+                  }
+                })
+                .catch((err) => {
+                  if (isFirestoreQuotaError(err)) {
+                    pauseCloudForQuota();
+                  } else if (isFirestorePermissionDeniedError(err)) {
+                    setSyncError('صلاحيات الكتابة في Firestore مرفوضة للتصنيفات؛ تأكد من نشر firestore.rules.');
+                  } else if (!isFirestoreUnavailableError(err)) {
+                    setSyncError(`inv_categories seed: ${err instanceof Error ? err.message : String(err)}`);
+                  }
+                });
+            }
+          },
+          (err) => {
+            if (!useOwnedFilter && isFirestorePermissionDeniedError(err) && !cancelled) {
+              categoriesUnsub();
+              attachCategoriesListener(true);
+              return;
+            }
+            handleErr('inv_categories')(err);
+          }
+        );
+      };
+      attachCategoriesListener(false);
+      unsubs.push(() => categoriesUnsub());
+
+      // 3. Initial images bootstrap (cache-first within 6-hour TTL; targeted missing-image sync handles new uploads live)
       const fetchSecondaryFromServer = shouldFetchSecondaryFromServer(readSecondarySyncAt());
       const useSecondaryCacheOnly = !fetchSecondaryFromServer;
 
-      const getSharedOrOwnedOnce = async (
-        colName: 'branches' | 'categories' | 'images',
-        maxRows: number
-      ) => {
-        const sharedQ = query(invCol(colName), limit(maxRows));
+      const getImagesOnce = async () => {
+        const sharedQ = query(invCol('images'), limit(80));
         if (useSecondaryCacheOnly) {
           return getDocsFromCache(sharedQ);
         }
@@ -595,98 +691,16 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
           return await getDocs(sharedQ);
         } catch (err) {
           if (isFirestorePermissionDeniedError(err)) {
-            return await getDocs(query(invCol(colName), where('ownerId', '==', uid), limit(maxRows)));
+            return await getDocs(query(invCol('images'), where('ownerId', '==', uid), limit(80)));
           }
           throw err;
-        }
-      };
-
-      const loadBranchesOnce = async () => {
-        if (cancelled || quotaPausedRef.current) return;
-        try {
-          const snap = await getSharedOrOwnedOnce('branches', 50);
-          if (cancelled) return;
-          const list = snap.docs
-            .map((d) => d.data() as InvBranch)
-            .sort((a, b) => a.sortOrder - b.sortOrder);
-          if (list.length > 0 || !useSecondaryCacheOnly) {
-            setCloudBranches(list);
-          }
-          if (!useSecondaryCacheOnly) markSynced();
-          if (
-            !snap.metadata.fromCache &&
-            !quotaPausedRef.current &&
-            seededDefaultBranchForUidRef.current !== uid
-          ) {
-            seededDefaultBranchForUidRef.current = uid;
-            try {
-              const seeded = await ensureDefaultBranchInFirestore(uid, list);
-              if (seeded && !cancelled) {
-                setCloudBranches((prev) =>
-                  prev.some((b) => b.id === seeded.id) ? prev : [...prev, seeded]
-                );
-              }
-            } catch (err) {
-              if (isFirestoreQuotaError(err)) {
-                pauseCloudForQuota();
-              } else if (isFirestorePermissionDeniedError(err)) {
-                setSyncError('صلاحيات الكتابة في Firestore مرفوضة للفروع؛ تأكد من نشر firestore.rules.');
-              } else if (!isFirestoreUnavailableError(err)) {
-                setSyncError(`inv_branches seed: ${err instanceof Error ? err.message : String(err)}`);
-              }
-            }
-          }
-        } catch (err) {
-          if (!useSecondaryCacheOnly) handleErr('inv_branches')(err);
-        }
-      };
-
-      const loadCategoriesOnce = async () => {
-        if (cancelled || quotaPausedRef.current) return;
-        try {
-          const snap = await getSharedOrOwnedOnce('categories', 100);
-          if (cancelled) return;
-          const list = snap.docs
-            .map((d) => d.data() as InvCategory)
-            .sort((a, b) => a.sortOrder - b.sortOrder);
-          if (list.length > 0 || !useSecondaryCacheOnly) {
-            setCloudCategories(list);
-          }
-          if (!useSecondaryCacheOnly) markSynced();
-          if (
-            !snap.metadata.fromCache &&
-            !quotaPausedRef.current &&
-            seededDefaultCategoriesForUidRef.current !== uid
-          ) {
-            seededDefaultCategoriesForUidRef.current = uid;
-            try {
-              const added = await ensureDefaultCategoriesInFirestore(uid, list);
-              if (added.length > 0 && !cancelled) {
-                setCloudCategories((prev) => {
-                  const seen = new Set(prev.map((c) => c.id));
-                  const merged = [...prev, ...added.filter((c) => !seen.has(c.id))];
-                  return merged.sort((a, b) => a.sortOrder - b.sortOrder);
-                });
-              }
-            } catch (err) {
-              if (isFirestoreQuotaError(err)) {
-                pauseCloudForQuota();
-              } else if (isFirestorePermissionDeniedError(err)) {
-                setSyncError('صلاحيات الكتابة في Firestore مرفوضة للتصنيفات؛ تأكد من نشر firestore.rules.');
-              } else if (!isFirestoreUnavailableError(err)) {
-                setSyncError(`inv_categories seed: ${err instanceof Error ? err.message : String(err)}`);
-              }
-            }
-          }
-        } catch (err) {
-          if (!useSecondaryCacheOnly) handleErr('inv_categories')(err);
         }
       };
 
       const loadImagesOnce = async () => {
         if (cancelled || quotaPausedRef.current) return;
         try {
-          const snap = await getSharedOrOwnedOnce('images', 80);
+          const snap = await getImagesOnce();
           if (!cancelled && (!snap.empty || !useSecondaryCacheOnly)) {
             const loaded = snap.docs.map((d) => d.data() as InvImage);
             setCloudImages((prev) => mergeInvImages(prev, loaded));
@@ -699,11 +713,6 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
           }
         }
       };
-
-      await Promise.allSettled([
-        loadBranchesOnce(),
-        loadCategoriesOnce(),
-      ]);
 
       if (!cancelled && !quotaPausedRef.current) {
         await loadImagesOnce();

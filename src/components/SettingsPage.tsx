@@ -31,6 +31,7 @@ import { SyncToolbar } from './SyncToolbar';
 import { ThemePicker } from './ThemePicker';
 import { AllowedAccountsSection } from './AllowedAccountsSection';
 import { AiSettingsSection } from './assistant/AiSettingsSection';
+import { ShortcutsSettingsSection } from './ShortcutsSettingsSection';
 import {
   CustomerProfile,
   CustomerRecord,
@@ -83,6 +84,7 @@ interface SettingsPageProps {
   priceItems?: PriceItem[];
   onOpenQuickSearch?: () => void;
   onOpenQrDeliver?: () => void;
+  onOpenShortcutsGuide?: () => void;
   onOpenCustomerOrder?: (customer: CustomerRecord) => void;
   onOpenProfile?: (profileId: string) => void;
   onUpdateSettings: (patch: Partial<ShopSettings>) => Promise<void>;
@@ -222,6 +224,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   variants = [],
   priceItems = [],
   onOpenQuickSearch,
+  onOpenShortcutsGuide,
   onOpenCustomerOrder,
   onOpenProfile,
   onUpdateSettings,
@@ -616,6 +619,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       <ThemePicker />
 
       <AiSettingsSection userId={userId} uiLanguage={uiLanguage} onToast={onToast} />
+
+      <ShortcutsSettingsSection
+        uiLanguage={uiLanguage}
+        onOpenCheatSheet={onOpenShortcutsGuide}
+        onToast={onToast}
+      />
 
       <form onSubmit={(e) => void handleSaveAll(e)} className="space-y-6">
         {/* 1. Interface Language + Quick Launchers + Phone Validation + Rx Lens Suggestion Calculator */}

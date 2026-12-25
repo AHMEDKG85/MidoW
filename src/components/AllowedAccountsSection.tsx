@@ -18,6 +18,7 @@ import {
   listAllowedAccounts,
   removeAllowedAccount,
   setAllowedAccountEnabled,
+  subscribeAllowedAccounts,
 } from '../lib/allowedAccounts';
 import { isOwnerAdminUser, OWNER_ADMIN_EMAIL, SYNCED_CO_ADMIN_EMAIL } from '../utils/adminAuth';
 
@@ -64,8 +65,28 @@ export const AllowedAccountsSection: React.FC<AllowedAccountsSectionProps> = ({
   }, [isEn, isOwner]);
 
   useEffect(() => {
-    void loadAccounts();
-  }, [loadAccounts]);
+    if (!isOwner) return;
+    setLoading(true);
+    setErrorMsg(null);
+    const unsub = subscribeAllowedAccounts(
+      (list) => {
+        setAccounts(list);
+        setLoading(false);
+      },
+      (err) => {
+        const msg = err.message || String(err);
+        setErrorMsg(
+          msg.toLowerCase().includes('permission')
+            ? isEn
+              ? 'Firestore rules need to be published on Firebase Console to manage allowed accounts.'
+              : 'يلزم نشر قواعد firestore.rules المحدّثة على Firebase Console لتفعيل قائمة الحسابات المسموحة.'
+            : msg
+        );
+        setLoading(false);
+      }
+    );
+    return () => unsub();
+  }, [isEn, isOwner]);
 
   if (!isOwner) return null;
 

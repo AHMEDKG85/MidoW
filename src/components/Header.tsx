@@ -8,6 +8,7 @@ import {
   ChevronDown,
   Disc3,
   Glasses,
+  Keyboard,
   Menu,
   MessageCircle,
   Package,
@@ -29,6 +30,7 @@ interface HeaderProps {
   onAddRepair?: () => void;
   onOpenQuickSearch?: () => void;
   onOpenQrDeliver?: () => void;
+  onOpenShortcutsGuide?: () => void;
   lang?: UiLanguage;
   onToggleLang?: () => void;
   shopName: string;
@@ -137,6 +139,7 @@ export const Header: React.FC<HeaderProps> = ({
   onAddRepair,
   onOpenQuickSearch,
   onOpenQrDeliver,
+  onOpenShortcutsGuide,
   lang = 'ar',
   onToggleLang,
   shopName,
@@ -480,6 +483,14 @@ export const Header: React.FC<HeaderProps> = ({
     };
   }, [menuOpen]);
 
+  useEffect(() => {
+    const onToggleMenuEvent = () => {
+      toggleMenu();
+    };
+    window.addEventListener('mido:toggle-more-menu', onToggleMenuEvent);
+    return () => window.removeEventListener('mido:toggle-more-menu', onToggleMenuEvent);
+  });
+
   const handleSelectPage = (page: NavPage) => {
     closeMenu();
     onNavigate(page);
@@ -675,6 +686,35 @@ export const Header: React.FC<HeaderProps> = ({
                       </React.Fragment>
                     );
                   })}
+                  {onOpenShortcutsGuide && (
+                    <>
+                      <div className="my-1.5 border-t border-slate-200/70 dark:border-slate-700/60" />
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          closeMenu();
+                          onOpenShortcutsGuide();
+                        }}
+                        className="lg-nav-press w-full flex items-center gap-3 px-3 py-2 rounded-2xl text-start text-slate-700 dark:text-slate-200 hover:bg-white/45 dark:hover:bg-white/10 transition-colors cursor-pointer"
+                      >
+                        <span className="w-8 h-8 rounded-xl grid place-items-center shrink-0 bg-[#c9a24b]/15 text-[#a8832f] dark:text-[#e8cf8b]">
+                          <Keyboard className="w-4 h-4" />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="flex items-center justify-between gap-2 text-xs sm:text-sm font-bold leading-tight">
+                            <span>{lang === 'en' ? 'Keyboard Shortcuts' : 'اختصارات لوحة المفاتيح'}</span>
+                            <kbd dir="ltr" className="px-1.5 py-0.5 rounded bg-slate-900/10 dark:bg-white/10 font-mono text-[10px]">
+                              Ctrl+/
+                            </kbd>
+                          </span>
+                          <span className="block text-[11px] text-slate-500 dark:text-slate-300/80 mt-0.5">
+                            {lang === 'en' ? 'View & customize all keys' : 'عرض وتخصيص كل الأزرار'}
+                          </span>
+                        </span>
+                      </button>
+                    </>
+                  )}
                 </div>
               )}
             </div>

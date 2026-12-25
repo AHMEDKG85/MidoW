@@ -602,6 +602,18 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
     return () => document.removeEventListener('keydown', onKey);
   }, [open, closing]);
 
+  useEffect(() => {
+    const onToggleAssistant = () => {
+      if (open) {
+        requestClose();
+      } else {
+        requestOpen();
+      }
+    };
+    window.addEventListener('mido:toggle-assistant', onToggleAssistant);
+    return () => window.removeEventListener('mido:toggle-assistant', onToggleAssistant);
+  }, [open, closing]);
+
   const getFastIdToken = useCallback(async (): Promise<string | undefined> => {
     const user = auth.currentUser;
     if (!user) return undefined;

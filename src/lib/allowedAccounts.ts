@@ -7,6 +7,7 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   query,
   serverTimestamp,
   setDoc,
@@ -39,6 +40,12 @@ export interface AllowedAccountRecord {
   updatedAtMs: number;
 }
 
+export interface AllowedStatusResult {
+  allowed: boolean;
+  isOwner: boolean;
+  reason?: 'signed_out' | 'unverified' | 'not_listed' | 'disabled' | 'check_failed';
+}
+
 const ALLOWED_ACCOUNTS_COLLECTION = 'allowedAccounts';
 
 function timestampToMs(val: unknown): number {
@@ -47,6 +54,18 @@ function timestampToMs(val: unknown): number {
   }
   if (typeof val === 'number' && Number.isFinite(val)) return val;
   return 0;
+}
+
+function parseAllowedAccountDoc(id: string, data: Record<string, unknown>): AllowedAccountRecord {
+  return {
+    id,
+    email: normalizeAllowedEmail(String(data.email || '')),
+    label: String(data.label || '').trim().slice(0, 60),
+    enabled: data.enabled === true,
+    addedByUid: String(data.addedByUid || ''),
+    createdAtMs: timestampToMs(data.createdAt),
+    updatedAtMs: timestampToMs(data.updatedAt),
+  };
 }
 
 export async function computeAllowedEmailHash(email: string): Promise<string> {
@@ -58,11 +77,7 @@ export async function computeAllowedEmailHash(email: string): Promise<string> {
     .join('');
 }
 
-export async function verifyCurrentUserAllowed(user: User | null): Promise<{
-  allowed: boolean;
-  isOwner: boolean;
-  reason?: 'signed_out' | 'unverified' | 'not_listed' | 'disabled' | 'check_failed';
-}> {
+export async function verifyCurrentUserAllowed(user: User | null): Promise<AllowedStatusResult> {
   if (!user) {
     clearRuntimeAllowedAdminEmails();
     return { allowed: false, isOwner: false, reason: 'signed_out' };
@@ -103,6 +118,88 @@ export async function verifyCurrentUserAllowed(user: User | null): Promise<{
     }
     return { allowed: false, isOwner: false, reason: 'check_failed' };
   }
+}
+
+/**
+ * Watches the current user's authorization record in real time so that
+ * disabling, deleting, or enabling an allowed account takes effect instantaneously.
+ */
+export function subscribeCurrentUserAllowed(
+  user: User | null,
+  onStatus: (result: AllowedStatusResult) => void
+): () => void {
+  if (!user) {
+    clearRuntimeAllowedAdminEmails();
+    onStatus({ allowed: false, isOwner: false, reason: 'signed_out' });
+    return () => {};
+  }
+  if (user.emailVerified !== true || !user.email) {
+    clearRuntimeAllowedAdminEmails();
+    onStatus({ allowed: false, isOwner: false, reason: 'unverified' });
+    return () => {};
+  }
+  if (isOwnerAdminEmail(user.email)) {
+    onStatus({ allowed: true, isOwner: true });
+    return () => {};
+  }
+  if (isPreauthorizedAdminEmail(user.email)) {
+    onStatus({ allowed: true, isOwner: false });
+    return () => {};
+  }
+
+  const normalized = normalizeAllowedEmail(user.email);
+  let cancelled = false;
+  let unsubDoc: () => void = () => {};
+
+  void computeAllowedEmailHash(normalized)
+    .then((hash) => {
+      if (cancelled) return;
+      unsubDoc = onSnapshot(
+        doc(db, ALLOWED_ACCOUNTS_COLLECTION, hash),
+        (snap) => {
+          if (cancelled) return;
+          if (!snap.exists()) {
+            setRuntimeAllowedAdminEmail(normalized, false);
+            onStatus({ allowed: false, isOwner: false, reason: 'not_listed' });
+            return;
+          }
+          const data = snap.data() as Record<string, unknown>;
+          const docEmail = normalizeAllowedEmail(String(data.email || ''));
+          const enabled = data.enabled === true;
+          if (docEmail === normalized && enabled) {
+            setRuntimeAllowedAdminEmail(normalized, true);
+            onStatus({ allowed: true, isOwner: false });
+          } else {
+            setRuntimeAllowedAdminEmail(normalized, false);
+            onStatus({
+              allowed: false,
+              isOwner: false,
+              reason: enabled ? 'not_listed' : 'disabled',
+            });
+          }
+        },
+        (err) => {
+          if (cancelled) return;
+          const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+          setRuntimeAllowedAdminEmail(normalized, false);
+          if (msg.includes('permission-denied') || msg.includes('missing or insufficient permissions')) {
+            onStatus({ allowed: false, isOwner: false, reason: 'not_listed' });
+          } else {
+            onStatus({ allowed: false, isOwner: false, reason: 'check_failed' });
+          }
+        }
+      );
+    })
+    .catch(() => {
+      if (cancelled) return;
+      setRuntimeAllowedAdminEmail(normalized, false);
+      onStatus({ allowed: false, isOwner: false, reason: 'check_failed' });
+    });
+
+  return () => {
+    cancelled = true;
+    unsubDoc();
+  };
 }
 
 export function useAuthorizedAdminStatus(user: User | null): {
@@ -158,7 +255,6 @@ export function useAuthorizedAdminStatus(user: User | null): {
       return;
     }
 
-    let cancelled = false;
     setState({
       key: currentKey,
       checking: true,
@@ -166,8 +262,7 @@ export function useAuthorizedAdminStatus(user: User | null): {
       isOwner: false,
     });
 
-    void verifyCurrentUserAllowed(user).then((res) => {
-      if (cancelled) return;
+    const unsub = subscribeCurrentUserAllowed(user, (res) => {
       setState({
         key: currentKey,
         checking: false,
@@ -178,7 +273,7 @@ export function useAuthorizedAdminStatus(user: User | null): {
     });
 
     return () => {
-      cancelled = true;
+      unsub();
     };
   }, [currentKey, isImmediateAuthorized, isImmediateDenied, isImmediateOwner, user]);
 
@@ -212,23 +307,36 @@ export async function listAllowedAccounts(): Promise<AllowedAccountRecord[]> {
     const q = query(collection(db, ALLOWED_ACCOUNTS_COLLECTION), limit(100));
     const snap = await getDocs(q);
     return snap.docs
-      .map((d) => {
-        const data = d.data() as Record<string, unknown>;
-        return {
-          id: d.id,
-          email: normalizeAllowedEmail(String(data.email || '')),
-          label: String(data.label || '').trim().slice(0, 60),
-          enabled: data.enabled === true,
-          addedByUid: String(data.addedByUid || ''),
-          createdAtMs: timestampToMs(data.createdAt),
-          updatedAtMs: timestampToMs(data.updatedAt),
-        };
-      })
+      .map((d) => parseAllowedAccountDoc(d.id, d.data() as Record<string, unknown>))
       .filter((item) => Boolean(item.email))
       .sort((a, b) => b.updatedAtMs - a.updatedAtMs || a.email.localeCompare(b.email));
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, ALLOWED_ACCOUNTS_COLLECTION);
   }
+}
+
+export function subscribeAllowedAccounts(
+  onUpdate: (accounts: AllowedAccountRecord[]) => void,
+  onError: (error: Error) => void
+): () => void {
+  if (!isOwnerAdminUser(auth.currentUser)) {
+    onError(new Error('صلاحية إدارة الحسابات متاحة للمالك الرئيسي فقط.'));
+    return () => {};
+  }
+  const q = query(collection(db, ALLOWED_ACCOUNTS_COLLECTION), limit(100));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => parseAllowedAccountDoc(d.id, d.data() as Record<string, unknown>))
+        .filter((item) => Boolean(item.email))
+        .sort((a, b) => b.updatedAtMs - a.updatedAtMs || a.email.localeCompare(b.email));
+      onUpdate(list);
+    },
+    (err) => {
+      onError(err instanceof Error ? err : new Error(String(err)));
+    }
+  );
 }
 
 export async function addAllowedAccount(params: {

@@ -47,6 +47,14 @@ import { InvSaleLine, InvVariant } from './inventory/types';
 import { applyDocumentLanguage, resolveUiLanguage, t } from './utils/i18n';
 import type { ProductShareCardInput } from './utils/productShareCard';
 import { lazyWithChunkRetry } from './utils/chunkRecovery';
+import { ShortcutsCheatSheetModal } from './components/ShortcutsCheatSheetModal';
+import { useShortcutPreferences } from './hooks/useShortcutPreferences';
+import {
+  dispatchShortcutAction,
+  focusPrimarySearchInput,
+  hasOpenDialogOverlay,
+  matchShortcutEvent,
+} from './utils/shortcuts';
 
 const InventorySection = lazyWithChunkRetry(() =>
   import('./inventory/InventorySection').then((m) => ({ default: m.InventorySection }))
@@ -184,7 +192,9 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
   const [deliveringCustomerIds, setDeliveringCustomerIds] = useState<string[]>([]);
   const [quickSearchOpen, setQuickSearchOpen] = useState(false);
   const [qrDeliverOpen, setQrDeliverOpen] = useState(false);
+  const [shortcutsGuideOpen, setShortcutsGuideOpen] = useState(false);
   const [shareCardInput, setShareCardInput] = useState<ProductShareCardInput | null>(null);
+  const { prefs: shortcutPrefs } = useShortcutPreferences();
 
   const uiLanguage = resolveUiLanguage(store.settings.uiLanguage);
 
@@ -201,20 +211,6 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
   useEffect(() => {
     applyDocumentLanguage(uiLanguage);
   }, [uiLanguage]);
-
-  // Global Ctrl+K / Cmd+K shortcut for Quick Search
-  useEffect(() => {
-    const onGlobalKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        if (store.settings.quickSearchEnabled !== false) {
-          setQuickSearchOpen(true);
-        }
-      }
-    };
-    window.addEventListener('keydown', onGlobalKeyDown);
-    return () => window.removeEventListener('keydown', onGlobalKeyDown);
-  }, [store.settings.quickSearchEnabled]);
 
   // Listen to hash routing
   useEffect(() => {
@@ -1137,6 +1133,246 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
     showToast('تم تسجيل الخروج');
   };
 
+  const handleToggleLanguage = useCallback(() => {
+    const nextLang = uiLanguage === 'en' ? 'ar' : 'en';
+    void store.updateSettings({ uiLanguage: nextLang });
+    showToast(
+      nextLang === 'en'
+        ? 'Interface switched to English'
+        : 'تم تحويل الواجهة إلى اللغة العربية'
+    );
+  }, [uiLanguage, store, showToast]);
+
+  // Unified customizable keyboard shortcut dispatcher covering the entire app
+  useEffect(() => {
+    if (routeState.isPublicTrack) return;
+
+    const onGlobalShortcut = (e: KeyboardEvent) => {
+      const anyModalOpen =
+        hasOpenDialogOverlay() ||
+        formOpen ||
+        repairFormOpen ||
+        Boolean(orderModalCustomerId) ||
+        Boolean(invoiceCustomerId) ||
+        Boolean(invoiceRepairId) ||
+        profileModalState.open ||
+        quickSearchOpen ||
+        qrDeliverOpen ||
+        shortcutsGuideOpen ||
+        Boolean(shareCardInput);
+
+      const matched = matchShortcutEvent(e, shortcutPrefs, { isModalOpen: anyModalOpen });
+      if (!matched) return;
+
+      const id = matched.id;
+      const notify = () => {
+        if (shortcutPrefs.showToastOnTrigger) {
+          showToast(uiLanguage === 'en' ? matched.labelEn : matched.labelAr);
+        }
+      };
+
+      if (id === 'action.closeActive') {
+        if (shortcutsGuideOpen) {
+          e.preventDefault();
+          setShortcutsGuideOpen(false);
+        }
+        return;
+      }
+
+      if (id === 'action.shortcutsGuide') {
+        e.preventDefault();
+        setShortcutsGuideOpen((v) => !v);
+        return;
+      }
+
+      if (id === 'action.jumpShortcutsSettings') {
+        e.preventDefault();
+        setShortcutsGuideOpen(false);
+        navigate('settings');
+        window.setTimeout(() => {
+          document
+            .getElementById('keyboard-shortcuts-settings')
+            ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 120);
+        notify();
+        return;
+      }
+
+      if (id.startsWith('nav.')) {
+        e.preventDefault();
+        const page = id.slice('nav.'.length) as NavPage;
+        navigate(page);
+        notify();
+        return;
+      }
+
+      if (id === 'action.quickSearch') {
+        e.preventDefault();
+        if (store.settings.quickSearchEnabled !== false) {
+          setQuickSearchOpen(true);
+          notify();
+        }
+        return;
+      }
+
+      if (id === 'action.qrDeliver') {
+        e.preventDefault();
+        if (store.settings.qrQuickDeliverEnabled !== false) {
+          setQrDeliverOpen(true);
+          notify();
+        }
+        return;
+      }
+
+      if (id === 'action.addCustomer') {
+        e.preventDefault();
+        setEditingCustomer(null);
+        setPreselectedProfile(null);
+        setPreselectedVariantForNewCustomer(null);
+        setFormOpen(true);
+        notify();
+        return;
+      }
+
+      if (id === 'action.addRepair') {
+        e.preventDefault();
+        setEditingRepair(null);
+        setRepairFormOpen(true);
+        notify();
+        return;
+      }
+
+      if (id === 'action.addPriceItem') {
+        e.preventDefault();
+        navigate('prices');
+        window.setTimeout(() => {
+          window.dispatchEvent(new Event('mido:add-price-item'));
+        }, 120);
+        notify();
+        return;
+      }
+
+      if (id === 'action.toggleAssistant') {
+        e.preventDefault();
+        window.dispatchEvent(new Event('mido:toggle-assistant'));
+        return;
+      }
+
+      if (id === 'action.openFamilies') {
+        e.preventDefault();
+        setProfileModalState({
+          open: true,
+          profileId: store.customerProfiles[0]?.id || null,
+          tab: 'family',
+        });
+        notify();
+        return;
+      }
+
+      if (id === 'action.focusSearch') {
+        e.preventDefault();
+        focusPrimarySearchInput();
+        return;
+      }
+
+      if (id === 'action.toggleMenu') {
+        e.preventDefault();
+        window.dispatchEvent(new Event('mido:toggle-more-menu'));
+        return;
+      }
+
+      if (id === 'system.toggleTheme') {
+        e.preventDefault();
+        onToggleTheme();
+        notify();
+        return;
+      }
+
+      if (id === 'system.toggleLang') {
+        e.preventDefault();
+        handleToggleLanguage();
+        return;
+      }
+
+      if (id === 'system.syncNow') {
+        e.preventDefault();
+        void store.manualSync();
+        notify();
+        return;
+      }
+
+      if (id === 'system.print') {
+        e.preventDefault();
+        window.print();
+        return;
+      }
+
+      if (id === 'system.openStandaloneInv') {
+        e.preventDefault();
+        window.location.href = '/inventory';
+        return;
+      }
+
+      if (id === 'system.scrollTop') {
+        e.preventDefault();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+
+      if (id === 'system.scrollBottom') {
+        e.preventDefault();
+        window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' });
+        return;
+      }
+
+      if (id.startsWith('inv.')) {
+        e.preventDefault();
+        if (routeState.page !== 'inventory') {
+          navigate('inventory');
+          dispatchShortcutAction(id, { queueIfUnmounted: true });
+        } else {
+          dispatchShortcutAction(id);
+        }
+        notify();
+        return;
+      }
+
+      if (id.startsWith('lens.')) {
+        e.preventDefault();
+        if (routeState.page !== 'lens-inventory') {
+          navigate('lens-inventory');
+          dispatchShortcutAction(id, { queueIfUnmounted: true });
+        } else {
+          dispatchShortcutAction(id);
+        }
+        notify();
+      }
+    };
+
+    window.addEventListener('keydown', onGlobalShortcut);
+    return () => window.removeEventListener('keydown', onGlobalShortcut);
+  }, [
+    routeState.isPublicTrack,
+    shortcutPrefs,
+    formOpen,
+    repairFormOpen,
+    orderModalCustomerId,
+    invoiceCustomerId,
+    invoiceRepairId,
+    profileModalState.open,
+    quickSearchOpen,
+    qrDeliverOpen,
+    shortcutsGuideOpen,
+    shareCardInput,
+    routeState.page,
+    store,
+    uiLanguage,
+    navigate,
+    onToggleTheme,
+    handleToggleLanguage,
+    showToast,
+  ]);
+
   // Admin Preview of Customer/Repair Tracking Route (#track-<tok> / #rtrack-<tok>)
   if (routeState.isPublicTrack) {
     const matchedFeedback = routeState.trackToken
@@ -1166,16 +1402,6 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
     ? store.repairs.find((r) => r.id === invoiceRepairId) ?? null
     : null;
 
-  const handleToggleLanguage = useCallback(() => {
-    const nextLang = uiLanguage === 'en' ? 'ar' : 'en';
-    void store.updateSettings({ uiLanguage: nextLang });
-    showToast(
-      nextLang === 'en'
-        ? 'Interface switched to English'
-        : 'تم تحويل الواجهة إلى اللغة العربية'
-    );
-  }, [uiLanguage, store, showToast]);
-
   return (
     <div
       dir={uiLanguage === 'en' ? 'ltr' : 'rtl'}
@@ -1197,6 +1423,7 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
               ? () => setQrDeliverOpen(true)
               : undefined
           }
+          onOpenShortcutsGuide={() => setShortcutsGuideOpen(true)}
           lang={uiLanguage}
           onToggleLang={handleToggleLanguage}
           shopName={store.settings.shopName}
@@ -1755,6 +1982,7 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
               priceItems={store.priceItems}
               onOpenQuickSearch={() => setQuickSearchOpen(true)}
               onOpenQrDeliver={() => setQrDeliverOpen(true)}
+              onOpenShortcutsGuide={() => setShortcutsGuideOpen(true)}
               onOpenCustomerOrder={(c) => setOrderModalCustomerId(c.id)}
               onOpenProfile={(pid) =>
                 setProfileModalState({ open: true, profileId: pid, tab: 'info' })
@@ -2263,6 +2491,20 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
           setInvoiceRepairId(null);
         }}
         onToast={showToast}
+      />
+
+      <ShortcutsCheatSheetModal
+        isOpen={shortcutsGuideOpen}
+        uiLanguage={uiLanguage}
+        onClose={() => setShortcutsGuideOpen(false)}
+        onOpenSettings={() => {
+          navigate('settings');
+          window.setTimeout(() => {
+            document
+              .getElementById('keyboard-shortcuts-settings')
+              ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }, 120);
+        }}
       />
 
       {toastMsg && (

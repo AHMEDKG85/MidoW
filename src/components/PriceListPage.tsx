@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   Image as ImageIcon,
@@ -100,6 +100,19 @@ export const PriceListPage: React.FC<PriceListPageProps> = ({
     resetAddForm();
     setShowAddForm(true);
   };
+
+  useEffect(() => {
+    const onAddEvent = () => {
+      setEditingId(null);
+      setNewName('');
+      setNewPrice('');
+      setNewNotes('');
+      setNewPhoto('');
+      setShowAddForm(true);
+    };
+    window.addEventListener('mido:add-price-item', onAddEvent);
+    return () => window.removeEventListener('mido:add-price-item', onAddEvent);
+  }, []);
 
   const handlePhotoUpload = async (
     e: React.ChangeEvent<HTMLInputElement>,

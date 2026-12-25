@@ -17,6 +17,14 @@ import { AuthErrorSummary, formatFirebaseAuthError } from '../utils/optics';
 import { InventoryShell } from './components/InventoryShell';
 import { useInventoryStore } from './hooks/useInventoryStore';
 import { getInvDict } from './i18n';
+import { ShortcutsCheatSheetModal } from '../components/ShortcutsCheatSheetModal';
+import { useShortcutPreferences } from '../hooks/useShortcutPreferences';
+import {
+  dispatchShortcutAction,
+  focusPrimarySearchInput,
+  hasOpenDialogOverlay,
+  matchShortcutEvent,
+} from '../utils/shortcuts';
 
 function getInitialTheme(): 'light' | 'dark' {
   try {
@@ -39,6 +47,8 @@ function InventoryWorkspace({ theme, onToggleTheme }: InventoryWorkspaceProps) {
   const dict = getInvDict(lang);
 
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [cheatSheetOpen, setCheatSheetOpen] = useState(false);
+  const { prefs: shortcutPrefs } = useShortcutPreferences();
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -49,6 +59,66 @@ function InventoryWorkspace({ theme, onToggleTheme }: InventoryWorkspaceProps) {
     const timer = window.setTimeout(() => setToastMsg(null), 3000);
     return () => window.clearTimeout(timer);
   }, [toastMsg]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const matched = matchShortcutEvent(e, shortcutPrefs, {
+        isModalOpen: hasOpenDialogOverlay() || cheatSheetOpen,
+      });
+      if (!matched) return;
+      if (matched.id === 'action.closeActive') {
+        if (cheatSheetOpen) {
+          e.preventDefault();
+          setCheatSheetOpen(false);
+        }
+        return;
+      }
+      if (matched.id === 'action.shortcutsGuide') {
+        e.preventDefault();
+        setCheatSheetOpen((v) => !v);
+        return;
+      }
+      if (matched.id === 'system.toggleTheme') {
+        e.preventDefault();
+        onToggleTheme();
+        return;
+      }
+      if (matched.id === 'system.toggleLang' || matched.id === 'inv.action.toggleLang') {
+        e.preventDefault();
+        void store.updateSettings({ language: store.settings.language === 'ar' ? 'en' : 'ar' });
+        return;
+      }
+      if (matched.id === 'action.focusSearch' || matched.id === 'inv.action.focusSearch') {
+        e.preventDefault();
+        focusPrimarySearchInput();
+        return;
+      }
+      if (matched.id === 'system.print') {
+        e.preventDefault();
+        window.print();
+        return;
+      }
+      if (matched.id === 'system.scrollTop') {
+        e.preventDefault();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+      if (matched.id === 'system.scrollBottom') {
+        e.preventDefault();
+        window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' });
+        return;
+      }
+      if (matched.id.startsWith('inv.')) {
+        e.preventDefault();
+        dispatchShortcutAction(matched.id);
+        if (shortcutPrefs.showToastOnTrigger) {
+          showToast(store.settings.language === 'en' ? matched.labelEn : matched.labelAr);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [shortcutPrefs, cheatSheetOpen, onToggleTheme, store, showToast]);
 
   return (
     <div
@@ -113,6 +183,15 @@ function InventoryWorkspace({ theme, onToggleTheme }: InventoryWorkspaceProps) {
           {toastMsg}
         </div>
       )}
+
+      <ShortcutsCheatSheetModal
+        isOpen={cheatSheetOpen}
+        uiLanguage={lang}
+        onClose={() => setCheatSheetOpen(false)}
+        onOpenSettings={() => {
+          window.location.href = '/#settings';
+        }}
+      />
     </div>
   );
 }

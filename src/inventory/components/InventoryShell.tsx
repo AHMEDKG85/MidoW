@@ -42,6 +42,10 @@ import { ReportsView } from './ReportsView';
 import { BackupView, SettingsView, TrashView } from './TrashBackupSettingsViews';
 import { attachLens } from '../../components/lensEffect';
 import type { ProductShareCardInput } from '../../utils/productShareCard';
+import {
+  consumePendingShortcutActions,
+  subscribeShortcutActions,
+} from '../../utils/shortcuts';
 
 interface InventoryShellProps {
   store: InventoryStore;
@@ -468,6 +472,62 @@ export const InventoryShell: React.FC<InventoryShellProps> = ({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [lang, onToast]);
+
+  // Execute Frame Inventory tab & action shortcuts (also drains pending queue on mount)
+  useEffect(() => {
+    const validTabs: InvSectionTab[] = [
+      'dashboard',
+      'products',
+      'branches',
+      'categories',
+      'movements',
+      'counting',
+      'labels',
+      'eyewear_tags',
+      'excel',
+      'reports',
+      'trash',
+      'backup',
+      'settings',
+    ];
+
+    const handleShortcut = (actionId: string) => {
+      if (actionId.startsWith('inv.tab.')) {
+        const nextTab = actionId.slice('inv.tab.'.length) as InvSectionTab;
+        if (validTabs.includes(nextTab)) {
+          setActiveTab(nextTab);
+        }
+        return;
+      }
+      if (actionId === 'inv.action.addProduct') {
+        setEditingModel(null);
+        setProductModalOpen(true);
+        return;
+      }
+      if (actionId === 'inv.action.scanBarcode') {
+        setScannerOpen(true);
+        return;
+      }
+      if (actionId === 'inv.action.focusSearch') {
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select?.();
+        return;
+      }
+      if (actionId === 'inv.action.allCategories') {
+        setSelectedCategoryId('all');
+        setActiveTab('products');
+        return;
+      }
+      if (actionId === 'inv.action.toggleLang') {
+        void store.updateSettings({ language: store.settings.language === 'ar' ? 'en' : 'ar' });
+      }
+    };
+
+    for (const pendingId of consumePendingShortcutActions('inv.')) {
+      handleShortcut(pendingId);
+    }
+    return subscribeShortcutActions(handleShortcut);
+  }, [store]);
 
   const navTabs: Array<{
     id: InvSectionTab;

@@ -5,7 +5,7 @@ import {
 } from 'firebase/auth';
 import { AlertTriangle, Cloud, RotateCcw, WifiOff, X } from 'lucide-react';
 import { isAuthorizedAdminUser } from '../utils/adminAuth';
-import { verifyCurrentUserAllowed } from '../lib/allowedAccounts';
+import { subscribeCurrentUserAllowed } from '../lib/allowedAccounts';
 import {
   isFirestoreQuotaCooldownActive,
   isFirestoreQuotaError,
@@ -99,6 +99,10 @@ import {
   THEME_STORAGE_KEY,
   triggerBlobDownload,
 } from './utils/inventoryLogic';
+import {
+  consumePendingShortcutActions,
+  subscribeShortcutActions,
+} from '../utils/shortcuts';
 
 function compactInventoryForLocalStorage(data: InventoryData, nowMs = Date.now()): InventoryData {
   const cutoffMs = nowMs - SALES_LIVE_WINDOW_DAYS * 24 * 60 * 60 * 1000;
@@ -333,10 +337,12 @@ export function LensInventoryPage({
     }
   }, [isOnline, user]);
 
-  // Unified Firebase Auth listener (follows primary app login automatically)
+  // Unified Firebase Auth listener (follows primary app login automatically + live revocation)
   useEffect(() => {
-    let active = true;
+    let unsubAllowed: () => void = () => {};
     const unsubAuth = onAuthStateChanged(auth, (nextUser) => {
+      unsubAllowed();
+      unsubAllowed = () => {};
       if (!nextUser) {
         setUser(null);
         setSyncError('');
@@ -348,8 +354,7 @@ export function LensInventoryPage({
         setSyncError('');
         return;
       }
-      void verifyCurrentUserAllowed(nextUser).then((res) => {
-        if (!active) return;
+      unsubAllowed = subscribeCurrentUserAllowed(nextUser, (res) => {
         if (res.allowed) {
           setUser(nextUser);
           setSyncError('');
@@ -362,7 +367,7 @@ export function LensInventoryPage({
     });
 
     return () => {
-      active = false;
+      unsubAllowed();
       unsubAuth();
     };
   }, []);
@@ -1090,6 +1095,29 @@ export function LensInventoryPage({
     setHighlight(null);
     setActiveTab(tab);
   };
+
+  useEffect(() => {
+    const handleShortcut = (actionId: string) => {
+      if (actionId.startsWith('lens.tab.')) {
+        const nextTab = actionId.slice('lens.tab.'.length) as TabId;
+        setHighlight(null);
+        setActiveTab(nextTab);
+        return;
+      }
+      if (actionId === 'lens.action.addSheet') {
+        setAddSheetOpen(true);
+        return;
+      }
+      if (actionId === 'lens.action.syncNow') {
+        void handlePullFromCloud().catch(() => {});
+      }
+    };
+
+    for (const pendingId of consumePendingShortcutActions('lens.')) {
+      handleShortcut(pendingId);
+    }
+    return subscribeShortcutActions(handleShortcut);
+  }, [handlePullFromCloud]);
 
   return (
     <div
