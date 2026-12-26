@@ -91,7 +91,7 @@ function buildLiveTools(allowWebSearch: boolean): Array<{ functionDeclarations: 
     {
       name: 'mido_query_app_data',
       description:
-        'Read live shop data: search customers, last added customer, customer history, undelivered orders, search frames/inventory, low stock, top sellers, stock movements, lens availability (Positive/Negative/Mix/SPH/CYL/B.N./PH.G), today invoices, lookup invoice, monthly sales, or open BI report.',
+        'Read live shop data: search customers, last added customer, customer history, undelivered orders, search repairs, search prices, list branches, missing lens orders, search frames/inventory, low stock, top sellers, stock movements, lens availability (Positive/Negative/Mix/SPH/CYL/B.N./PH.G), today invoices, lookup invoice, monthly sales, or open BI report.',
       behavior: Behavior.NON_BLOCKING,
       parameters: {
         type: Type.OBJECT,
@@ -99,9 +99,9 @@ function buildLiveTools(allowWebSearch: boolean): Array<{ functionDeclarations: 
           operation: {
             type: Type.STRING,
             description:
-              'search_customers | get_last_customer | get_customer_history | list_undelivered_customers | search_inventory | get_low_stock_items | get_top_selling_products | get_inventory_movements | search_lenses | get_today_invoices | lookup_invoice | get_monthly_sales_summary | show_bi_report',
+              'search_customers | get_last_customer | get_customer_history | list_undelivered_customers | search_repairs | search_prices | list_branches | get_missing_lenses | search_inventory | get_low_stock_items | get_top_selling_products | get_inventory_movements | search_lenses | get_today_invoices | lookup_invoice | get_monthly_sales_summary | show_bi_report',
           },
-          query: { type: Type.STRING, description: 'Search text, customer name, frame name, invoice/tracking code, or lens power like -1.25 / +2.00 / Mix / B.N. / PH.G.' },
+          query: { type: Type.STRING, description: 'Search text, customer name, frame name, repair, price item, invoice/tracking code, or lens power like -1.25 / +2.00 / Mix / B.N. / PH.G.' },
           sph: { type: Type.STRING },
           cyl: { type: Type.STRING },
           polarity: { type: Type.STRING, description: 'plus | minus | mix | any' },
@@ -112,17 +112,22 @@ function buildLiveTools(allowWebSearch: boolean): Array<{ functionDeclarations: 
     },
     {
       name: 'mido_open_record',
-      description: 'Open customer order modal, invoice modal, customer profile, or WhatsApp dispatch in Mido app.',
+      description:
+        'Open modals/records or execute safe instant UI commands: add customer, add repair, QR deliver, quick search, shortcuts guide, order modal, invoice modal, customer profile, WhatsApp dispatch, switch inventory branch, toggle theme, or trigger cloud sync.',
       behavior: Behavior.NON_BLOCKING,
       parameters: {
         type: Type.OBJECT,
         properties: {
           action: {
             type: Type.STRING,
-            description: 'open_order | open_invoice | open_customer_profile | open_whatsapp | open_add_customer | open_add_repair',
+            description:
+              'open_order | open_invoice | open_customer_profile | open_whatsapp | open_add_customer | open_add_repair | open_qr_deliver | open_quick_search | open_shortcuts_guide | switch_inventory_branch | toggle_theme | trigger_cloud_sync',
           },
           recordId: { type: Type.STRING },
           customerName: { type: Type.STRING },
+          branchId: { type: Type.STRING },
+          branchName: { type: Type.STRING },
+          theme: { type: Type.STRING, description: 'light | dark | toggle' },
         },
         required: ['action'],
       },
@@ -130,7 +135,7 @@ function buildLiveTools(allowWebSearch: boolean): Array<{ functionDeclarations: 
     {
       name: 'mido_propose_confirmed_action',
       description:
-        'Prepare a confirmation card for ANY mutation (create_customer, update_customer_phone, create_inventory_product, create_repair, add_price_item, advance_stage, deliver_customer, advance_repair_stage, deliver_repair). NEVER executes silently; displays summary to user for explicit approval.',
+        'Prepare a confirmation card for ANY mutation/edit/restore/delete across the entire app (customers, repairs, prices, frames inventory, branches, categories, lens inventory, settings). NEVER executes silently; displays summary to user for explicit approval.',
       behavior: Behavior.NON_BLOCKING,
       parameters: {
         type: Type.OBJECT,
@@ -138,7 +143,7 @@ function buildLiveTools(allowWebSearch: boolean): Array<{ functionDeclarations: 
           actionType: {
             type: Type.STRING,
             description:
-              'create_customer | update_customer_phone | create_inventory_product | create_repair | add_price_item | advance_stage | deliver_customer | advance_repair_stage | deliver_repair',
+              'create_customer | update_customer | update_customer_phone | delete_customer | restore_customer_order | create_inventory_product | update_inventory_product | adjust_inventory_stock | delete_inventory_product | add_inventory_branch | delete_inventory_branch | add_inventory_category | adjust_lens_stock | create_repair | update_repair | delete_repair | restore_repair_order | add_price_item | update_price_item | delete_price_item | update_settings | advance_stage | deliver_customer | advance_repair_stage | deliver_repair',
           },
           summaryLabel: { type: Type.STRING },
           recordId: { type: Type.STRING },
@@ -146,13 +151,38 @@ function buildLiveTools(allowWebSearch: boolean): Array<{ functionDeclarations: 
           phone: { type: Type.STRING },
           frame: { type: Type.STRING },
           brand: { type: Type.STRING },
+          sku: { type: Type.STRING },
           colorName: { type: Type.STRING },
+          size: { type: Type.STRING },
           qty: { type: Type.NUMBER },
+          delta: { type: Type.NUMBER },
+          lowStockThreshold: { type: Type.NUMBER },
+          category: { type: Type.STRING },
+          categoryId: { type: Type.STRING },
+          categoryName: { type: Type.STRING },
+          branchId: { type: Type.STRING },
+          branchName: { type: Type.STRING },
+          branchCode: { type: Type.STRING },
+          modelId: { type: Type.STRING },
+          variantId: { type: Type.STRING },
+          deleteTarget: { type: Type.STRING },
+          sheetId: { type: Type.STRING },
+          sheetName: { type: Type.STRING },
+          sph: { type: Type.STRING },
+          cyl: { type: Type.STRING },
           framePrice: { type: Type.NUMBER },
           lens: { type: Type.STRING },
           lensPrice: { type: Type.NUMBER },
           total: { type: Type.NUMBER },
           paid: { type: Type.NUMBER },
+          glassesType: { type: Type.STRING },
+          weldingType: { type: Type.STRING },
+          pickupDate: { type: Type.STRING },
+          shopName: { type: Type.STRING },
+          address: { type: Type.STRING },
+          publicBaseUrl: { type: Type.STRING },
+          autoWhatsApp: { type: Type.BOOLEAN },
+          uiLanguage: { type: Type.STRING },
           notes: { type: Type.STRING },
           nextStage: { type: Type.NUMBER },
         },

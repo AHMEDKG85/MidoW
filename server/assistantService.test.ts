@@ -1457,6 +1457,77 @@ test('assistant: يوضح سبب خطأ المنطقة الجغرافية (FAILE
   assert.match(String(res.json.error || ''), /منطقة الخادم/);
 });
 
+test('parseStructuredAssistantOutput: accepts full-app actions and forces confirmation gate on all mutations/deletions', () => {
+  const raw = JSON.stringify({
+    reply: 'تم تجهيز التعديلات للموافقة.',
+    whatsappDrafts: [],
+    suggestedActions: [
+      {
+        type: 'adjust_inventory_stock',
+        autoExecute: true,
+        label: 'خصم 2 من Ray-Ban',
+        recordId: 'var_1',
+        targetPage: '',
+        nextStage: 0,
+        payload: { name: 'Ray-Ban', delta: -2, branchName: 'الرئيسي', notes: 'جرد' },
+      },
+      {
+        type: 'adjust_lens_stock',
+        autoExecute: true,
+        label: 'إضافة 5 عدسات -1.50',
+        recordId: '',
+        targetPage: '',
+        nextStage: 0,
+        payload: { sheetName: 'B.N.', sph: '-1.50', cyl: '-0.50', delta: 5 },
+      },
+      {
+        type: 'delete_customer',
+        autoExecute: true,
+        label: 'حذف عميل تجريبي',
+        recordId: 'cust_9',
+        targetPage: '',
+        nextStage: 0,
+        payload: { name: 'أحمد' },
+      },
+      {
+        type: 'update_settings',
+        autoExecute: true,
+        label: 'تحديث اسم المحل',
+        recordId: '',
+        targetPage: '',
+        nextStage: 0,
+        payload: { shopName: 'ميدو للبصريات', autoWhatsApp: true, uiLanguage: 'ar' },
+      },
+      {
+        type: 'toggle_theme',
+        autoExecute: true,
+        label: 'الوضع الليلي',
+        recordId: '',
+        targetPage: '',
+        nextStage: 0,
+        payload: { theme: 'dark' },
+      },
+    ],
+  });
+
+  const parsed = parseStructuredAssistantOutput(raw);
+  assert.equal(parsed.suggestedActions.length, 5);
+
+  for (let i = 0; i < 4; i++) {
+    assert.equal(parsed.suggestedActions[i].autoExecute, false);
+    assert.equal(parsed.suggestedActions[i].requiresConfirmation, true);
+  }
+  assert.equal(parsed.suggestedActions[0].payload?.delta, -2);
+  assert.equal(parsed.suggestedActions[1].payload?.sph, '-1.50');
+  assert.equal(parsed.suggestedActions[1].payload?.delta, 5);
+  assert.equal(parsed.suggestedActions[3].payload?.shopName, 'ميدو للبصريات');
+  assert.equal(parsed.suggestedActions[3].payload?.autoWhatsApp, true);
+
+  assert.equal(parsed.suggestedActions[4].type, 'toggle_theme');
+  assert.equal(parsed.suggestedActions[4].autoExecute, true);
+  assert.equal(parsed.suggestedActions[4].requiresConfirmation, false);
+});
+
 
 
 

@@ -2,22 +2,32 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import {
   BarChart3,
   Check,
+  Building2,
   Copy,
+  Edit3,
   ExternalLink,
   FileText,
+  FolderPlus,
   Globe,
   Image as ImageIcon,
   ImagePlus,
+  Keyboard,
   Loader2,
   MessageCircle,
   MessagesSquare,
   Mic,
+  Moon,
   Navigation,
   PhoneCall,
   Plus,
+  QrCode,
   Radio,
+  RefreshCw,
+  RotateCcw,
   Search,
   Send,
+  Settings,
+  Sliders,
   Sparkles,
   Square,
   Tag,
@@ -40,7 +50,8 @@ import type {
   FashionIntelligenceReport,
 } from '../../server/assistantService';
 import type { ProductImageCard } from '../../server/aiProviders';
-import type { InvMovement, InvVariant } from '../inventory/types';
+import type { InvBranch, InvCategory, InvModel, InvMovement, InvVariant } from '../inventory/types';
+import type { LensMissingOrder } from '../utils/lensOrders';
 import { auth } from '../lib/firebase';
 import type {
   CustomerRecord,
@@ -119,30 +130,92 @@ interface AssistantPanelProps {
   repairs: RepairRecord[];
   priceItems: PriceItem[];
   variants: InvVariant[];
+  models?: InvModel[];
+  branches?: InvBranch[];
+  categories?: InvCategory[];
   movements?: InvMovement[];
   lowStockAlerts: InvVariant[];
   orderFeedbacks: OrderFeedbackRecord[];
   lensInventory?: LensInventorySnapshot | null;
+  missingLensOrders?: LensMissingOrder[];
   settings: ShopSettings;
+  theme?: 'light' | 'dark';
   onNavigate: (page: NavPage) => void;
   onAddCustomer: () => void;
   onAddRepair: () => void;
   onCreateCustomer: (
     payload: AssistantActionPayload,
   ) => Promise<AssistantActionExecutionResult | null> | AssistantActionExecutionResult | null;
+  onUpdateCustomer?: (
+    customerId: string,
+    payload: AssistantActionPayload,
+  ) => Promise<AssistantActionExecutionResult | null> | AssistantActionExecutionResult | null;
   onUpdateCustomerPhone?: (
     customerId: string,
     phone: string,
   ) => Promise<AssistantActionExecutionResult | null> | AssistantActionExecutionResult | null;
+  onDeleteCustomer?: (
+    customerId: string,
+  ) => Promise<AssistantActionExecutionResult | null> | AssistantActionExecutionResult | null;
+  onRestoreCustomer?: (
+    customerId: string,
+  ) => Promise<AssistantActionExecutionResult | null> | AssistantActionExecutionResult | null;
   onCreateInventoryProduct?: (
+    payload: AssistantActionPayload,
+  ) => Promise<AssistantActionExecutionResult | null> | AssistantActionExecutionResult | null;
+  onUpdateInventoryProduct?: (
+    action: AssistantSuggestedAction,
+  ) => Promise<AssistantActionExecutionResult | null> | AssistantActionExecutionResult | null;
+  onAdjustInventoryStock?: (
+    action: AssistantSuggestedAction,
+  ) => Promise<AssistantActionExecutionResult | null> | AssistantActionExecutionResult | null;
+  onDeleteInventoryProduct?: (
+    action: AssistantSuggestedAction,
+  ) => Promise<AssistantActionExecutionResult | null> | AssistantActionExecutionResult | null;
+  onAddBranch?: (
+    payload: AssistantActionPayload,
+  ) => Promise<AssistantActionExecutionResult | null> | AssistantActionExecutionResult | null;
+  onDeleteBranch?: (
+    action: AssistantSuggestedAction,
+  ) => Promise<AssistantActionExecutionResult | null> | AssistantActionExecutionResult | null;
+  onAddCategory?: (
+    payload: AssistantActionPayload,
+  ) => Promise<AssistantActionExecutionResult | null> | AssistantActionExecutionResult | null;
+  onSwitchBranch?: (branchIdOrName: string) => boolean;
+  onAdjustLensStock?: (
     payload: AssistantActionPayload,
   ) => Promise<AssistantActionExecutionResult | null> | AssistantActionExecutionResult | null;
   onCreateRepair: (
     payload: AssistantActionPayload,
   ) => Promise<AssistantActionExecutionResult | null> | AssistantActionExecutionResult | null;
+  onUpdateRepair?: (
+    repairId: string,
+    payload: AssistantActionPayload,
+  ) => Promise<AssistantActionExecutionResult | null> | AssistantActionExecutionResult | null;
+  onDeleteRepair?: (
+    repairId: string,
+  ) => Promise<AssistantActionExecutionResult | null> | AssistantActionExecutionResult | null;
+  onRestoreRepair?: (
+    repairId: string,
+  ) => Promise<AssistantActionExecutionResult | null> | AssistantActionExecutionResult | null;
   onAddPriceItem: (
     payload: AssistantActionPayload,
   ) => Promise<AssistantActionExecutionResult | null> | AssistantActionExecutionResult | null;
+  onUpdatePriceItem?: (
+    priceId: string,
+    payload: AssistantActionPayload,
+  ) => Promise<AssistantActionExecutionResult | null> | AssistantActionExecutionResult | null;
+  onDeletePriceItem?: (
+    priceId: string,
+  ) => Promise<AssistantActionExecutionResult | null> | AssistantActionExecutionResult | null;
+  onUpdateSettings?: (
+    payload: AssistantActionPayload,
+  ) => Promise<AssistantActionExecutionResult | null> | AssistantActionExecutionResult | null;
+  onToggleTheme?: (mode?: 'light' | 'dark' | 'toggle') => void;
+  onTriggerSync?: () => Promise<void> | void;
+  onOpenQrDeliver?: () => void;
+  onOpenQuickSearch?: () => void;
+  onOpenShortcutsGuide?: () => void;
   onOpenOrder: (customerId: string) => void;
   onOpenInvoice: (target: { customerId?: string; repairId?: string }) => void;
   onOpenCustomerProfile?: (profileIdOrCustomerId: string) => void;
@@ -175,6 +248,10 @@ const READ_TOOL_OPERATIONS = new Set<AssistantActionType>([
   'get_last_customer',
   'get_customer_history',
   'list_undelivered_customers',
+  'search_repairs',
+  'search_prices',
+  'list_branches',
+  'get_missing_lenses',
   'search_inventory',
   'get_low_stock_items',
   'get_top_selling_products',
@@ -190,6 +267,41 @@ function buildActionIcon(type: AssistantActionType) {
     case 'create_customer':
     case 'update_customer_phone':
       return <UserPlus className="w-3.5 h-3.5 shrink-0" />;
+    case 'update_customer':
+    case 'update_repair':
+    case 'update_price_item':
+    case 'update_inventory_product':
+      return <Edit3 className="w-3.5 h-3.5 shrink-0" />;
+    case 'delete_customer':
+    case 'delete_repair':
+    case 'delete_price_item':
+    case 'delete_inventory_product':
+    case 'delete_inventory_branch':
+      return <Trash2 className="w-3.5 h-3.5 shrink-0" />;
+    case 'restore_customer_order':
+    case 'restore_repair_order':
+      return <RotateCcw className="w-3.5 h-3.5 shrink-0" />;
+    case 'adjust_inventory_stock':
+    case 'adjust_lens_stock':
+      return <Sliders className="w-3.5 h-3.5 shrink-0" />;
+    case 'add_inventory_branch':
+    case 'switch_inventory_branch':
+    case 'list_branches':
+      return <Building2 className="w-3.5 h-3.5 shrink-0" />;
+    case 'add_inventory_category':
+      return <FolderPlus className="w-3.5 h-3.5 shrink-0" />;
+    case 'update_settings':
+      return <Settings className="w-3.5 h-3.5 shrink-0" />;
+    case 'toggle_theme':
+      return <Moon className="w-3.5 h-3.5 shrink-0" />;
+    case 'trigger_cloud_sync':
+      return <RefreshCw className="w-3.5 h-3.5 shrink-0" />;
+    case 'open_qr_deliver':
+      return <QrCode className="w-3.5 h-3.5 shrink-0" />;
+    case 'open_quick_search':
+      return <Search className="w-3.5 h-3.5 shrink-0" />;
+    case 'open_shortcuts_guide':
+      return <Keyboard className="w-3.5 h-3.5 shrink-0" />;
     case 'create_repair':
     case 'advance_repair_stage':
     case 'deliver_repair':
@@ -282,19 +394,45 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
   repairs,
   priceItems,
   variants,
+  models = [],
+  branches = [],
+  categories = [],
   movements = [],
   lowStockAlerts,
   orderFeedbacks,
   lensInventory = null,
+  missingLensOrders = [],
   settings,
   onNavigate,
   onAddCustomer,
   onAddRepair,
   onCreateCustomer,
+  onUpdateCustomer,
   onUpdateCustomerPhone,
+  onDeleteCustomer,
+  onRestoreCustomer,
   onCreateInventoryProduct,
+  onUpdateInventoryProduct,
+  onAdjustInventoryStock,
+  onDeleteInventoryProduct,
+  onAddBranch,
+  onDeleteBranch,
+  onAddCategory,
+  onSwitchBranch,
+  onAdjustLensStock,
   onCreateRepair,
+  onUpdateRepair,
+  onDeleteRepair,
+  onRestoreRepair,
   onAddPriceItem,
+  onUpdatePriceItem,
+  onDeletePriceItem,
+  onUpdateSettings,
+  onToggleTheme,
+  onTriggerSync,
+  onOpenQrDeliver,
+  onOpenQuickSearch,
+  onOpenShortcutsGuide,
   onOpenOrder,
   onOpenInvoice,
   onOpenCustomerProfile,
@@ -421,8 +559,12 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
     customers,
     repairs,
     variants,
+    models,
+    branches,
+    categories,
     movements,
     lensInventory,
+    missingLensOrders,
     shopName,
     priceItems,
     lowStockAlerts,
@@ -434,8 +576,12 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
     customers,
     repairs,
     variants,
+    models,
+    branches,
+    categories,
     movements,
     lensInventory,
+    missingLensOrders,
     shopName,
     priceItems,
     lowStockAlerts,
@@ -789,6 +935,54 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
           result = await onCreateCustomer(action.payload);
           break;
         }
+        case 'update_customer': {
+          const targetId =
+            action.recordId ||
+            customers.find(
+              (c) =>
+                action.payload?.name &&
+                c.name.toLowerCase().includes(action.payload.name.toLowerCase()),
+            )?.id ||
+            '';
+          if (!targetId || !onUpdateCustomer || !action.payload) {
+            onToast('بيانات تعديل العميل غير مكتملة');
+            return;
+          }
+          result = await onUpdateCustomer(targetId, action.payload);
+          break;
+        }
+        case 'delete_customer': {
+          const targetId =
+            action.recordId ||
+            customers.find(
+              (c) =>
+                action.payload?.name &&
+                c.name.toLowerCase().includes(action.payload.name.toLowerCase()),
+            )?.id ||
+            '';
+          if (!targetId || !onDeleteCustomer) {
+            onToast('لم يتم العثور على العميل للحذف');
+            return;
+          }
+          result = await onDeleteCustomer(targetId);
+          break;
+        }
+        case 'restore_customer_order': {
+          const targetId =
+            action.recordId ||
+            customers.find(
+              (c) =>
+                action.payload?.name &&
+                c.name.toLowerCase().includes(action.payload.name.toLowerCase()),
+            )?.id ||
+            '';
+          if (!targetId || !onRestoreCustomer) {
+            onToast('لم يتم العثور على الطلب لاستعادته');
+            return;
+          }
+          result = await onRestoreCustomer(targetId);
+          break;
+        }
         case 'update_customer_phone': {
           const targetId =
             action.recordId ||
@@ -814,6 +1008,62 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
           result = await onCreateInventoryProduct(action.payload);
           break;
         }
+        case 'update_inventory_product': {
+          if (!onUpdateInventoryProduct) {
+            onToast('تعديل المخزون غير متاح حالياً');
+            return;
+          }
+          result = await onUpdateInventoryProduct(action);
+          break;
+        }
+        case 'adjust_inventory_stock': {
+          if (!onAdjustInventoryStock) {
+            onToast('تعديل كميات المخزون غير متاح حالياً');
+            return;
+          }
+          result = await onAdjustInventoryStock(action);
+          break;
+        }
+        case 'delete_inventory_product': {
+          if (!onDeleteInventoryProduct) {
+            onToast('حذف المخزون غير متاح حالياً');
+            return;
+          }
+          result = await onDeleteInventoryProduct(action);
+          break;
+        }
+        case 'add_inventory_branch': {
+          if (!onAddBranch || !action.payload) {
+            onToast('بيانات الفرع غير مكتملة');
+            return;
+          }
+          result = await onAddBranch(action.payload);
+          break;
+        }
+        case 'delete_inventory_branch': {
+          if (!onDeleteBranch) {
+            onToast('حذف الفرع غير متاح حالياً');
+            return;
+          }
+          result = await onDeleteBranch(action);
+          break;
+        }
+        case 'add_inventory_category': {
+          if (!onAddCategory || !action.payload) {
+            onToast('بيانات التصنيف غير مكتملة');
+            return;
+          }
+          result = await onAddCategory(action.payload);
+          break;
+        }
+        case 'adjust_lens_stock': {
+          if (!onAdjustLensStock || !action.payload?.sph) {
+            onToast('بيانات تعديل مخزون العدسات غير مكتملة');
+            return;
+          }
+          result = await onAdjustLensStock(action.payload);
+          break;
+        }
         case 'create_repair': {
           if (!action.payload?.name) {
             onToast('بيانات التصليح غير مكتملة');
@@ -822,12 +1072,100 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
           result = await onCreateRepair(action.payload);
           break;
         }
+        case 'update_repair': {
+          const targetId =
+            action.recordId ||
+            repairs.find(
+              (r) =>
+                action.payload?.name &&
+                r.name.toLowerCase().includes(action.payload.name.toLowerCase()),
+            )?.id ||
+            '';
+          if (!targetId || !onUpdateRepair || !action.payload) {
+            onToast('بيانات تعديل التصليح غير مكتملة');
+            return;
+          }
+          result = await onUpdateRepair(targetId, action.payload);
+          break;
+        }
+        case 'delete_repair': {
+          const targetId =
+            action.recordId ||
+            repairs.find(
+              (r) =>
+                action.payload?.name &&
+                r.name.toLowerCase().includes(action.payload.name.toLowerCase()),
+            )?.id ||
+            '';
+          if (!targetId || !onDeleteRepair) {
+            onToast('لم يتم العثور على التصليح للحذف');
+            return;
+          }
+          result = await onDeleteRepair(targetId);
+          break;
+        }
+        case 'restore_repair_order': {
+          const targetId =
+            action.recordId ||
+            repairs.find(
+              (r) =>
+                action.payload?.name &&
+                r.name.toLowerCase().includes(action.payload.name.toLowerCase()),
+            )?.id ||
+            '';
+          if (!targetId || !onRestoreRepair) {
+            onToast('لم يتم العثور على التصليح لاستعادته');
+            return;
+          }
+          result = await onRestoreRepair(targetId);
+          break;
+        }
         case 'add_price_item': {
           if (!action.payload?.name) {
             onToast('بيانات الصنف غير مكتملة');
             return;
           }
           result = await onAddPriceItem(action.payload);
+          break;
+        }
+        case 'update_price_item': {
+          const targetId =
+            action.recordId ||
+            priceItems.find(
+              (p) =>
+                action.payload?.name &&
+                p.name.toLowerCase().includes(action.payload.name.toLowerCase()),
+            )?.id ||
+            '';
+          if (!targetId || !onUpdatePriceItem || !action.payload) {
+            onToast('بيانات تعديل السعر غير مكتملة');
+            return;
+          }
+          result = await onUpdatePriceItem(targetId, action.payload);
+          break;
+        }
+        case 'delete_price_item': {
+          const targetId =
+            action.recordId ||
+            priceItems.find(
+              (p) =>
+                action.payload?.name &&
+                p.name.toLowerCase().includes(action.payload.name.toLowerCase()),
+            )?.id ||
+            '';
+          if (!targetId || !onDeletePriceItem) {
+            onToast('لم يتم العثور على الصنف للحذف');
+            return;
+          }
+          result = await onDeletePriceItem(targetId);
+          break;
+        }
+        case 'update_settings': {
+          if (!onUpdateSettings || !action.payload) {
+            onToast('تحديث الإعدادات غير متاح حالياً');
+            return;
+          }
+          result = await onUpdateSettings(action.payload);
           break;
         }
         case 'advance_stage': {
@@ -885,17 +1223,34 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
     [
       customers,
       repairs,
+      priceItems,
       markActionExecuted,
+      onAddBranch,
+      onAddCategory,
       onAddPriceItem,
+      onAdjustInventoryStock,
+      onAdjustLensStock,
       onAdvanceRepairStage,
       onAdvanceStage,
       onCreateCustomer,
       onCreateInventoryProduct,
       onCreateRepair,
+      onDeleteBranch,
+      onDeleteCustomer,
+      onDeleteInventoryProduct,
+      onDeletePriceItem,
+      onDeleteRepair,
       onDeliverCustomer,
       onDeliverRepair,
+      onRestoreCustomer,
+      onRestoreRepair,
       onToast,
+      onUpdateCustomer,
       onUpdateCustomerPhone,
+      onUpdateInventoryProduct,
+      onUpdatePriceItem,
+      onUpdateRepair,
+      onUpdateSettings,
     ],
   );
 
@@ -993,9 +1348,13 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
         polarity: action.payload?.polarity,
         customers,
         repairs,
+        priceItems,
         variants,
+        branches,
+        categories,
         movements,
         lensInventory,
+        missingLensOrders,
       });
       markActionExecuted(actionKey, {
         id: res.matchedRecordId,
@@ -1152,6 +1511,38 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
         }
         break;
       }
+      case 'open_qr_deliver':
+        requestClose();
+        onOpenQrDeliver?.();
+        markActionExecuted(actionKey, { label: 'التسليم بالـ QR' });
+        break;
+      case 'open_quick_search':
+        requestClose();
+        onOpenQuickSearch?.();
+        markActionExecuted(actionKey, { label: 'البحث السريع' });
+        break;
+      case 'open_shortcuts_guide':
+        requestClose();
+        onOpenShortcutsGuide?.();
+        markActionExecuted(actionKey, { label: 'دليل الاختصارات' });
+        break;
+      case 'toggle_theme':
+        onToggleTheme?.(action.payload?.theme || 'toggle');
+        markActionExecuted(actionKey, { label: 'تبديل المظهر' });
+        break;
+      case 'trigger_cloud_sync':
+        await onTriggerSync?.();
+        markActionExecuted(actionKey, { label: 'مزامنة فورية' });
+        break;
+      case 'switch_inventory_branch': {
+        const targetBranch = action.payload?.branchId || action.payload?.branchName || action.recordId;
+        if (targetBranch && onSwitchBranch?.(targetBranch)) {
+          markActionExecuted(actionKey, { label: `تم التبديل للفرع: ${action.payload?.branchName || targetBranch}` });
+        } else if (!options.isAuto) {
+          onToast('لم يتم العثور على الفرع المطلوب');
+        }
+        break;
+      }
       case 'navigate': {
         const target = resolveRegisteredRoute(action.targetPage);
         if (target) {
@@ -1219,9 +1610,13 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
               : 'any',
           customers: d.customers,
           repairs: d.repairs,
+          priceItems: d.priceItems,
           variants: d.variants,
+          branches: d.branches,
+          categories: d.categories,
           movements: d.movements,
           lensInventory: d.lensInventory,
+          missingLensOrders: d.missingLensOrders,
         });
         sendResult({
           ok: res.ok,
@@ -1249,6 +1644,27 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
         } else if (act === 'open_add_repair') {
           onAddRepair();
           sendResult({ ok: true, opened: 'add_repair_modal' });
+        } else if (act === 'open_qr_deliver' && onOpenQrDeliver) {
+          onOpenQrDeliver();
+          sendResult({ ok: true, opened: 'qr_deliver_modal' });
+        } else if (act === 'open_quick_search' && onOpenQuickSearch) {
+          onOpenQuickSearch();
+          sendResult({ ok: true, opened: 'quick_search_modal' });
+        } else if (act === 'open_shortcuts_guide' && onOpenShortcutsGuide) {
+          onOpenShortcutsGuide();
+          sendResult({ ok: true, opened: 'shortcuts_guide_modal' });
+        } else if (act === 'toggle_theme' && onToggleTheme) {
+          const requestedTheme =
+            args.theme === 'light' || args.theme === 'dark' ? args.theme : 'toggle';
+          onToggleTheme(requestedTheme);
+          sendResult({ ok: true, theme: requestedTheme });
+        } else if (act === 'trigger_cloud_sync' && onTriggerSync) {
+          void onTriggerSync();
+          sendResult({ ok: true, synced: true });
+        } else if (act === 'switch_inventory_branch' && onSwitchBranch) {
+          const targetBranch = String(args.branchId || args.branchName || '');
+          const ok = onSwitchBranch(targetBranch);
+          sendResult(ok ? { ok: true, switchedBranch: targetBranch } : { ok: false, error: 'Branch not found.' });
         } else if (act === 'open_order' && matchedCust) {
           onOpenOrder(matchedCust.id);
           sendResult({ ok: true, opened: 'order', customerName: matchedCust.name });
@@ -1264,7 +1680,7 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
           );
           sendResult({ ok: true, opened: 'whatsapp' });
         } else {
-          sendResult({ ok: false, error: 'Record not found in current data.' });
+          sendResult({ ok: false, error: 'Record or action not available in current data.' });
         }
         return;
       }
@@ -1284,13 +1700,44 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
             ...(typeof args.phone === 'string' ? { phone: args.phone } : {}),
             ...(typeof args.frame === 'string' ? { frame: args.frame } : {}),
             ...(typeof args.brand === 'string' ? { brand: args.brand } : {}),
+            ...(typeof args.sku === 'string' ? { sku: args.sku } : {}),
             ...(typeof args.colorName === 'string' ? { colorName: args.colorName } : {}),
+            ...(typeof args.size === 'string' ? { size: args.size } : {}),
             ...(typeof args.qty === 'number' ? { qty: args.qty } : {}),
+            ...(typeof args.delta === 'number' ? { delta: args.delta } : {}),
+            ...(typeof args.lowStockThreshold === 'number' ? { lowStockThreshold: args.lowStockThreshold } : {}),
+            ...(args.category === 'frame' || args.category === 'lens' || args.category === 'service'
+              ? { category: args.category }
+              : {}),
+            ...(typeof args.categoryId === 'string' ? { categoryId: args.categoryId } : {}),
+            ...(typeof args.categoryName === 'string' ? { categoryName: args.categoryName } : {}),
+            ...(typeof args.branchId === 'string' ? { branchId: args.branchId } : {}),
+            ...(typeof args.branchName === 'string' ? { branchName: args.branchName } : {}),
+            ...(typeof args.branchCode === 'string' ? { branchCode: args.branchCode } : {}),
+            ...(typeof args.modelId === 'string' ? { modelId: args.modelId } : {}),
+            ...(typeof args.variantId === 'string' ? { variantId: args.variantId } : {}),
+            ...(args.deleteTarget === 'model' || args.deleteTarget === 'variant'
+              ? { deleteTarget: args.deleteTarget }
+              : {}),
+            ...(typeof args.sheetId === 'string' ? { sheetId: args.sheetId } : {}),
+            ...(typeof args.sheetName === 'string' ? { sheetName: args.sheetName } : {}),
+            ...(typeof args.sph === 'string' ? { sph: args.sph } : {}),
+            ...(typeof args.cyl === 'string' ? { cyl: args.cyl } : {}),
             ...(typeof args.framePrice === 'number' ? { framePrice: args.framePrice } : {}),
             ...(typeof args.lens === 'string' ? { lens: args.lens } : {}),
             ...(typeof args.lensPrice === 'number' ? { lensPrice: args.lensPrice } : {}),
             ...(typeof args.total === 'number' ? { total: args.total } : {}),
             ...(typeof args.paid === 'number' ? { paid: args.paid } : {}),
+            ...(typeof args.glassesType === 'string' ? { glassesType: args.glassesType } : {}),
+            ...(typeof args.weldingType === 'string' ? { weldingType: args.weldingType } : {}),
+            ...(typeof args.pickupDate === 'string' ? { pickupDate: args.pickupDate } : {}),
+            ...(typeof args.shopName === 'string' ? { shopName: args.shopName } : {}),
+            ...(typeof args.address === 'string' ? { address: args.address } : {}),
+            ...(typeof args.publicBaseUrl === 'string' ? { publicBaseUrl: args.publicBaseUrl } : {}),
+            ...(typeof args.autoWhatsApp === 'boolean' ? { autoWhatsApp: args.autoWhatsApp } : {}),
+            ...(args.uiLanguage === 'ar' || args.uiLanguage === 'en'
+              ? { uiLanguage: args.uiLanguage }
+              : {}),
             ...(typeof args.notes === 'string' ? { notes: args.notes } : {}),
           },
         };
@@ -1314,7 +1761,13 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
       onOpenCustomerWhatsApp,
       onOpenInvoice,
       onOpenOrder,
+      onOpenQrDeliver,
+      onOpenQuickSearch,
+      onOpenShortcutsGuide,
+      onSwitchBranch,
       onToast,
+      onToggleTheme,
+      onTriggerSync,
     ],
   );
 
@@ -2018,9 +2471,13 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
       const instant = tryInstantLocalAssistantCommand(text, {
         customers,
         repairs,
+        priceItems,
         variants,
+        branches,
+        categories,
         movements,
         lensInventory,
+        missingLensOrders,
       });
       if (instant) {
         const assistantMsgId = createAssistantMessageId();
@@ -2060,6 +2517,19 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
         } else if (instant.openModal === 'add_repair') {
           requestClose();
           onAddRepair();
+        } else if (instant.openModal === 'qr_deliver') {
+          requestClose();
+          onOpenQrDeliver?.();
+        } else if (instant.openModal === 'quick_search') {
+          requestClose();
+          onOpenQuickSearch?.();
+        } else if (instant.openModal === 'shortcuts_guide') {
+          requestClose();
+          onOpenShortcutsGuide?.();
+        } else if (instant.systemAction === 'toggle_theme') {
+          onToggleTheme?.(instant.action.payload?.theme || 'toggle');
+        } else if (instant.systemAction === 'trigger_cloud_sync') {
+          void onTriggerSync?.();
         }
         opts.onReplyReady?.(instant.reply);
         const wantsInstantSpeak =

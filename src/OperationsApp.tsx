@@ -2156,14 +2156,45 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
           repairs={store.repairs}
           priceItems={store.priceItems}
           variants={inventoryStore.activeVariants}
+          models={inventoryStore.activeModels}
+          branches={inventoryStore.activeBranches}
+          categories={inventoryStore.activeCategories}
           movements={inventoryStore.movements}
           lowStockAlerts={inventoryStore.lowStockAlerts}
           orderFeedbacks={store.orderFeedbacks}
           lensInventory={lensBridge.inventory}
+          missingLensOrders={lensBridge.missingOrders}
           settings={store.settings}
+          theme={theme}
           onNavigate={navigate}
           onAddCustomer={() => handleOpenAdd()}
           onAddRepair={handleOpenAddRepair}
+          onOpenQrDeliver={() => setQrDeliverOpen(true)}
+          onOpenQuickSearch={() => setQuickSearchOpen(true)}
+          onOpenShortcutsGuide={() => setShortcutsGuideOpen(true)}
+          onToggleTheme={(mode) => {
+            if (!mode || mode === 'toggle' || mode !== theme) {
+              onToggleTheme();
+            }
+          }}
+          onTriggerSync={async () => {
+            await store.manualSync();
+            showToast('تم تشغيل المزامنة الفورية');
+          }}
+          onSwitchBranch={(branchIdOrName) => {
+            const needle = branchIdOrName.trim().toLowerCase();
+            const match = inventoryStore.activeBranches.find(
+              (b) =>
+                b.id.toLowerCase() === needle ||
+                b.code.toLowerCase() === needle ||
+                b.name.toLowerCase().includes(needle) ||
+                (b.nameAr || '').toLowerCase().includes(needle),
+            );
+            if (!match) return false;
+            inventoryStore.setActiveBranchId(match.id);
+            showToast(`تم التبديل إلى فرع: ${match.nameAr || match.name}`);
+            return true;
+          }}
           onOpenCustomerProfile={(profileIdOrCustomerId) => {
             const cust = store.customers.find(
               (c) =>
@@ -2174,6 +2205,73 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
             if (targetPid) {
               setProfileModalState({ open: true, profileId: targetPid, tab: 'info' });
             }
+          }}
+          onUpdateCustomer={(customerId, payload) => {
+            const target = store.customers.find((c) => c.id === customerId);
+            if (!target) return null;
+            const nextFramePrice = payload.framePrice ?? target.framePrice ?? 0;
+            const nextLensPrice = payload.lensPrice ?? target.lensPrice ?? 0;
+            const nextTotal =
+              payload.total !== undefined
+                ? payload.total
+                : payload.framePrice !== undefined || payload.lensPrice !== undefined
+                  ? nextFramePrice + nextLensPrice
+                  : target.total;
+            const nextPaid = payload.paid ?? target.paid;
+            store.saveCustomer({
+              id: target.id,
+              name: payload.name || target.name,
+              phone: payload.phone ?? target.phone,
+              frame: payload.frame ?? target.frame,
+              lens: payload.lens ?? target.lens,
+              framePrice: nextFramePrice,
+              lensPrice: nextLensPrice,
+              total: nextTotal,
+              paid: nextTotal > 0 ? Math.min(nextPaid, nextTotal) : nextPaid,
+              photo: target.photo,
+              r: payload.r ?? target.r,
+              l: payload.l ?? target.l,
+              readingR: target.readingR ?? null,
+              readingL: target.readingL ?? null,
+              glassesItems: target.glassesItems,
+              customerProfileId: target.customerProfileId,
+              familyId: target.familyId,
+              familyRole: target.familyRole,
+              add: payload.add ?? target.add,
+              ipd: payload.ipd ?? target.ipd,
+              birthday: payload.birthday ?? target.birthday,
+              usageType: payload.usageType || target.usageType,
+              trackingPin: target.trackingPin,
+              pickupDate: payload.pickupDate ?? target.pickupDate,
+            });
+            playOkSound();
+            showToast(`تم تعديل بيانات العميل "${payload.name || target.name}"`);
+            return {
+              id: target.id,
+              label: `تعديل عميل: ${payload.name || target.name}`,
+              kind: 'update',
+            };
+          }}
+          onDeleteCustomer={async (customerId) => {
+            const target = store.customers.find((c) => c.id === customerId);
+            if (!target) return null;
+            try {
+              await lensBridge.restoreOrderLensDeductions(target.id, target.name, 'حذف عبر المساعد الذكي');
+            } catch {
+              // continue deleting even if lens restore is offline
+            }
+            store.deleteCustomer(target.id);
+            playOkSound();
+            showToast(`تم حذف طلب العميل "${target.name}"`);
+            return { id: target.id, label: `تم حذف: ${target.name}`, kind: 'update' };
+          }}
+          onRestoreCustomer={(customerId) => {
+            const target = store.customers.find((c) => c.id === customerId);
+            if (!target) return null;
+            store.restoreCustomerOrder(target.id);
+            playOkSound();
+            showToast(`تمت استعادة طلب العميل "${target.name}"`);
+            return { id: target.id, label: `استعادة: ${target.name}`, kind: 'customer' };
           }}
           onUpdateCustomerPhone={(customerId, phone) => {
             const target = store.customers.find((c) => c.id === customerId);
@@ -2250,6 +2348,192 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
               kind: 'inventory',
             };
           }}
+          onUpdateInventoryProduct={async (action) => {
+            const p = action.payload || {};
+            const needle = (p.name || p.frame || '').trim().toLowerCase();
+            const targetVariant = inventoryStore.activeVariants.find(
+              (v) =>
+                (p.variantId && v.id === p.variantId) ||
+                (action.recordId && v.id === action.recordId) ||
+                (needle && `${v.brand} ${v.modelName} ${v.sku} ${v.colorName}`.toLowerCase().includes(needle)),
+            );
+            const targetModel = inventoryStore.activeModels.find(
+              (m) =>
+                (p.modelId && m.id === p.modelId) ||
+                (action.recordId && m.id === action.recordId) ||
+                (targetVariant && m.id === targetVariant.modelId) ||
+                (needle && `${m.brand} ${m.name} ${m.sku}`.toLowerCase().includes(needle)),
+            );
+            if (!targetVariant && !targetModel) {
+              showToast('لم يتم العثور على المنتج في المخزون');
+              return null;
+            }
+            if (targetModel && (p.name || p.brand || p.sku || p.size || p.categoryId || p.notes)) {
+              await inventoryStore.updateModel({
+                id: targetModel.id,
+                sku: p.sku || targetModel.sku,
+                name: p.name || targetModel.name,
+                brand: p.brand ?? targetModel.brand,
+                categoryId: p.categoryId || targetModel.categoryId,
+                size: p.size ?? targetModel.size,
+                notes: p.notes ?? targetModel.notes,
+              });
+            }
+            if (
+              targetVariant &&
+              (p.colorName !== undefined || p.total !== undefined || p.lowStockThreshold !== undefined)
+            ) {
+              await inventoryStore.updateVariant({
+                variantId: targetVariant.id,
+                colorName: p.colorName || targetVariant.colorName,
+                price: p.total ?? targetVariant.price,
+                lowStockThreshold: p.lowStockThreshold ?? targetVariant.lowStockThreshold,
+              });
+            }
+            playOkSound();
+            const label = targetModel?.name || targetVariant?.modelName || 'منتج';
+            showToast(`تم تعديل "${label}" في المخزون`);
+            return { id: targetVariant?.id || targetModel?.id, label: `تعديل مخزون: ${label}`, kind: 'inventory' };
+          }}
+          onAdjustInventoryStock={async (action) => {
+            const p = action.payload || {};
+            const needle = (p.name || p.frame || '').trim().toLowerCase();
+            const targetVariant = inventoryStore.activeVariants.find(
+              (v) =>
+                (p.variantId && v.id === p.variantId) ||
+                (action.recordId && v.id === action.recordId) ||
+                (needle && `${v.brand} ${v.modelName} ${v.sku} ${v.colorName}`.toLowerCase().includes(needle)),
+            );
+            if (!targetVariant) {
+              showToast('لم يتم العثور على الصنف لتعديل كميته');
+              return null;
+            }
+            const branchObj = p.branchId || p.branchName
+              ? inventoryStore.activeBranches.find(
+                  (b) =>
+                    (p.branchId && b.id === p.branchId) ||
+                    (p.branchName &&
+                      (b.name.toLowerCase().includes(p.branchName.toLowerCase()) ||
+                        (b.nameAr || '').toLowerCase().includes(p.branchName.toLowerCase()))),
+                )
+              : undefined;
+            const operation: 'add' | 'deduct' | 'adjust' =
+              p.delta !== undefined ? (p.delta >= 0 ? 'add' : 'deduct') : 'adjust';
+            const quantity = p.delta !== undefined ? Math.abs(Math.trunc(p.delta)) : Math.max(0, Math.trunc(p.qty ?? 0));
+            const mov = await inventoryStore.adjustStock({
+              variantId: targetVariant.id,
+              operation,
+              quantity,
+              reason: p.notes || 'تعديل عبر المساعد الذكي',
+              branchId: branchObj?.id,
+              branchName: branchObj?.nameAr || branchObj?.name,
+            });
+            playOkSound();
+            showToast(`تم تحديث كمية "${targetVariant.modelName}" إلى ${mov.qtyAfter}`);
+            return {
+              id: targetVariant.id,
+              label: `${targetVariant.modelName}: ${mov.qtyAfter} قطعة`,
+              kind: 'inventory',
+            };
+          }}
+          onDeleteInventoryProduct={async (action) => {
+            const p = action.payload || {};
+            const needle = (p.name || p.frame || '').trim().toLowerCase();
+            if (p.deleteTarget === 'model' || p.modelId) {
+              const targetModel = inventoryStore.activeModels.find(
+                (m) =>
+                  (p.modelId && m.id === p.modelId) ||
+                  (action.recordId && m.id === action.recordId) ||
+                  (needle && `${m.brand} ${m.name} ${m.sku}`.toLowerCase().includes(needle)),
+              );
+              if (!targetModel) {
+                showToast('لم يتم العثور على الموديل للحذف');
+                return null;
+              }
+              await inventoryStore.softDeleteModel(targetModel.id);
+              playOkSound();
+              showToast(`تم حذف الموديل "${targetModel.name}"`);
+              return { id: targetModel.id, label: `حذف موديل: ${targetModel.name}`, kind: 'update' };
+            }
+            const targetVariant = inventoryStore.activeVariants.find(
+              (v) =>
+                (p.variantId && v.id === p.variantId) ||
+                (action.recordId && v.id === action.recordId) ||
+                (needle && `${v.brand} ${v.modelName} ${v.sku} ${v.colorName}`.toLowerCase().includes(needle)),
+            );
+            if (!targetVariant) {
+              showToast('لم يتم العثور على الصنف للحذف');
+              return null;
+            }
+            await inventoryStore.softDeleteVariant(targetVariant.id);
+            playOkSound();
+            showToast(`تم حذف "${targetVariant.modelName} (${targetVariant.colorName})"`);
+            return { id: targetVariant.id, label: `حذف صنف: ${targetVariant.modelName}`, kind: 'update' };
+          }}
+          onAddBranch={async (payload) => {
+            const name = (payload.branchName || payload.name || '').trim();
+            if (!name) return null;
+            const code = (
+              payload.branchCode ||
+              `BR-${Date.now().toString(36).toUpperCase().slice(-4)}`
+            ).trim();
+            const branch = await inventoryStore.addBranch({
+              code,
+              name,
+              nameAr: name,
+              phone: payload.phone,
+              address: payload.address,
+            });
+            playOkSound();
+            showToast(`تمت إضافة فرع "${branch.nameAr || branch.name}"`);
+            return { id: branch.id, label: `فرع: ${branch.nameAr || branch.name}`, kind: 'inventory' };
+          }}
+          onDeleteBranch={async (action) => {
+            const p = action.payload || {};
+            const needle = (p.branchName || p.name || '').trim().toLowerCase();
+            const branch = inventoryStore.activeBranches.find(
+              (b) =>
+                (p.branchId && b.id === p.branchId) ||
+                (action.recordId && b.id === action.recordId) ||
+                (needle &&
+                  (b.name.toLowerCase().includes(needle) ||
+                    (b.nameAr || '').toLowerCase().includes(needle))),
+            );
+            if (!branch) {
+              showToast('لم يتم العثور على الفرع للحذف');
+              return null;
+            }
+            await inventoryStore.softDeleteBranch(branch.id);
+            playOkSound();
+            showToast(`تم حذف فرع "${branch.nameAr || branch.name}"`);
+            return { id: branch.id, label: `حذف فرع: ${branch.nameAr || branch.name}`, kind: 'update' };
+          }}
+          onAddCategory={async (payload) => {
+            const name = (payload.categoryName || payload.name || '').trim();
+            if (!name) return null;
+            const cat = await inventoryStore.addCategory(name, name);
+            playOkSound();
+            showToast(`تمت إضافة التصنيف "${cat.nameAr || cat.name}"`);
+            return { id: cat.id, label: `تصنيف: ${cat.nameAr || cat.name}`, kind: 'inventory' };
+          }}
+          onAdjustLensStock={async (payload) => {
+            const res = await lensBridge.adjustLensCellStock({
+              sheetId: payload.sheetId,
+              sheetName: payload.sheetName,
+              sph: payload.sph || '0.00',
+              cyl: payload.cyl || '0.00',
+              delta: payload.delta,
+              qty: payload.qty,
+              reason: payload.notes,
+            });
+            playOkSound();
+            showToast(`تم تعديل ${res.sheetName} (${res.cellKey}) إلى ${res.qtyAfter}`);
+            return {
+              id: res.cellKey,
+              label: `${res.sheetName} (${res.cellKey}): ${res.qtyAfter}`,
+              kind: 'inventory',
+            };
+          }}
           onCreateCustomer={(payload: AssistantActionPayload) => {
             const name = (payload.name || '').trim();
             if (!name) return null;
@@ -2304,6 +2588,43 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
             showToast(`تم تسجيل تصليح "${record.name}" بنجاح`);
             return { id: record.id, label: `تصليح: ${record.name}`, kind: 'repair' };
           }}
+          onUpdateRepair={(repairId, payload) => {
+            const target = store.repairs.find((r) => r.id === repairId);
+            if (!target) return null;
+            const nextCost = payload.total ?? target.cost;
+            const nextPaid = payload.paid ?? target.paid;
+            store.saveRepair({
+              id: target.id,
+              name: payload.name || target.name,
+              phone: payload.phone ?? target.phone,
+              glassesType: payload.glassesType ?? payload.frame ?? target.glassesType,
+              weldingType: payload.weldingType ?? target.weldingType,
+              representativeName: payload.representativeName ?? target.representativeName,
+              cost: nextCost,
+              paid: nextCost > 0 ? Math.min(nextPaid, nextCost) : nextPaid,
+              notes: payload.notes ?? target.notes,
+              pickupDate: payload.pickupDate ?? target.pickupDate,
+            });
+            playOkSound();
+            showToast(`تم تعديل تصليح "${payload.name || target.name}"`);
+            return { id: target.id, label: `تعديل تصليح: ${payload.name || target.name}`, kind: 'update' };
+          }}
+          onDeleteRepair={(repairId) => {
+            const target = store.repairs.find((r) => r.id === repairId);
+            if (!target) return null;
+            store.deleteRepair(target.id);
+            playOkSound();
+            showToast(`تم حذف تصليح "${target.name}"`);
+            return { id: target.id, label: `حذف تصليح: ${target.name}`, kind: 'update' };
+          }}
+          onRestoreRepair={(repairId) => {
+            const target = store.repairs.find((r) => r.id === repairId);
+            if (!target) return null;
+            store.restoreRepairOrder(target.id);
+            playOkSound();
+            showToast(`تمت استعادة تصليح "${target.name}"`);
+            return { id: target.id, label: `استعادة تصليح: ${target.name}`, kind: 'repair' };
+          }}
           onAddPriceItem={(payload: AssistantActionPayload) => {
             const name = (payload.name || '').trim();
             if (!name) return null;
@@ -2317,6 +2638,45 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
             playOkSound();
             showToast(`تمت إضافة "${item.name}" إلى قائمة الأسعار`);
             return { id: item.id, label: `سعر: ${item.name}`, kind: 'price' };
+          }}
+          onUpdatePriceItem={(priceId, payload) => {
+            const target = store.priceItems.find((p) => p.id === priceId);
+            if (!target) return null;
+            const nextPrice = payload.total ?? payload.framePrice ?? payload.lensPrice ?? target.price;
+            const { item } = store.savePriceItem({
+              id: target.id,
+              name: payload.name || target.name,
+              category: payload.category || target.category,
+              price: nextPrice,
+              notes: payload.notes ?? target.notes,
+              photo: target.photo,
+            });
+            playOkSound();
+            showToast(`تم تعديل سعر "${item.name}" إلى ${item.price} ج.م`);
+            return { id: item.id, label: `تعديل سعر: ${item.name}`, kind: 'price' };
+          }}
+          onDeletePriceItem={(priceId) => {
+            const target = store.priceItems.find((p) => p.id === priceId);
+            if (!target) return null;
+            store.deletePriceItem(target.id);
+            playOkSound();
+            showToast(`تم حذف "${target.name}" من قائمة الأسعار`);
+            return { id: target.id, label: `حذف سعر: ${target.name}`, kind: 'update' };
+          }}
+          onUpdateSettings={async (payload) => {
+            const patch: Parameters<typeof store.updateSettings>[0] = {};
+            if (payload.shopName) patch.shopName = payload.shopName;
+            if (payload.publicBaseUrl) patch.publicBaseUrl = payload.publicBaseUrl;
+            if (typeof payload.autoWhatsApp === 'boolean') patch.autoWhatsApp = payload.autoWhatsApp;
+            if (payload.uiLanguage) patch.uiLanguage = payload.uiLanguage;
+            if (Object.keys(patch).length === 0) {
+              showToast('لا توجد إعدادات قابلة للتعديل في هذا الطلب');
+              return null;
+            }
+            await store.updateSettings(patch);
+            playOkSound();
+            showToast('تم تحديث إعدادات البرنامج بنجاح');
+            return { id: 'settings', label: 'تم تحديث الإعدادات', kind: 'update' };
           }}
           onOpenOrder={(customerId) => setOrderModalCustomerId(customerId)}
           onOpenInvoice={({ customerId, repairId }) => {

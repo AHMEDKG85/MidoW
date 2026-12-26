@@ -1,10 +1,12 @@
-import type { InvMovement, InvVariant } from '../inventory/types';
+import type { InvBranch, InvCategory, InvMovement, InvVariant } from '../inventory/types';
 import type {
   CustomerRecord,
   LensInventorySnapshot,
   NavPage,
+  PriceItem,
   RepairRecord,
 } from '../types/optics';
+import type { LensMissingOrder } from './lensOrders';
 import { calculateRemaining, getOrderStageLabel } from './optics';
 import { buildBusinessIntelligence, searchLensInventoryCells } from './midoAiBi';
 import {
@@ -83,12 +85,119 @@ export function buildConfirmationSummary(
     if (p.phone) {
       lines.push({ label: lang === 'en' ? 'New Phone' : 'الهاتف الجديد', value: p.phone });
     }
+  } else if (action.type === 'update_customer') {
+    lines.push({
+      label: lang === 'en' ? 'Customer' : 'العميل',
+      value: matchedCustomer?.name || p.name || action.recordId,
+    });
+    if (p.phone) lines.push({ label: lang === 'en' ? 'Phone' : 'الهاتف', value: p.phone });
+    if (p.frame) lines.push({ label: lang === 'en' ? 'Frame' : 'الإطار', value: p.frame });
+    if (p.lens) lines.push({ label: lang === 'en' ? 'Lens' : 'العدسة', value: p.lens });
+    if (p.total !== undefined) lines.push({ label: lang === 'en' ? 'Total' : 'الإجمالي', value: `${p.total} ج.م` });
+    if (p.paid !== undefined) lines.push({ label: lang === 'en' ? 'Paid' : 'المدفوع', value: `${p.paid} ج.م` });
+    if (p.pickupDate) lines.push({ label: lang === 'en' ? 'Pickup Date' : 'موعد التسليم', value: p.pickupDate });
+    if (p.birthday) lines.push({ label: lang === 'en' ? 'Birthday' : 'تاريخ الميلاد', value: p.birthday });
+  } else if (action.type === 'delete_customer') {
+    lines.push({
+      label: lang === 'en' ? 'Delete Customer Order' : 'حذف طلب/فاتورة العميل',
+      value: matchedCustomer?.name || p.name || action.recordId,
+    });
+    if (matchedCustomer) {
+      lines.push({
+        label: lang === 'en' ? 'Invoice Total' : 'إجمالي الفاتورة',
+        value: `${matchedCustomer.total} ج.م`,
+      });
+    }
+    lines.push({
+      label: lang === 'en' ? 'Warning' : 'تنبيه',
+      value: lang === 'en' ? 'This permanently deletes the order.' : 'سيتم حذف الطلب واستعادة أي عدسات مخصومة.',
+    });
+  } else if (action.type === 'restore_customer_order') {
+    lines.push({
+      label: lang === 'en' ? 'Restore Order' : 'استعادة الطلب من الأرشيف',
+      value: matchedCustomer?.name || p.name || action.recordId,
+    });
   } else if (action.type === 'create_inventory_product') {
     if (p.name || p.frame) lines.push({ label: lang === 'en' ? 'Model' : 'الموديل', value: p.name || p.frame || '' });
     if (p.brand) lines.push({ label: lang === 'en' ? 'Brand' : 'الماركة', value: p.brand });
     if (p.colorName) lines.push({ label: lang === 'en' ? 'Color' : 'اللون', value: p.colorName });
     if (p.qty !== undefined) lines.push({ label: lang === 'en' ? 'Quantity' : 'الكمية', value: String(p.qty) });
     if (p.total !== undefined) lines.push({ label: lang === 'en' ? 'Price' : 'السعر', value: `${p.total} ج.م` });
+  } else if (action.type === 'update_inventory_product') {
+    lines.push({
+      label: lang === 'en' ? 'Product' : 'المنتج',
+      value: p.name || p.frame || p.modelId || p.variantId || action.recordId,
+    });
+    if (p.brand) lines.push({ label: lang === 'en' ? 'Brand' : 'الماركة', value: p.brand });
+    if (p.colorName) lines.push({ label: lang === 'en' ? 'Color' : 'اللون', value: p.colorName });
+    if (p.total !== undefined) lines.push({ label: lang === 'en' ? 'Price' : 'السعر', value: `${p.total} ج.م` });
+    if (p.lowStockThreshold !== undefined) {
+      lines.push({ label: lang === 'en' ? 'Low Stock Threshold' : 'حد التنبيه', value: String(p.lowStockThreshold) });
+    }
+  } else if (action.type === 'adjust_inventory_stock') {
+    lines.push({
+      label: lang === 'en' ? 'Frame / Variant' : 'الموديل / اللون',
+      value: p.name || p.frame || p.variantId || action.recordId,
+    });
+    if (p.delta !== undefined) {
+      lines.push({
+        label: lang === 'en' ? 'Change' : 'التعديل',
+        value: `${p.delta > 0 ? `+${p.delta}` : p.delta} ${lang === 'en' ? 'pcs' : 'قطعة'}`,
+      });
+    } else if (p.qty !== undefined) {
+      lines.push({
+        label: lang === 'en' ? 'Set Qty To' : 'تعيين الكمية إلى',
+        value: `${p.qty} ${lang === 'en' ? 'pcs' : 'قطعة'}`,
+      });
+    }
+    if (p.branchName) lines.push({ label: lang === 'en' ? 'Branch' : 'الفرع', value: p.branchName });
+    if (p.notes) lines.push({ label: lang === 'en' ? 'Reason' : 'السبب', value: p.notes });
+  } else if (action.type === 'delete_inventory_product') {
+    lines.push({
+      label: lang === 'en' ? 'Delete from Inventory' : 'حذف من مخزن الشمبرات',
+      value: p.name || p.frame || p.variantId || p.modelId || action.recordId,
+    });
+    lines.push({
+      label: lang === 'en' ? 'Scope' : 'النطاق',
+      value:
+        p.deleteTarget === 'model'
+          ? lang === 'en'
+            ? 'Entire model'
+            : 'الموديل بالكامل'
+          : lang === 'en'
+            ? 'Selected color/variant'
+            : 'اللون / الصنف المحدد',
+    });
+  } else if (action.type === 'add_inventory_branch') {
+    lines.push({ label: lang === 'en' ? 'New Branch' : 'الفرع الجديد', value: p.branchName || p.name || '' });
+    if (p.branchCode) lines.push({ label: lang === 'en' ? 'Code' : 'الكود', value: p.branchCode });
+    if (p.phone) lines.push({ label: lang === 'en' ? 'Phone' : 'الهاتف', value: p.phone });
+  } else if (action.type === 'delete_inventory_branch') {
+    lines.push({
+      label: lang === 'en' ? 'Delete Branch' : 'حذف الفرع',
+      value: p.branchName || p.branchId || action.recordId,
+    });
+  } else if (action.type === 'add_inventory_category') {
+    lines.push({ label: lang === 'en' ? 'New Category' : 'التصنيف الجديد', value: p.categoryName || p.name || '' });
+  } else if (action.type === 'adjust_lens_stock') {
+    if (p.sheetName || p.sheetId) {
+      lines.push({ label: lang === 'en' ? 'Lens Sheet' : 'نوع العدسة', value: p.sheetName || p.sheetId || '' });
+    }
+    lines.push({
+      label: lang === 'en' ? 'Power (SPH / CYL)' : 'المقاس (SPH / CYL)',
+      value: `${p.sph || '0.00'} / ${p.cyl || '0.00'}`,
+    });
+    if (p.delta !== undefined) {
+      lines.push({
+        label: lang === 'en' ? 'Change' : 'التعديل',
+        value: `${p.delta > 0 ? `+${p.delta}` : p.delta} ${lang === 'en' ? 'pcs' : 'عدسة'}`,
+      });
+    } else if (p.qty !== undefined) {
+      lines.push({
+        label: lang === 'en' ? 'Set Qty To' : 'تعيين الرصيد إلى',
+        value: `${p.qty} ${lang === 'en' ? 'pcs' : 'عدسة'}`,
+      });
+    }
   } else if (action.type === 'deliver_customer' || action.type === 'advance_stage') {
     lines.push({
       label: lang === 'en' ? 'Customer / Invoice' : 'العميل / الفاتورة',
@@ -110,7 +219,7 @@ export function buildConfirmationSummary(
             : 'تأكيد تسليم النظارة للعميل'
           : `${lang === 'en' ? 'Move to stage' : 'تحديث المرحلة إلى'}: ${getOrderStageLabel(action.nextStage)}`,
     });
-  } else if (action.type === 'create_repair') {
+  } else if (action.type === 'create_repair' || action.type === 'update_repair') {
     if (p.name) lines.push({ label: lang === 'en' ? 'Customer' : 'العميل', value: p.name });
     if (p.glassesType || p.weldingType) {
       lines.push({
@@ -120,9 +229,43 @@ export function buildConfirmationSummary(
     }
     if (p.total !== undefined) lines.push({ label: lang === 'en' ? 'Cost' : 'التكلفة', value: `${p.total} ج.م` });
     if (p.paid !== undefined) lines.push({ label: lang === 'en' ? 'Paid' : 'المدفوع', value: `${p.paid} ج.م` });
-  } else if (action.type === 'add_price_item') {
+    if (p.pickupDate) lines.push({ label: lang === 'en' ? 'Pickup Date' : 'موعد التسليم', value: p.pickupDate });
+  } else if (action.type === 'delete_repair') {
+    lines.push({
+      label: lang === 'en' ? 'Delete Repair' : 'حذف التصليح',
+      value: p.name || action.recordId,
+    });
+  } else if (action.type === 'restore_repair_order') {
+    lines.push({
+      label: lang === 'en' ? 'Restore Repair' : 'استعادة التصليح من الأرشيف',
+      value: p.name || action.recordId,
+    });
+  } else if (action.type === 'add_price_item' || action.type === 'update_price_item') {
     if (p.name) lines.push({ label: lang === 'en' ? 'Item' : 'الصنف', value: p.name });
     if (p.total !== undefined) lines.push({ label: lang === 'en' ? 'Price' : 'السعر', value: `${p.total} ج.م` });
+    if (p.category) lines.push({ label: lang === 'en' ? 'Category' : 'الفئة', value: p.category });
+  } else if (action.type === 'delete_price_item') {
+    lines.push({
+      label: lang === 'en' ? 'Delete Price Item' : 'حذف صنف من قائمة الأسعار',
+      value: p.name || action.recordId,
+    });
+  } else if (action.type === 'update_settings') {
+    if (p.shopName) lines.push({ label: lang === 'en' ? 'Shop Name' : 'اسم المحل', value: p.shopName });
+    if (p.phone) lines.push({ label: lang === 'en' ? 'Phone' : 'الهاتف', value: p.phone });
+    if (p.address) lines.push({ label: lang === 'en' ? 'Address' : 'العنوان', value: p.address });
+    if (p.publicBaseUrl) lines.push({ label: lang === 'en' ? 'Tracking URL' : 'رابط التتبع', value: p.publicBaseUrl });
+    if (p.uiLanguage) {
+      lines.push({
+        label: lang === 'en' ? 'Language' : 'اللغة',
+        value: p.uiLanguage === 'en' ? 'English' : 'العربية',
+      });
+    }
+    if (typeof p.autoWhatsApp === 'boolean') {
+      lines.push({
+        label: lang === 'en' ? 'Auto WhatsApp' : 'واتساب تلقائي',
+        value: p.autoWhatsApp ? (lang === 'en' ? 'Enabled' : 'مفعّل') : lang === 'en' ? 'Disabled' : 'معطّل',
+      });
+    }
   } else {
     lines.push({ label: lang === 'en' ? 'Action' : 'الإجراء', value: action.label });
     if (action.recordId) lines.push({ label: 'ID', value: action.recordId });
@@ -146,9 +289,13 @@ export interface MidoReadToolInput {
   polarity?: 'plus' | 'minus' | 'mix' | 'any';
   customers: CustomerRecord[];
   repairs: RepairRecord[];
+  priceItems?: PriceItem[];
   variants: InvVariant[];
+  branches?: InvBranch[];
+  categories?: InvCategory[];
   movements?: InvMovement[];
   lensInventory?: LensInventorySnapshot | null;
+  missingLensOrders?: LensMissingOrder[];
 }
 
 export function executeMidoReadTool(input: MidoReadToolInput): {
@@ -462,6 +609,99 @@ export function executeMidoReadTool(input: MidoReadToolInput): {
     };
   }
 
+  if (op === 'search_repairs') {
+    const matches = input.repairs
+      .filter((r) => {
+        if (!q) return true;
+        const hay = `${r.name} ${r.phone || ''} ${r.glassesType || ''} ${r.weldingType || ''} ${r.notes || ''}`.toLowerCase();
+        return hay.includes(q);
+      })
+      .slice(0, 12);
+    if (matches.length === 0) {
+      return {
+        ok: true,
+        summaryText: q ? `لم يتم العثور على تصليحات مطابقة لـ "${input.query}".` : 'لا توجد تصليحات مسجلة حالياً.',
+        data: { count: 0, repairs: [] },
+      };
+    }
+    const text = matches
+      .map(
+        (r) =>
+          `• [id:${r.id}] ${r.name} | ${[r.glassesType, r.weldingType].filter(Boolean).join(' / ') || 'تصليح'} | ${r.delivered ? 'تم التسليم' : 'نشط'} | التكلفة ${r.cost} / الباقي ${calculateRemaining(r.cost, r.paid)} ج.م`,
+      )
+      .join('\n');
+    return {
+      ok: true,
+      matchedRecordId: matches[0].id,
+      summaryText: `نتائج التصليحات (${matches.length}):\n${text}`,
+      data: { count: matches.length, repairs: matches },
+    };
+  }
+
+  if (op === 'search_prices') {
+    const items = input.priceItems ?? [];
+    const matches = items
+      .filter((item) => {
+        if (!q) return true;
+        return `${item.name} ${item.category} ${item.notes || ''}`.toLowerCase().includes(q);
+      })
+      .slice(0, 15);
+    if (matches.length === 0) {
+      return {
+        ok: true,
+        summaryText: q ? `لم يتم العثور على أصناف أسعار مطابقة لـ "${input.query}".` : 'قائمة الأسعار فارغة حالياً.',
+        data: { count: 0, items: [] },
+      };
+    }
+    const lines = matches
+      .map((item) => `• [id:${item.id}] ${item.name} (${item.category}) — ${item.price} ج.م${item.notes ? ` | ${item.notes}` : ''}`)
+      .join('\n');
+    return {
+      ok: true,
+      matchedRecordId: matches[0].id,
+      summaryText: `نتائج قائمة الأسعار (${matches.length}):\n${lines}`,
+      data: { count: matches.length, items: matches },
+    };
+  }
+
+  if (op === 'list_branches') {
+    const activeBranches = (input.branches ?? []).filter((b) => b.status === 'active');
+    const activeCats = (input.categories ?? []).filter((c) => c.status === 'active');
+    const branchText = activeBranches.length
+      ? activeBranches.map((b) => `• [id:${b.id}] ${b.nameAr || b.name} (${b.code})`).join('\n')
+      : 'لا توجد فروع مسجلة.';
+    const catText = activeCats.length
+      ? activeCats.map((c) => `• ${c.nameAr || c.name}`).join('\n')
+      : '';
+    return {
+      ok: true,
+      summaryText: [`الفروع (${activeBranches.length}):`, branchText, catText ? `\nالتصنيفات (${activeCats.length}):\n${catText}` : '']
+        .filter(Boolean)
+        .join('\n'),
+      data: { branchesCount: activeBranches.length, categoriesCount: activeCats.length },
+    };
+  }
+
+  if (op === 'get_missing_lenses') {
+    const pending = (input.missingLensOrders ?? []).filter((o) => o.status === 'pending');
+    if (pending.length === 0) {
+      return {
+        ok: true,
+        summaryText: 'لا توجد نواقص عدسات مطلوبة من الموردين حالياً.',
+        data: { count: 0, orders: [] },
+      };
+    }
+    const lines = pending
+      .slice(0, 15)
+      .map((o) => `• ${o.customerName} | عين ${o.eye} | ${o.lensType || '-'} | SPH ${o.sph} / CYL ${o.cyl} | ناقص: ${o.qty}`)
+      .join('\n');
+    return {
+      ok: true,
+      summaryText: `طلبات العدسات الناقصة (${pending.length}):\n${lines}`,
+      data: { count: pending.length },
+    };
+  }
+
   return { ok: false, summaryText: `الأداة "${op}" غير معروفة.` };
 }
 
@@ -469,7 +709,8 @@ export interface InstantLocalCommandMatch {
   reply: string;
   action: AssistantSuggestedAction;
   directNavigatePage?: NavPage;
-  openModal?: 'add_customer' | 'add_repair';
+  openModal?: 'add_customer' | 'add_repair' | 'qr_deliver' | 'quick_search' | 'shortcuts_guide';
+  systemAction?: 'toggle_theme' | 'trigger_cloud_sync';
   readResult?: {
     matchedRecordId?: string;
     summaryText: string;
@@ -481,9 +722,13 @@ export function tryInstantLocalAssistantCommand(
   data: {
     customers: CustomerRecord[];
     repairs: RepairRecord[];
+    priceItems?: PriceItem[];
     variants: InvVariant[];
+    branches?: InvBranch[];
+    categories?: InvCategory[];
     movements?: InvMovement[];
     lensInventory?: LensInventorySnapshot | null;
+    missingLensOrders?: LensMissingOrder[];
   },
 ): InstantLocalCommandMatch | null {
   const clean = rawText.trim();
@@ -529,6 +774,102 @@ export function tryInstantLocalAssistantCommand(
         type: 'open_add_repair',
         autoExecute: true,
         label: 'إضافة تصليح جديد',
+        recordId: '',
+        targetPage: '',
+        nextStage: 0,
+      },
+    };
+  }
+
+  if (
+    /^(?:افتح|اعرض|شغل|شغّل)\s+(?:التسليم\s+السريع|ماسح\s+qr|سكانر\s+qr|الباركود\s+لتسليم)$/i.test(normalized) ||
+    /^(?:open\s+qr\s+deliver|qr\s+scanner)$/i.test(lower)
+  ) {
+    return {
+      reply: 'تم فتح نافذة التسليم السريع بالـ QR.',
+      openModal: 'qr_deliver',
+      action: {
+        type: 'open_qr_deliver',
+        autoExecute: true,
+        label: 'فتح التسليم بالـ QR',
+        recordId: '',
+        targetPage: '',
+        nextStage: 0,
+      },
+    };
+  }
+
+  if (
+    /^(?:افتح\s+)?البحث\s+السريع$/.test(normalized) ||
+    /^(?:open\s+)?quick\s+search$/i.test(lower)
+  ) {
+    return {
+      reply: 'تم فتح البحث السريع.',
+      openModal: 'quick_search',
+      action: {
+        type: 'open_quick_search',
+        autoExecute: true,
+        label: 'فتح البحث السريع',
+        recordId: '',
+        targetPage: '',
+        nextStage: 0,
+      },
+    };
+  }
+
+  if (
+    /^(?:افتح|اعرض|وريني)?\s*(?:الاختصارات|اختصارات\s+لوحة\s+المفاتيح|دليل\s+الاختصارات)$/.test(normalized) ||
+    /^(?:open\s+|show\s+)?(?:keyboard\s+)?shortcuts$/i.test(lower)
+  ) {
+    return {
+      reply: 'تم فتح دليل اختصارات البرنامج.',
+      openModal: 'shortcuts_guide',
+      action: {
+        type: 'open_shortcuts_guide',
+        autoExecute: true,
+        label: 'دليل الاختصارات',
+        recordId: '',
+        targetPage: '',
+        nextStage: 0,
+      },
+    };
+  }
+
+  if (
+    /^(?:غيّر|غير|بدّل|بدل|فعل|فعّل|شغل|شغّل)\s+(?:الوضع\s+الليلي|الوضع\s+الفاتح|الوضع\s+المظلم|الوضع|الثيم|الدارك\s+مود)$/.test(normalized) ||
+    /^(?:toggle|switch)\s+theme$/i.test(lower)
+  ) {
+    const requestedTheme: 'light' | 'dark' | 'toggle' = /ليلي|مظلم|دارك|dark/i.test(normalized)
+      ? 'dark'
+      : /فاتح|نهاري|light/i.test(normalized)
+        ? 'light'
+        : 'toggle';
+    return {
+      reply: 'تم تغيير مظهر البرنامج.',
+      systemAction: 'toggle_theme',
+      action: {
+        type: 'toggle_theme',
+        autoExecute: true,
+        label: 'تبديل المظهر',
+        recordId: '',
+        targetPage: '',
+        nextStage: 0,
+        payload: { theme: requestedTheme },
+      },
+    };
+  }
+
+  if (
+    /^(?:اعمل\s+|ابدأ\s+|نفذ\s+)?(?:مزامنة|تحديث\s+السحابة|مزامنة\s+فورية|زامن)$/.test(normalized) ||
+    /^(?:sync\s+now|trigger\s+sync|cloud\s+sync)$/i.test(lower)
+  ) {
+    return {
+      reply: 'جارٍ تشغيل المزامنة الفورية مع السحابة.',
+      systemAction: 'trigger_cloud_sync',
+      action: {
+        type: 'trigger_cloud_sync',
+        autoExecute: true,
+        label: 'مزامنة فورية',
         recordId: '',
         targetPage: '',
         nextStage: 0,
@@ -633,6 +974,20 @@ export function tryInstantLocalAssistantCommand(
       op: 'get_monthly_sales_summary',
       label: 'ملخص مبيعات الشهر',
     },
+    {
+      test:
+        /^(?:طلبات\s+العدسات\s+الناقصة|العدسات\s+المطلوبة|نواقص\s+الموردين)$/.test(normalized) ||
+        /^(?:missing\s+lenses(?:\s+orders)?)$/.test(lower),
+      op: 'get_missing_lenses',
+      label: 'العدسات الناقصة المطلوبة',
+    },
+    {
+      test:
+        /^(?:الفروع|عرض\s+الفروع|قائمة\s+الفروع)$/.test(normalized) ||
+        /^(?:list\s+branches|branches)$/i.test(lower),
+      op: 'list_branches',
+      label: 'قائمة الفروع والتصنيفات',
+    },
   ];
 
   // Zero-latency local repair status queries
@@ -709,9 +1064,13 @@ export function tryInstantLocalAssistantCommand(
         operation: candidate.op,
         customers: data.customers,
         repairs: data.repairs,
+        priceItems: data.priceItems,
         variants: data.variants,
+        branches: data.branches,
+        categories: data.categories,
         movements: data.movements,
         lensInventory: data.lensInventory,
+        missingLensOrders: data.missingLensOrders,
       });
       return {
         reply: res.summaryText,

@@ -824,6 +824,115 @@ export function useLensInventory(shopUser: User | null = null) {
     [commitOrdersState]
   );
 
+  const adjustLensCellStock = useCallback(
+    async (params: {
+      sheetId?: string;
+      sheetName?: string;
+      sph: string;
+      cyl?: string;
+      delta?: number;
+      qty?: number;
+      reason?: string;
+    }): Promise<{ sheetName: string; cellKey: string; qtyBefore: number; qtyAfter: number; delta: number }> =>
+      runSerialized(async () => {
+        const currentInv = inventoryRef.current;
+        if (!currentInv || !currentInv.sheets || Object.keys(currentInv.sheets).length === 0) {
+          throw new Error('مخزن العدسات غير محمل حالياً.');
+        }
+
+        const needleId = (params.sheetId || '').trim();
+        const needleName = (params.sheetName || '').trim().toLowerCase();
+        const targetSheet =
+          (needleId && currentInv.sheets[needleId]) ||
+          (needleName
+            ? Object.values(currentInv.sheets).find((s) =>
+                s.name.toLowerCase().includes(needleName),
+              )
+            : undefined) ||
+          currentInv.sheets[currentInv.sheetOrder[0]];
+
+        if (!targetSheet) {
+          throw new Error('لم يتم العثور على صفحة العدسات المطلوبة.');
+        }
+
+        const normalizeDiopter = (raw: string | undefined): string => {
+          const clean = String(raw ?? '0').trim().replace(',', '.');
+          const num = Number.parseFloat(clean);
+          if (!Number.isFinite(num)) return '0.00';
+          const rounded = Math.round(num * 4) / 4;
+          if (Math.abs(rounded) < 0.001) return '0.00';
+          return `${rounded > 0 ? '+' : ''}${rounded.toFixed(2)}`;
+        };
+
+        const normSph = normalizeDiopter(params.sph);
+        const normCyl = normalizeDiopter(params.cyl || '0');
+        const cellKey = `${normSph}|${normCyl}`;
+        const existingKey =
+          Object.keys(targetSheet.q || {}).find((k) => {
+            const [sPart, cPart] = k.split('|');
+            return normalizeDiopter(sPart) === normSph && normalizeDiopter(cPart) === normCyl;
+          }) || cellKey;
+
+        const qtyBefore = Math.max(0, Math.floor(Number(targetSheet.q?.[existingKey]) || 0));
+        const rawDelta =
+          params.delta !== undefined
+            ? Math.trunc(params.delta)
+            : params.qty !== undefined
+              ? Math.max(0, Math.trunc(params.qty)) - qtyBefore
+              : 0;
+        const qtyAfter = Math.max(0, qtyBefore + rawDelta);
+        const effectiveDelta = qtyAfter - qtyBefore;
+
+        if (effectiveDelta !== 0) {
+          const deltas = [
+            {
+              sheetId: targetSheet.id,
+              sheetName: targetSheet.name,
+              cellKey: existingKey,
+              delta: effectiveDelta,
+            },
+          ];
+          const nowMs = Date.now();
+          const activeLensUser = lensUserRef.current;
+          if (
+            currentInv.source === 'cloud' &&
+            isAuthorizedAdminUser(activeLensUser) &&
+            !isFirestoreQuotaCooldownActive()
+          ) {
+            try {
+              await commitLensCellDeltasTx(SHARED_LENS_INVENTORY_ID, deltas);
+            } catch (err) {
+              if (isFirestoreQuotaError(err)) {
+                markFirestoreQuotaExceeded();
+                setSyncError('تم تعديل رصيد العدسات محلياً لأن الحصة اليومية للسحابة ممتلئة مؤقتاً.');
+              } else if (isFirestoreUnavailableError(err)) {
+                setSyncError('تم تعديل رصيد العدسات محلياً لأن الاتصال بالسحابة متوقف مؤقتاً.');
+              } else {
+                throw err;
+              }
+            }
+          }
+          let updatedInv = applyLensCellDeltasToSnapshot(currentInv, deltas, nowMs);
+          const syncedTs = syncDeltasToLensAppStorage(deltas, updatedInv, nowMs);
+          if (syncedTs !== updatedInv.updatedAt) {
+            updatedInv = { ...updatedInv, updatedAt: syncedTs };
+          }
+          inventoryRef.current = updatedInv;
+          setInventory(updatedInv);
+          writeCachedInventory(updatedInv);
+        }
+
+        return {
+          sheetName: targetSheet.name,
+          cellKey: existingKey,
+          qtyBefore,
+          qtyAfter,
+          delta: effectiveDelta,
+        };
+      }),
+    [runSerialized]
+  );
+
   const summary = summarizeLensInventory(inventory);
   const pendingMissingOrdersCount = ordersState.missingOrders.filter(
     (o) => o.status === 'pending'
@@ -848,6 +957,7 @@ export function useLensInventory(shopUser: User | null = null) {
     validateOrderLensAvailability,
     syncOrderLensDeductions,
     restoreOrderLensDeductions,
+    adjustLensCellStock,
     updateMissingOrderStatus,
     removeMissingOrder,
     dismissError: () => {

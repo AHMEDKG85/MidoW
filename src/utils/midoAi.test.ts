@@ -614,5 +614,143 @@ test('midoAiTools: يجيب على بحث العميل والمخزون والع
   assert.match(activeRepairs.reply, /كريم علي/);
 });
 
+test('midoAiTools: full-app permissions enforce confirmation gate, read tools, reviews route, and instant commands', () => {
+  const newMutations = [
+    'update_customer',
+    'delete_customer',
+    'restore_customer_order',
+    'update_inventory_product',
+    'adjust_inventory_stock',
+    'delete_inventory_product',
+    'add_inventory_branch',
+    'delete_inventory_branch',
+    'add_inventory_category',
+    'adjust_lens_stock',
+    'update_repair',
+    'delete_repair',
+    'restore_repair_order',
+    'update_price_item',
+    'delete_price_item',
+    'update_settings',
+  ] as const;
+
+  for (const type of newMutations) {
+    assert.equal(
+      isConfirmationRequiredAction({
+        type,
+        autoExecute: false,
+        label: type,
+        recordId: 'r1',
+        targetPage: '',
+        nextStage: 0,
+      }),
+      true,
+      `Mutation ${type} must require confirmation`,
+    );
+  }
+
+  assert.equal(resolveRegisteredRoute('lens-inventory'), 'lens-inventory');
+  assert.equal(resolveRegisteredRoute('الإعدادات'), 'settings');
+
+  const delCust = buildConfirmationSummary(
+    {
+      type: 'delete_customer',
+      autoExecute: false,
+      requiresConfirmation: true,
+      label: 'حذف فاتورة أحمد',
+      recordId: 'cust_1',
+      targetPage: '',
+      nextStage: 0,
+    },
+    SAMPLE_CUSTOMERS,
+    'ar',
+  );
+  assert.ok(delCust.summaryLines.some((l) => l.value.includes('أحمد')));
+
+  const lensAdj = buildConfirmationSummary(
+    {
+      type: 'adjust_lens_stock',
+      autoExecute: false,
+      requiresConfirmation: true,
+      label: 'تعديل رصيد عدسة',
+      recordId: '',
+      targetPage: '',
+      nextStage: 0,
+      payload: { sheetName: 'B.N.', sph: '-1.25', cyl: '-0.50', delta: 4 },
+    },
+    SAMPLE_CUSTOMERS,
+    'ar',
+  );
+  assert.ok(lensAdj.summaryLines.some((l) => l.value.includes('-1.25')));
+  assert.ok(lensAdj.summaryLines.some((l) => l.value.includes('+4')));
+
+  const repairRes = executeMidoReadTool({
+    operation: 'search_repairs',
+    query: 'كريم',
+    customers: SAMPLE_CUSTOMERS,
+    repairs: SAMPLE_REPAIRS,
+    variants: SAMPLE_VARIANTS,
+  });
+  assert.equal(repairRes.ok, true);
+  assert.match(repairRes.summaryText, /كريم علي/);
+
+  const priceRes = executeMidoReadTool({
+    operation: 'search_prices',
+    query: 'بلوكت',
+    customers: SAMPLE_CUSTOMERS,
+    repairs: SAMPLE_REPAIRS,
+    priceItems: [
+      { id: 'p1', name: 'عدسة بلوكت', category: 'lens', price: 450, notes: 'أصلي', createdAtMs: 1, updatedAtMs: 1 },
+    ],
+    variants: SAMPLE_VARIANTS,
+  });
+  assert.equal(priceRes.ok, true);
+  assert.match(priceRes.summaryText, /450/);
+
+  const branchRes = executeMidoReadTool({
+    operation: 'list_branches',
+    customers: SAMPLE_CUSTOMERS,
+    repairs: SAMPLE_REPAIRS,
+    variants: SAMPLE_VARIANTS,
+    branches: [
+      { id: 'b1', ownerId: 'admin', code: 'MAIN', name: 'Main Branch', nameAr: 'الفرع الرئيسي', isDefault: true, sortOrder: 0, status: 'active' },
+    ],
+    categories: [
+      { id: 'c1', ownerId: 'admin', name: 'TR', nameAr: 'TR', slug: 'tr', isDefault: false, sortOrder: 0, status: 'active' },
+    ],
+  });
+  assert.equal(branchRes.ok, true);
+  assert.match(branchRes.summaryText, /الفرع الرئيسي/);
+
+  const themeCmd = tryInstantLocalAssistantCommand('فعل الوضع الليلي', {
+    customers: SAMPLE_CUSTOMERS,
+    repairs: SAMPLE_REPAIRS,
+    variants: SAMPLE_VARIANTS,
+  });
+  assert.equal(themeCmd?.systemAction, 'toggle_theme');
+  assert.equal(themeCmd?.action.payload?.theme, 'dark');
+
+  const syncCmd = tryInstantLocalAssistantCommand('اعمل مزامنة فورية', {
+    customers: SAMPLE_CUSTOMERS,
+    repairs: SAMPLE_REPAIRS,
+    variants: SAMPLE_VARIANTS,
+  });
+  assert.equal(syncCmd?.systemAction, 'trigger_cloud_sync');
+
+  const qrCmd = tryInstantLocalAssistantCommand('افتح التسليم السريع', {
+    customers: SAMPLE_CUSTOMERS,
+    repairs: SAMPLE_REPAIRS,
+    variants: SAMPLE_VARIANTS,
+  });
+  assert.equal(qrCmd?.openModal, 'qr_deliver');
+
+  const shortcutsCmd = tryInstantLocalAssistantCommand('دليل الاختصارات', {
+    customers: SAMPLE_CUSTOMERS,
+    repairs: SAMPLE_REPAIRS,
+    variants: SAMPLE_VARIANTS,
+  });
+  assert.equal(shortcutsCmd?.openModal, 'shortcuts_guide');
+});
+
 
 
