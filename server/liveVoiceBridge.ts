@@ -26,7 +26,7 @@ interface LiveVoiceTicketRecord {
   ticket: string;
   rateKey: string;
   voiceName: AllowedLiveVoice;
-  language: 'ar' | 'en' | 'auto';
+  language: 'ar' | 'en';
   allowWebSearch: boolean;
   contextSnapshot: string;
   historySummary: string;
@@ -49,8 +49,7 @@ export function issueLiveVoiceTicket(params: {
   }
   const ticket = crypto.randomBytes(24).toString('base64url');
   const voiceName = resolveVoiceName(params.voiceName);
-  const language: 'ar' | 'en' | 'auto' =
-    params.language === 'en' || params.language === 'ar' ? params.language : 'auto';
+  const language: 'ar' | 'en' = params.language === 'en' ? 'en' : 'ar';
   liveTickets.set(ticket, {
     ticket,
     rateKey: params.rateKey || 'admin',
@@ -195,11 +194,9 @@ function buildLiveTools(allowWebSearch: boolean): Array<{ functionDeclarations: 
 
 function buildLiveSystemInstruction(ticket: LiveVoiceTicketRecord): string {
   const langRule =
-    ticket.language === 'ar'
-      ? 'Respond primarily in natural friendly Egyptian Arabic unless the speaker switches to English.'
-      : ticket.language === 'en'
-        ? 'Respond primarily in clear natural English unless the speaker switches to Arabic.'
-        : 'Automatically match the speaker language: natural Egyptian Arabic when spoken to in Arabic, English when spoken to in English, and smoothly understand mixed Arabic+English eyewear terms.';
+    ticket.language === 'en'
+      ? 'Respond in clear natural English only.'
+      : 'Respond in clear natural Arabic only.';
 
   return [
     'You are Mido AI, the real-time voice business partner built inside Mido Optics.',

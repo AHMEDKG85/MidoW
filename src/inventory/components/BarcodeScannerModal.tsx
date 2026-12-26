@@ -1,7 +1,8 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { BrowserMultiFormatOneDReader } from '@zxing/browser';
 import jsQR from 'jsqr';
 import {
+  AlertTriangle,
   Camera,
   Crosshair,
   Flashlight,
@@ -13,13 +14,16 @@ import {
 } from 'lucide-react';
 import { InvLanguage } from '../types';
 import {
+  buildCameraConstraintAttempts,
   buildMacroFocusConstraints,
-  buildMacroVideoConstraints,
   CameraLensInfo,
   clampNumber,
   computeRecommendedMacroZoom,
   enhanceQrImageDataContrast,
   extractMacroCapabilities,
+  formatCameraErrorMessage,
+  isFrameLikelyBlack,
+  isIosUserAgent,
   MACRO_CAMERA_STORAGE_KEYS,
   MacroTrackCapabilities,
   pickPreferredMacroCamera,
@@ -81,6 +85,138 @@ function writeStorage(key: string, value: string | null): void {
   }
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+function enforceIosVideoAttributes(video: HTMLVideoElement): void {
+  video.muted = true;
+  video.defaultMuted = true;
+  video.playsInline = true;
+  video.autoplay = true;
+  video.setAttribute('playsinline', 'true');
+  video.setAttribute('webkit-playsinline', 'true');
+  video.setAttribute('muted', 'true');
+  video.setAttribute('autoplay', 'true');
+  video.setAttribute('disablepictureinpicture', 'true');
+}
+
+function stopMediaStream(stream: MediaStream | null, video: HTMLVideoElement | null): void {
+  if (stream) {
+    for (const track of stream.getTracks()) {
+      try {
+        track.stop();
+      } catch {
+        // ignore stop errors
+      }
+    }
+  }
+  if (video && video.srcObject) {
+    const current = video.srcObject as MediaStream | null;
+    if (current && current !== stream && typeof current.getTracks === 'function') {
+      for (const track of current.getTracks()) {
+        try {
+          track.stop();
+        } catch {
+          // ignore stop errors
+        }
+      }
+    }
+    try {
+      video.pause();
+    } catch {
+      // ignore pause errors
+    }
+    video.srcObject = null;
+  }
+}
+
+async function waitForVideoReady(video: HTMLVideoElement, timeoutMs = 4000): Promise<boolean> {
+  if (video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
+    return true;
+  }
+  return new Promise<boolean>((resolve) => {
+    let done = false;
+    const finish = (ok: boolean) => {
+      if (done) return;
+      done = true;
+      window.clearTimeout(timer);
+      video.removeEventListener('loadedmetadata', onEvent);
+      video.removeEventListener('loadeddata', onEvent);
+      video.removeEventListener('canplay', onEvent);
+      video.removeEventListener('playing', onEvent);
+      resolve(ok);
+    };
+    const onEvent = () => {
+      if (video.videoWidth > 0 && video.videoHeight > 0) {
+        finish(true);
+      }
+    };
+    const timer = window.setTimeout(() => {
+      finish(video.videoWidth > 0 && video.videoHeight > 0);
+    }, timeoutMs);
+    video.addEventListener('loadedmetadata', onEvent);
+    video.addEventListener('loadeddata', onEvent);
+    video.addEventListener('canplay', onEvent);
+    video.addEventListener('playing', onEvent);
+  });
+}
+
+async function createZXingFallbackReader(
+  scanAllFormats: boolean
+): Promise<BrowserMultiFormatOneDReader> {
+  const [{ BrowserMultiFormatOneDReader: ReaderCtor }, { BarcodeFormat, DecodeHintType }] =
+    await Promise.all([import('@zxing/browser'), import('@zxing/library')]);
+  const formats = scanAllFormats
+    ? [
+        BarcodeFormat.CODE_128,
+        BarcodeFormat.CODE_39,
+        BarcodeFormat.EAN_13,
+        BarcodeFormat.EAN_8,
+        BarcodeFormat.UPC_A,
+        BarcodeFormat.UPC_E,
+        BarcodeFormat.ITF,
+      ]
+    : [BarcodeFormat.CODE_128];
+  const hints = new Map<typeof DecodeHintType[keyof typeof DecodeHintType], unknown>([
+    [DecodeHintType.POSSIBLE_FORMATS, formats],
+  ]);
+  return new ReaderCtor(hints);
+}
+
+async function openCameraWithFallback(options: {
+  cameraId: string | null;
+  isIos: boolean;
+}): Promise<MediaStream> {
+  const attempts = buildCameraConstraintAttempts(options);
+  let lastError: unknown;
+  for (const constraints of attempts) {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia(constraints);
+      if (stream.getVideoTracks().length > 0) {
+        return stream;
+      }
+      stream.getTracks().forEach((t) => t.stop());
+      lastError = new Error('No video tracks');
+    } catch (err) {
+      lastError = err;
+      const errName =
+        err && typeof err === 'object' && 'name' in err
+          ? String((err as { name?: unknown }).name)
+          : '';
+      // Do not retry other constraints when permission was explicitly denied.
+      if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
+        throw err;
+      }
+      // On iOS Safari, wait briefly before retrying next constraint so hardware unlocks.
+      if (options.isIos) {
+        await sleep(90);
+      }
+    }
+  }
+  throw lastError ?? new Error('Unable to open camera');
+}
+
 export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   isOpen,
   lang,
@@ -91,15 +227,22 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   banner,
   manualPlaceholder,
 }) => {
-  const regionId = useId().replace(/:/g, '_');
-  const scannerRef = useRef<Html5Qrcode | null>(null);
+  const isIos = useMemo(() => isIosUserAgent(), []);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const trackRef = useRef<MediaStreamTrack | null>(null);
   const onDetectedRef = useRef(onDetected);
   const langRef = useRef(lang);
   const preserveCaseRef = useRef(preserveCase);
+  const sessionTokenRef = useRef(0);
+  const lastStopAtRef = useRef(0);
 
   const [manualCode, setManualCode] = useState('');
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const [fallbackNotice, setFallbackNotice] = useState<string | null>(null);
   const [cameraActive, setCameraActive] = useState(false);
+  const [hasLiveFrame, setHasLiveFrame] = useState(false);
+  const [retryNonce, setRetryNonce] = useState(0);
 
   const [macroMode, setMacroMode] = useState<boolean>(() =>
     readSavedBool(MACRO_CAMERA_STORAGE_KEYS.macroMode, true)
@@ -109,8 +252,11 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   const [focusPulse, setFocusPulse] = useState<boolean>(false);
 
   const [cameraLenses, setCameraLenses] = useState<CameraLensInfo[]>([]);
+  // On iPhone/iPad always open in Auto mode (facingMode: 'environment') so iOS Safari
+  // picks the reliable main wide rear lens + native auto-macro instead of locking onto
+  // a virtual or rotated deviceId saved from a previous session.
   const [selectedCameraId, setSelectedCameraId] = useState<string | null>(() =>
-    readSavedString(MACRO_CAMERA_STORAGE_KEYS.preferredCameraId)
+    isIos ? null : readSavedString(MACRO_CAMERA_STORAGE_KEYS.preferredCameraId)
   );
   const [activeCameraId, setActiveCameraId] = useState<string | null>(null);
 
@@ -126,6 +272,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   const [focusDistance, setFocusDistance] = useState<number>(0);
 
   const lastEmitRef = useRef<{ code: string; at: number }>({ code: '', at: 0 });
+  const userPickedCameraRef = useRef(false);
 
   useEffect(() => {
     onDetectedRef.current = onDetected;
@@ -136,8 +283,13 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   useEffect(() => {
     if (!isOpen) {
       lastEmitRef.current = { code: '', at: 0 };
+      userPickedCameraRef.current = false;
+      setFallbackNotice(null);
+      if (isIos) {
+        setSelectedCameraId(null);
+      }
     }
-  }, [isOpen]);
+  }, [isOpen, isIos]);
 
   useEffect(() => {
     macroModeRef.current = macroMode;
@@ -148,95 +300,81 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
     digitalZoomRef.current = macroMode ? digitalZoom : 1;
   }, [digitalZoom, macroMode]);
 
-  const emitDecodedCode = (rawText: string) => {
+  const emitDecodedCode = useCallback((rawText: string) => {
     const trimmed = rawText.trim();
     const clean = preserveCaseRef.current ? trimmed : trimmed.toUpperCase();
     if (!clean) return;
     const now = Date.now();
     const prev = lastEmitRef.current;
-    // Prevent simultaneous double-triggers from Html5Qrcode + jsQR + BarcodeDetector
-    // while still supporting continuous scanning in CountingView.
     if (prev.code === clean && now - prev.at < 1400) return;
     if (now - prev.at < 550) return;
     lastEmitRef.current = { code: clean, at: now };
     onDetectedRef.current(clean);
-  };
+  }, []);
 
-  const applyHardwareZoom = async (targetZoom: number) => {
-    const scanner = scannerRef.current;
-    if (!scanner || !scanner.isScanning) return;
-    const clamped = clampNumber(targetZoom, trackCaps.minZoom, trackCaps.maxZoom);
-    setZoomValue(clamped);
-    writeStorage(MACRO_CAMERA_STORAGE_KEYS.preferredZoom, String(clamped));
-    try {
-      const feature = scanner.getRunningTrackCameraCapabilities().zoomFeature();
-      if (feature.isSupported()) {
-        await feature.apply(clamped);
-        return;
-      }
-    } catch {
-      // Fallback to raw MediaTrackConstraints below.
+  const applyTrackConstraintsSafe = useCallback(async (constraints: MediaTrackConstraints) => {
+    const track = trackRef.current;
+    if (!track || track.readyState !== 'live' || typeof track.applyConstraints !== 'function') {
+      return false;
     }
     try {
-      await scanner.applyVideoConstraints({
+      await track.applyConstraints(constraints);
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const applyHardwareZoom = useCallback(
+    async (targetZoom: number) => {
+      const clamped = clampNumber(targetZoom, trackCaps.minZoom, trackCaps.maxZoom);
+      setZoomValue(clamped);
+      writeStorage(MACRO_CAMERA_STORAGE_KEYS.preferredZoom, String(clamped));
+      await applyTrackConstraintsSafe({
         advanced: [{ zoom: clamped } as unknown as MediaTrackConstraintSet],
       });
-    } catch {
-      // Ignore if device ignores zoom constraint.
-    }
-  };
+    },
+    [applyTrackConstraintsSafe, trackCaps.maxZoom, trackCaps.minZoom]
+  );
 
-  const applyTorchToggle = async (nextTorch: boolean) => {
-    const scanner = scannerRef.current;
-    if (!scanner || !scanner.isScanning) return;
-    setTorchOn(nextTorch);
-    try {
-      const feature = scanner.getRunningTrackCameraCapabilities().torchFeature();
-      if (feature.isSupported()) {
-        await feature.apply(nextTorch);
-        return;
-      }
-    } catch {
-      // Fallback to raw MediaTrackConstraints below.
-    }
-    try {
-      await scanner.applyVideoConstraints({
+  const applyTorchToggle = useCallback(
+    async (nextTorch: boolean) => {
+      setTorchOn(nextTorch);
+      const ok = await applyTrackConstraintsSafe({
         advanced: [{ torch: nextTorch } as unknown as MediaTrackConstraintSet],
       });
-    } catch {
-      setTorchOn(false);
-    }
-  };
+      if (!ok) {
+        setTorchOn(false);
+      }
+    },
+    [applyTrackConstraintsSafe]
+  );
 
-  const applyFocusUpdate = async (
-    mode: 'auto' | 'manual' | 'refocus',
-    distance?: number
-  ) => {
-    const scanner = scannerRef.current;
-    if (!scanner || !scanner.isScanning) return;
-    if (mode === 'refocus') {
-      setFocusPulse(true);
-      window.setTimeout(() => setFocusPulse(false), 550);
-    }
-    const constraints = buildMacroFocusConstraints(trackCaps, {
-      mode,
-      focusDistance: distance,
-    });
-    if (!constraints) return;
-    try {
-      await scanner.applyVideoConstraints(constraints);
-      if (mode === 'refocus' && trackCaps.supportsContinuousFocus) {
+  const applyFocusUpdate = useCallback(
+    async (mode: 'auto' | 'manual' | 'refocus', distance?: number) => {
+      const track = trackRef.current;
+      if (!track || track.readyState !== 'live') return;
+      if (mode === 'refocus') {
+        setFocusPulse(true);
+        window.setTimeout(() => setFocusPulse(false), 550);
+      }
+      const constraints = buildMacroFocusConstraints(trackCaps, {
+        mode,
+        focusDistance: distance,
+      });
+      if (!constraints) return;
+      const ok = await applyTrackConstraintsSafe(constraints);
+      if (ok && mode === 'refocus' && trackCaps.supportsContinuousFocus) {
         window.setTimeout(() => {
           const backToAuto = buildMacroFocusConstraints(trackCaps, { mode: 'auto' });
-          if (backToAuto && scannerRef.current === scanner && scanner.isScanning) {
-            void scanner.applyVideoConstraints(backToAuto).catch(() => undefined);
+          if (backToAuto && trackRef.current === track && track.readyState === 'live') {
+            void applyTrackConstraintsSafe(backToAuto);
           }
         }, 420);
       }
-    } catch {
-      // Ignore unsupported focus constraints on certain drivers.
-    }
-  };
+    },
+    [applyTrackConstraintsSafe, trackCaps]
+  );
 
   const handleToggleMacroMode = () => {
     const next = !macroMode;
@@ -258,176 +396,235 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
     }
   };
 
-  const handleSelectLens = (lensId: string) => {
-    writeStorage(MACRO_CAMERA_STORAGE_KEYS.preferredCameraId, lensId);
+  const handleSelectLens = (lensId: string | null) => {
+    setFallbackNotice(null);
+    userPickedCameraRef.current = lensId !== null;
+    if (!isIos) {
+      writeStorage(MACRO_CAMERA_STORAGE_KEYS.preferredCameraId, lensId);
+    }
     writeStorage(MACRO_CAMERA_STORAGE_KEYS.preferredZoom, null);
     setSelectedCameraId(lensId);
+    if (lensId === selectedCameraId) {
+      setRetryNonce((n) => n + 1);
+    }
   };
 
+  const handleRetryCamera = () => {
+    setCameraError(null);
+    setFallbackNotice(null);
+    setRetryNonce((n) => n + 1);
+  };
+
+  // Main camera + multi-engine decode lifecycle
   useEffect(() => {
     if (!isOpen) {
       return;
     }
 
+    const token = (sessionTokenRef.current += 1);
     let cancelled = false;
-    let detectorIntervalId: number | null = null;
+    let pollTimerId: number | null = null;
+    let watchdogTimerId: number | null = null;
     let initialRefocusTimerId: number | null = null;
-    const formats = scanAllFormats
-      ? [
-          Html5QrcodeSupportedFormats.QR_CODE,
-          Html5QrcodeSupportedFormats.CODE_128,
-          Html5QrcodeSupportedFormats.CODE_39,
-          Html5QrcodeSupportedFormats.EAN_13,
-          Html5QrcodeSupportedFormats.EAN_8,
-          Html5QrcodeSupportedFormats.UPC_A,
-          Html5QrcodeSupportedFormats.UPC_E,
-          Html5QrcodeSupportedFormats.ITF,
-        ]
-      : [
-          Html5QrcodeSupportedFormats.QR_CODE,
-          Html5QrcodeSupportedFormats.CODE_128,
-        ];
 
-    const html5Qr = new Html5Qrcode(`qr-reader-${regionId}`, {
-      verbose: false,
-      useBarCodeDetectorIfSupported: true,
-      experimentalFeatures: {
-        useBarCodeDetectorIfSupported: true,
-      },
-      formatsToSupport: formats,
-    });
-    scannerRef.current = html5Qr;
+    const isStale = () => cancelled || sessionTokenRef.current !== token;
+
     setCameraError(null);
     setCameraActive(false);
+    setHasLiveFrame(false);
+    setActiveCameraId(null);
     setTorchOn(false);
     setManualFocusEnabled(false);
 
-    const scanConfig = {
-      fps: scanAllFormats ? 15 : 22,
-      disableFlip: true,
-      qrbox: (viewfinderWidth: number, viewfinderHeight: number) => {
-        const minSide = Math.max(200, Math.min(viewfinderWidth, viewfinderHeight));
-        const edge = Math.max(180, Math.min(360, Math.round(minSide * 0.84)));
-        return { width: edge, height: edge };
-      },
+    const videoEl = videoRef.current;
+    if (videoEl) {
+      enforceIosVideoAttributes(videoEl);
+    }
+
+    const handleVisibilityOrPageShow = () => {
+      if (isStale() || document.hidden) return;
+      const vid = videoRef.current;
+      const track = trackRef.current;
+      if (track && track.readyState === 'ended') {
+        setRetryNonce((n) => n + 1);
+        return;
+      }
+      if (vid && vid.srcObject && vid.paused) {
+        void vid.play().catch(() => undefined);
+      }
     };
 
-    const startWithFallback = async () => {
-      let initialCameraId = selectedCameraId;
+    document.addEventListener('visibilitychange', handleVisibilityOrPageShow);
+    window.addEventListener('pageshow', handleVisibilityOrPageShow);
 
-      try {
-        const discoveredDevices = await Html5Qrcode.getCameras();
-        if (!cancelled && discoveredDevices.length > 0) {
-          const ranked = rankCamerasForMacro(discoveredDevices);
-          setCameraLenses(ranked);
-          // Default to the sharp Main Autofocus Rear camera (preferMacro: false) so users are NOT
-          // forced onto low-res fixed-focus 2MP Android macro sensors; they can still pick Macro manually.
-          if (!initialCameraId) {
-            const preferred = pickPreferredMacroCamera(discoveredDevices, {
-              preferMacro: false,
-            });
+    const run = async () => {
+      if (
+        typeof navigator === 'undefined' ||
+        !navigator.mediaDevices ||
+        typeof navigator.mediaDevices.getUserMedia !== 'function'
+      ) {
+        throw new Error('mediaDevices unavailable');
+      }
+
+      // Always ensure any prior stream is fully released before requesting a new camera.
+      if (streamRef.current || videoRef.current?.srcObject) {
+        stopMediaStream(streamRef.current, videoRef.current);
+        streamRef.current = null;
+        trackRef.current = null;
+        lastStopAtRef.current = Date.now();
+      }
+
+      // iOS Safari holds the camera hardware briefly after stopping tracks.
+      const elapsedSinceStop = Date.now() - lastStopAtRef.current;
+      const requiredGap = isIos ? 220 : 60;
+      if (lastStopAtRef.current > 0 && elapsedSinceStop < requiredGap) {
+        await sleep(requiredGap - elapsedSinceStop);
+      }
+      if (isStale()) return;
+
+      let requestedCameraId = selectedCameraId;
+      // On non-iOS only, try choosing the main rear camera if nothing was chosen yet.
+      if (!requestedCameraId && !isIos && typeof navigator.mediaDevices.enumerateDevices === 'function') {
+        try {
+          const preInputs = await navigator.mediaDevices.enumerateDevices();
+          const rawDevices = preInputs
+            .filter((d) => d.kind === 'videoinput' && d.deviceId)
+            .map((d, i) => ({ id: d.deviceId, label: d.label || `Camera ${i + 1}` }));
+          if (!isStale() && rawDevices.length > 0) {
+            setCameraLenses(rankCamerasForMacro(rawDevices));
+            const preferred = pickPreferredMacroCamera(rawDevices, { preferMacro: false });
             if (preferred && preferred.isRear) {
-              initialCameraId = preferred.id;
+              requestedCameraId = preferred.id;
             }
           }
+        } catch {
+          // Pre-permission enumeration can fail; facingMode fallback handles it.
         }
-      } catch {
-        // Pre-permission camera enumeration can fail on some browsers; start() will request permission.
       }
 
-      const startScanner = async (highRes: boolean) => {
-        const videoConstraints = buildMacroVideoConstraints({
-          cameraId: initialCameraId,
-          highRes,
-        });
-        await html5Qr.start(
-          initialCameraId || { facingMode: 'environment' },
-          {
-            ...scanConfig,
-            videoConstraints,
-          },
-          (decodedText) => {
-            if (!cancelled) emitDecodedCode(decodedText);
-          },
-          () => {
-            // Ignore per-frame scan misses.
+      if (isStale()) return;
+
+      const stream = await openCameraWithFallback({
+        cameraId: requestedCameraId,
+        isIos,
+      });
+
+      if (isStale()) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+
+      const activeVideoEl = videoRef.current;
+      if (!activeVideoEl) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+
+      streamRef.current = stream;
+      const videoTrack = stream.getVideoTracks()[0] ?? null;
+      trackRef.current = videoTrack;
+
+      // Monitor unexpected track end (e.g. iOS incoming call or camera preemption)
+      if (videoTrack) {
+        videoTrack.onended = () => {
+          if (!isStale() && document.visibilityState === 'visible') {
+            setCameraActive(false);
+            setHasLiveFrame(false);
+            setCameraError(
+              formatCameraErrorMessage(new Error('track ended'), {
+                lang: langRef.current,
+                isIos,
+              })
+            );
           }
-        );
+        };
+      }
+
+      enforceIosVideoAttributes(activeVideoEl);
+      activeVideoEl.srcObject = stream;
+
+      const playSafe = async () => {
+        try {
+          await activeVideoEl.play();
+        } catch {
+          // Retry once after brief tick (common on iOS Safari before loadedmetadata completes)
+          await sleep(120);
+          if (!isStale() && activeVideoEl.srcObject === stream) {
+            await activeVideoEl.play().catch(() => undefined);
+          }
+        }
       };
 
-      try {
-        await startScanner(true);
-      } catch (firstErr) {
-        if (cancelled) return;
-        const msg = firstErr instanceof Error ? firstErr.message : String(firstErr);
-        if (initialCameraId && /Overconstrained|NotFound|Requested device/i.test(msg)) {
-          initialCameraId = null;
-          writeStorage(MACRO_CAMERA_STORAGE_KEYS.preferredCameraId, null);
-        }
-        await startScanner(false);
+      const readyPromise = waitForVideoReady(activeVideoEl, 4000);
+      await playSafe();
+      const gotMetadata = await readyPromise;
+      if (isStale()) return;
+
+      if (!gotMetadata && activeVideoEl.paused) {
+        await playSafe();
       }
-    };
 
-    const startPromise = startWithFallback();
-
-    void startPromise
-      .then(async () => {
-        if (cancelled) return;
-        setCameraActive(true);
-
-        let runningDeviceId: string | null = null;
-        try {
-          const settings = html5Qr.getRunningTrackSettings();
-          if (typeof settings.deviceId === 'string' && settings.deviceId) {
-            runningDeviceId = settings.deviceId;
-            setActiveCameraId(settings.deviceId);
-          }
-        } catch {
-          // ignore
+      let runningDeviceId: string | null = null;
+      try {
+        const settings = videoTrack?.getSettings?.();
+        if (settings && typeof settings.deviceId === 'string' && settings.deviceId) {
+          runningDeviceId = settings.deviceId;
+          setActiveCameraId(settings.deviceId);
+        } else {
+          setActiveCameraId(null);
         }
+      } catch {
+        setActiveCameraId(null);
+      }
 
-        // Re-enumerate cameras AFTER permission is granted so full lens labels appear.
-        let rankedLenses: CameraLensInfo[] = [];
+      setCameraActive(true);
+
+      // Re-enumerate cameras AFTER permission is granted so Apple/Android labels are populated.
+      let rankedLenses: CameraLensInfo[] = [];
+      if (typeof navigator.mediaDevices.enumerateDevices === 'function') {
         try {
-          const devices = await Html5Qrcode.getCameras();
-          if (!cancelled && devices.length > 0) {
-            rankedLenses = rankCamerasForMacro(devices);
+          const allInputs = await navigator.mediaDevices.enumerateDevices();
+          const videoInputs = allInputs
+            .filter((d) => d.kind === 'videoinput' && d.deviceId)
+            .map((d, i) => ({ id: d.deviceId, label: d.label || `Camera ${i + 1}` }));
+          if (!isStale() && videoInputs.length > 0) {
+            rankedLenses = rankCamerasForMacro(videoInputs);
             setCameraLenses(rankedLenses);
           }
         } catch {
           // ignore enumeration errors
         }
+      }
 
-        // Extract hardware zoom / torch / autofocus capabilities and apply clean defaults.
-        try {
-          const rawCaps = html5Qr.getRunningTrackCapabilities();
-          const parsedCaps = extractMacroCapabilities(rawCaps);
-          if (!cancelled) {
-            setTrackCaps(parsedCaps);
-            setFocusDistance(parsedCaps.minFocusDistance);
+      // Extract hardware capabilities without stalling video rendering on iOS.
+      try {
+        const rawCaps = videoTrack?.getCapabilities?.();
+        const parsedCaps = extractMacroCapabilities(rawCaps);
+        if (!isStale()) {
+          setTrackCaps(parsedCaps);
+          setFocusDistance(parsedCaps.minFocusDistance);
 
+          // On iOS Safari, avoid firing aggressive auto-constraints before first live frame
+          // so WebKit never freezes the camera pipeline during startup.
+          if (!isIos) {
             const focusConstraints = buildMacroFocusConstraints(parsedCaps, { mode: 'auto' });
             if (focusConstraints) {
-              await html5Qr.applyVideoConstraints(focusConstraints).catch(() => undefined);
+              await applyTrackConstraintsSafe(focusConstraints);
             }
 
-            // Gentle refocus pulse after stream settles so close-up autofocus snaps rapidly.
             if (parsedCaps.supportsSingleShotFocus && parsedCaps.supportsContinuousFocus) {
               initialRefocusTimerId = window.setTimeout(() => {
-                if (cancelled || !html5Qr.isScanning) return;
+                if (isStale() || !trackRef.current || trackRef.current.readyState !== 'live') return;
                 const pulse = buildMacroFocusConstraints(parsedCaps, { mode: 'refocus' });
                 if (pulse) {
-                  void html5Qr
-                    .applyVideoConstraints(pulse)
-                    .then(() => {
-                      const backAuto = buildMacroFocusConstraints(parsedCaps, { mode: 'auto' });
-                      if (backAuto && !cancelled && html5Qr.isScanning) {
-                        window.setTimeout(() => {
-                          void html5Qr.applyVideoConstraints(backAuto).catch(() => undefined);
-                        }, 380);
-                      }
-                    })
-                    .catch(() => undefined);
+                  void applyTrackConstraintsSafe(pulse).then(() => {
+                    const backAuto = buildMacroFocusConstraints(parsedCaps, { mode: 'auto' });
+                    if (backAuto && !isStale()) {
+                      window.setTimeout(() => {
+                        if (!isStale()) void applyTrackConstraintsSafe(backAuto);
+                      }, 380);
+                    }
+                  });
                 }
               }, 600);
             }
@@ -444,60 +641,129 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
             });
             if (recZoom !== null) {
               setZoomValue(recZoom);
-              try {
-                const zoomFeat = html5Qr.getRunningTrackCameraCapabilities().zoomFeature();
-                if (zoomFeat.isSupported()) {
-                  await zoomFeat.apply(recZoom);
-                } else {
-                  await html5Qr.applyVideoConstraints({
-                    advanced: [{ zoom: recZoom } as unknown as MediaTrackConstraintSet],
-                  });
-                }
-              } catch {
-                // ignore zoom apply failure
-              }
+              await applyTrackConstraintsSafe({
+                advanced: [{ zoom: recZoom } as unknown as MediaTrackConstraintSet],
+              });
             }
           }
+        }
+      } catch {
+        // ignore capability errors
+      }
+
+      // Prepare multi-engine frame decoder: jsQR + native BarcodeDetector (or lazy ZXing 1D fallback for iOS)
+      const NativeDetector = (
+        window as unknown as { BarcodeDetector?: NativeBarcodeDetectorCtor }
+      ).BarcodeDetector;
+      let nativeDetector: NativeBarcodeDetector | null = null;
+      if (NativeDetector) {
+        try {
+          nativeDetector = new NativeDetector({
+            formats: scanAllFormats
+              ? ['qr_code', 'code_128', 'code_39', 'ean_13', 'ean_8', 'upc_a', 'upc_e']
+              : ['qr_code', 'code_128'],
+          });
         } catch {
-          // ignore capability extraction errors
+          nativeDetector = null;
+        }
+      }
+
+      let zxingReader: BrowserMultiFormatOneDReader | null = null;
+      if (!nativeDetector) {
+        void createZXingFallbackReader(scanAllFormats)
+          .then((reader) => {
+            if (!isStale()) zxingReader = reader;
+          })
+          .catch(() => undefined);
+      }
+
+      const probeCanvas = document.createElement('canvas');
+      probeCanvas.width = 24;
+      probeCanvas.height = 24;
+      const probeCtx = probeCanvas.getContext('2d', { willReadFrequently: true });
+
+      const cropCanvas = document.createElement('canvas');
+      const cropCtx = cropCanvas.getContext('2d', { willReadFrequently: true });
+
+      let busy = false;
+      let tick = 0;
+      let confirmedNonBlack = false;
+      const startedAt = Date.now();
+
+      // Watchdog catches iOS virtual-camera black screens & frozen paused videos automatically.
+      watchdogTimerId = window.setInterval(() => {
+        if (isStale() || confirmedNonBlack) return;
+        const vid = videoRef.current;
+        if (!vid) return;
+
+        if (vid.paused && vid.srcObject) {
+          void vid.play().catch(() => undefined);
         }
 
-        // Engine 2 + Engine 3: Direct High-Res Multi-Pass Frame Pipeline (jsQR + Native BarcodeDetector)
-        // Alternates wide frame (catches off-center left QRs), center macro crop, and adaptive
-        // contrast-stretched pass (fixes thermal ink contrast, glare, and indoor lighting).
-        const NativeDetector = (
-          window as unknown as { BarcodeDetector?: NativeBarcodeDetectorCtor }
-        ).BarcodeDetector;
-        let nativeDetector: NativeBarcodeDetector | null = null;
-        if (NativeDetector) {
+        if (vid.readyState >= 2 && vid.videoWidth > 0 && vid.videoHeight > 0 && probeCtx) {
           try {
-            nativeDetector = new NativeDetector({
-              formats: scanAllFormats
-                ? ['qr_code', 'code_128', 'code_39', 'ean_13', 'ean_8', 'upc_a', 'upc_e']
-                : ['qr_code', 'code_128'],
-            });
+            probeCtx.drawImage(vid, 0, 0, 24, 24);
+            const data = probeCtx.getImageData(0, 0, 24, 24).data;
+            if (!isFrameLikelyBlack(data)) {
+              confirmedNonBlack = true;
+              setHasLiveFrame(true);
+              return;
+            }
           } catch {
-            nativeDetector = null;
+            // ignore tainted/unready probe
           }
         }
 
-        const cropCanvas = document.createElement('canvas');
-        const cropCtx = cropCanvas.getContext('2d', { willReadFrequently: true });
-        let busy = false;
-        let tick = 0;
-
-        detectorIntervalId = window.setInterval(() => {
-          if (cancelled || busy || !cropCtx) return;
-          const host = document.getElementById(`qr-reader-${regionId}`);
-          const video = host?.querySelector('video');
-          if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
-            return;
+        const waitedMs = Date.now() - startedAt;
+        if (waitedMs >= 1800 && !confirmedNonBlack) {
+          if (requestedCameraId) {
+            // Selected lens returned a black/empty feed — auto-recover to facingMode: 'environment'.
+            if (watchdogTimerId !== null) {
+              window.clearInterval(watchdogTimerId);
+              watchdogTimerId = null;
+            }
+            writeStorage(MACRO_CAMERA_STORAGE_KEYS.preferredCameraId, null);
+            setFallbackNotice(
+              langRef.current === 'en'
+                ? 'Selected lens returned no image — switched automatically to default rear camera.'
+                : 'العدسة المختارة لم تُظهر صورة — تم التحويل تلقائياً للكاميرا الخلفية الأساسية.'
+            );
+            userPickedCameraRef.current = false;
+            setSelectedCameraId(null);
+            if (selectedCameraId === null) {
+              setRetryNonce((n) => n + 1);
+            }
+          } else if (waitedMs >= 4200) {
+            if (watchdogTimerId !== null) {
+              window.clearInterval(watchdogTimerId);
+              watchdogTimerId = null;
+            }
+            setCameraError(
+              formatCameraErrorMessage(new Error('black screen timeout'), {
+                lang: langRef.current,
+                isIos,
+              })
+            );
           }
+        }
+      }, 300);
 
+      const scanFrame = async () => {
+        if (isStale()) return;
+
+        const vid = videoRef.current;
+        if (
+          !busy &&
+          cropCtx &&
+          vid &&
+          vid.readyState >= 2 &&
+          vid.videoWidth > 0 &&
+          vid.videoHeight > 0
+        ) {
           busy = true;
           try {
-            const vw = video.videoWidth;
-            const vh = video.videoHeight;
+            const vw = vid.videoWidth;
+            const vh = vid.videoHeight;
             const minDim = Math.min(vw, vh);
             const zoomDivisor = macroModeRef.current
               ? Math.max(1, Math.min(1.6, digitalZoomRef.current))
@@ -506,11 +772,11 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
             const pass = tick % 3;
             tick += 1;
 
-            // Pass 0: Wide 88% crop (catches left-aligned QR without dead-center aim)
-            // Pass 1: Tighter 62% center crop (higher detail per QR module)
-            // Pass 2: 74% crop + adaptive contrast stretch (handles glare & faint thermal ink)
             const baseRatio = pass === 0 ? 0.88 : pass === 1 ? 0.62 : 0.74;
-            const cropRatio = Math.max(0.45, Math.min(0.95, baseRatio / (pass === 0 ? 1 : zoomDivisor)));
+            const cropRatio = Math.max(
+              0.45,
+              Math.min(0.95, baseRatio / (pass === 0 ? 1 : zoomDivisor))
+            );
             const cropSize = Math.max(200, Math.round(minDim * cropRatio));
             const sx = Math.max(0, Math.round((vw - cropSize) / 2));
             const sy = Math.max(0, Math.round((vh - cropSize) / 2));
@@ -521,78 +787,104 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
               cropCanvas.height = targetSize;
             }
             cropCtx.imageSmoothingEnabled = pass === 0;
-            cropCtx.drawImage(video, sx, sy, cropSize, cropSize, 0, 0, targetSize, targetSize);
+            cropCtx.drawImage(vid, sx, sy, cropSize, cropSize, 0, 0, targetSize, targetSize);
 
             const imageData = cropCtx.getImageData(0, 0, targetSize, targetSize);
+
+            if (!confirmedNonBlack && !isFrameLikelyBlack(imageData.data)) {
+              confirmedNonBlack = true;
+              setHasLiveFrame(true);
+            }
+
             if (pass === 2) {
               enhanceQrImageDataContrast(imageData.data);
               cropCtx.putImageData(imageData, 0, 0);
             }
 
-            // jsQR works on every device/browser (including iOS Safari & weak ZXing frames)
+            // Engine 1: jsQR (fast, reliable on every browser including iOS Safari)
             const jsQrHit = jsQR(imageData.data, targetSize, targetSize, {
               inversionAttempts: 'attemptBoth',
             });
             if (jsQrHit?.data && jsQrHit.data.trim()) {
               emitDecodedCode(jsQrHit.data);
-              busy = false;
               return;
             }
 
+            // Engine 2: Native BarcodeDetector (Android Chrome / Desktop)
             if (nativeDetector) {
-              void nativeDetector
-                .detect(cropCanvas)
-                .then((codes) => {
-                  if (cancelled || !Array.isArray(codes) || codes.length === 0) return;
+              try {
+                const codes = await nativeDetector.detect(cropCanvas);
+                if (!isStale() && Array.isArray(codes) && codes.length > 0) {
                   const first = codes.find((item) => item?.rawValue && item.rawValue.trim());
                   if (first?.rawValue) {
                     emitDecodedCode(first.rawValue);
+                    return;
                   }
-                })
-                .catch(() => undefined)
-                .finally(() => {
-                  busy = false;
-                });
-            } else {
-              busy = false;
+                }
+              } catch {
+                // ignore single-frame errors
+              }
+            } else if (zxingReader && (pass === 1 || pass === 2)) {
+              // Engine 3: ZXing fallback for 1D linear barcodes on iOS Safari
+              try {
+                const result = zxingReader.decodeFromCanvas(cropCanvas);
+                const text = result?.getText();
+                if (text && !isStale()) {
+                  emitDecodedCode(text);
+                  return;
+                }
+              } catch {
+                // No barcode found in this frame
+              }
             }
           } catch {
+            // ignore transient frame read errors
+          } finally {
             busy = false;
           }
-        }, 110);
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        const msg = err instanceof Error ? err.message : String(err);
-        setCameraError(
-          langRef.current === 'en'
-            ? `Camera unavailable (${msg}). Enter barcode manually or use USB scanner.`
-            : `تعذر تشغيل الكاميرا (${msg}). يمكنك إدخال الباركود يدوياً أو استخدام ماسح USB.`
-        );
-      });
+        }
+
+        if (!isStale()) {
+          pollTimerId = window.setTimeout(() => void scanFrame(), 110);
+        }
+      };
+
+      void scanFrame();
+    };
+
+    void run().catch((err: unknown) => {
+      if (isStale()) return;
+      setCameraActive(false);
+      setHasLiveFrame(false);
+      setCameraError(
+        formatCameraErrorMessage(err, {
+          lang: langRef.current,
+          isIos,
+        })
+      );
+    });
 
     return () => {
       cancelled = true;
-      if (detectorIntervalId !== null) {
-        window.clearInterval(detectorIntervalId);
-      }
-      if (initialRefocusTimerId !== null) {
-        window.clearTimeout(initialRefocusTimerId);
-      }
-      setCameraActive(false);
-      if (scannerRef.current === html5Qr) scannerRef.current = null;
-
-      void (async () => {
-        try {
-          await startPromise.catch(() => undefined);
-          if (html5Qr.isScanning) await html5Qr.stop();
-          await html5Qr.clear();
-        } catch (error) {
-          console.warn('Barcode scanner cleanup:', error);
-        }
-      })();
+      document.removeEventListener('visibilitychange', handleVisibilityOrPageShow);
+      window.removeEventListener('pageshow', handleVisibilityOrPageShow);
+      if (pollTimerId !== null) window.clearTimeout(pollTimerId);
+      if (watchdogTimerId !== null) window.clearInterval(watchdogTimerId);
+      if (initialRefocusTimerId !== null) window.clearTimeout(initialRefocusTimerId);
+      stopMediaStream(streamRef.current, videoRef.current);
+      streamRef.current = null;
+      trackRef.current = null;
+      lastStopAtRef.current = Date.now();
     };
-  }, [isOpen, regionId, selectedCameraId, scanAllFormats]);
+  }, [
+    isOpen,
+    isIos,
+    selectedCameraId,
+    scanAllFormats,
+    retryNonce,
+    applyTrackConstraintsSafe,
+    emitDecodedCode,
+  ]);
 
   const zoomPresets = useMemo(() => {
     if (trackCaps.supportsZoom) {
@@ -620,7 +912,9 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
     setManualCode('');
   };
 
-  const visualScale = !trackCaps.supportsZoom && macroMode ? digitalZoom : 1;
+  // Only apply digital CSS scale after live frames are confirmed to avoid iOS WebKit black-layer compositing bugs.
+  const visualScale = !trackCaps.supportsZoom && macroMode && hasLiveFrame ? digitalZoom : 1;
+  const isAutoSelected = selectedCameraId === null;
 
   return (
     <div
@@ -644,7 +938,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close"
+            aria-label={lang === 'en' ? 'Close' : 'إغلاق'}
             className="w-8 h-8 rounded-lg bg-white/20 hover:bg-white/30 grid place-items-center cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
@@ -653,6 +947,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
 
         <div className="p-4 space-y-3">
           {banner}
+
           {/* Quick Macro / Speed / Flash / Refocus Controls */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
@@ -732,11 +1027,27 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
             </div>
           </div>
 
-          {/* Camera Lens Selector (shown when phone exposes multiple cameras/lenses) */}
+          {/* Camera Lens Selector (scrollable strip with Auto option first) */}
           {cameraLenses.length > 1 && (
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+            <div
+              className="flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-1 -mx-1 px-1"
+              style={{ WebkitOverflowScrolling: 'touch' }}
+            >
+              <button
+                type="button"
+                onClick={() => handleSelectLens(null)}
+                className={`shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-bold border transition cursor-pointer ${
+                  isAutoSelected
+                    ? 'bg-[#c9a24b] text-white border-[#c9a24b]'
+                    : 'bg-slate-50 dark:bg-slate-800/60 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-[#c9a24b]/60'
+                }`}
+              >
+                <Camera className="w-3 h-3" />
+                <span>{lang === 'en' ? 'Auto' : 'تلقائية'}</span>
+              </button>
+
               {cameraLenses.map((lens) => {
-                const isSelected = lens.id === (activeCameraId || selectedCameraId);
+                const isSelected = !isAutoSelected && lens.id === (selectedCameraId || activeCameraId);
                 return (
                   <button
                     key={lens.id}
@@ -757,29 +1068,54 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
             </div>
           )}
 
-          {/* Viewfinder (tap anywhere to refocus) */}
+          {fallbackNotice && (
+            <div className="text-[11px] rounded-xl border border-amber-300/80 dark:border-amber-700 bg-amber-50/90 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 px-3 py-1.5">
+              {fallbackNotice}
+            </div>
+          )}
+
+          {/* Direct native <video> viewfinder (tap anywhere to refocus / resume on iOS) */}
           <div
             onClick={() => {
+              const vid = videoRef.current;
+              if (vid && vid.srcObject && vid.paused) {
+                void vid.play().catch(() => undefined);
+              }
               if (cameraActive) void applyFocusUpdate('refocus');
             }}
-            className="relative w-full min-h-[240px] rounded-2xl overflow-hidden bg-slate-900 border border-slate-200 dark:border-slate-700 cursor-pointer"
+            className={
+              cameraError
+                ? 'h-0 overflow-hidden'
+                : 'relative w-full aspect-[4/3] min-h-[240px] max-h-[340px] rounded-2xl overflow-hidden bg-slate-900 border border-slate-200 dark:border-slate-700 cursor-pointer'
+            }
           >
-            <div
-              id={`qr-reader-${regionId}`}
+            <video
+              ref={videoRef}
+              autoPlay
+              muted
+              playsInline
+              className="w-full h-full object-cover"
               style={
                 visualScale > 1
                   ? {
                       transform: `scale(${visualScale})`,
                       transformOrigin: 'center center',
                       transition: 'transform 160ms ease-out',
+                      willChange: 'transform',
                     }
                   : undefined
               }
-              className="w-full min-h-[240px]"
             />
 
+            {/* Subtle scanning guide box */}
+            {cameraActive && !cameraError && (
+              <div className="absolute inset-0 grid place-items-center pointer-events-none">
+                <div className="w-[68%] h-[68%] max-w-[230px] max-h-[230px] rounded-2xl border-2 border-[#d9b65c]/85 shadow-[0_0_0_9999px_rgba(15,23,42,0.22)]" />
+              </div>
+            )}
+
             {!cameraActive && !cameraError && (
-              <div className="absolute inset-0 grid place-items-center text-xs text-slate-300 pointer-events-none">
+              <div className="absolute inset-0 grid place-items-center text-xs text-slate-200 bg-slate-900/80 pointer-events-none">
                 <span>
                   {lang === 'en' ? 'Starting camera...' : 'جاري تشغيل الكاميرا...'}
                 </span>
@@ -792,13 +1128,17 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
               </div>
             )}
 
-            {cameraActive && activeLensInfo && (
+            {cameraActive && !cameraError && activeLensInfo && (
               <div className="absolute top-2.5 start-2.5 px-2.5 py-1 rounded-lg bg-slate-950/70 text-[11px] font-bold text-amber-200 backdrop-blur-sm pointer-events-none flex items-center gap-1">
                 <Crosshair className="w-3 h-3 text-amber-400" />
                 <span>
-                  {lang === 'en'
-                    ? activeLensInfo.friendlyLabelEn
-                    : activeLensInfo.friendlyLabelAr}
+                  {isAutoSelected
+                    ? lang === 'en'
+                      ? 'Auto'
+                      : 'تلقائية'
+                    : lang === 'en'
+                      ? activeLensInfo.friendlyLabelEn
+                      : activeLensInfo.friendlyLabelAr}
                   {trackCaps.supportsZoom
                     ? ` · ${zoomValue.toFixed(1)}x`
                     : macroMode && digitalZoom > 1
@@ -809,8 +1149,8 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
             )}
           </div>
 
-          {/* Zoom Controls (Hardware optical/digital zoom OR digital macro crop fallback) */}
-          {cameraActive && (
+          {/* Zoom Controls */}
+          {cameraActive && !cameraError && (
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-[#0d1722]/70 p-2.5 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300 flex items-center gap-1">
@@ -915,7 +1255,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
             </div>
           )}
 
-          {cameraActive && (
+          {cameraActive && !cameraError && (
             <p className="text-[11px] text-slate-500 dark:text-slate-400 text-center">
               {lang === 'en'
                 ? 'Hold QR 8–15 cm inside the frame. Tap camera to refocus, or switch Lens / Flash.'
@@ -924,9 +1264,34 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
           )}
 
           {cameraError && (
-            <p className="text-xs rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 px-3 py-2">
-              {cameraError}
-            </p>
+            <div
+              role="alert"
+              className="rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 px-3 py-2.5 flex flex-col gap-2"
+            >
+              <div className="flex items-start gap-2 text-xs leading-relaxed">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                <span>{cameraError}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleRetryCamera}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 text-xs font-bold text-amber-900 dark:text-amber-200 hover:bg-amber-100/70 dark:hover:bg-amber-900/40 cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>{lang === 'en' ? 'Retry Camera' : 'إعادة المحاولة'}</span>
+                </button>
+                {selectedCameraId && (
+                  <button
+                    type="button"
+                    onClick={() => handleSelectLens(null)}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-bold hover:bg-amber-700 cursor-pointer"
+                  >
+                    <span>{lang === 'en' ? 'Use Auto Rear' : 'استخدام الكاميرا التلقائية'}</span>
+                  </button>
+                )}
+              </div>
+            </div>
           )}
 
           <form onSubmit={handleManualSubmit} className="space-y-2 pt-1">

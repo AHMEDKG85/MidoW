@@ -123,6 +123,23 @@ function loadImageElement(src: string): Promise<HTMLImageElement> {
   });
 }
 
+function isIosDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/i.test(ua) && (navigator.maxTouchPoints || 0) > 1);
+}
+
+function enforceVideoAttrs(videoEl: HTMLVideoElement): void {
+  videoEl.muted = true;
+  videoEl.defaultMuted = true;
+  videoEl.playsInline = true;
+  videoEl.autoplay = true;
+  videoEl.setAttribute('playsinline', 'true');
+  videoEl.setAttribute('webkit-playsinline', 'true');
+  videoEl.setAttribute('muted', 'true');
+  videoEl.setAttribute('autoplay', 'true');
+}
+
 function getCameraErrorMessage(err: unknown): string {
   const name =
     err && typeof err === 'object' && 'name' in err
@@ -131,7 +148,9 @@ function getCameraErrorMessage(err: unknown): string {
   const msg = err instanceof Error ? err.message : String(err || '');
 
   if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || /permission/i.test(msg)) {
-    return 'تم رفض إذن الكاميرا. اسمح للمتصفح بالوصول إلى الكاميرا ثم أعد المحاولة، أو استخدم خيار مسح صورة أو الإدخال اليدوي.';
+    return isIosDevice()
+      ? 'تم رفض إذن الكاميرا. على آيفون: افتح الإعدادات ← Safari ← الكاميرا واسمح بالوصول ثم أعد المحاولة، أو استخدم مسح صورة أو الإدخال اليدوي.'
+      : 'تم رفض إذن الكاميرا. اسمح للمتصفح بالوصول إلى الكاميرا ثم أعد المحاولة، أو استخدم خيار مسح صورة أو الإدخال اليدوي.';
   }
   if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
     return 'لم يتم العثور على كاميرا متصلة بهذا الجهاز. يمكنك مسح باركود من صورة أو إدخال الكود يدويًا.';
@@ -143,19 +162,38 @@ function getCameraErrorMessage(err: unknown): string {
 }
 
 async function openCameraStream(selectedDeviceId: string): Promise<MediaStream> {
+  const ios = isIosDevice();
+  const idealWidth = ios ? 1280 : 1920;
+  const idealHeight = ios ? 720 : 1080;
   const attempts: MediaStreamConstraints[] = selectedDeviceId
     ? [
         {
           audio: false,
           video: {
             deviceId: { exact: selectedDeviceId },
-            width: { ideal: 1920 },
-            height: { ideal: 1080 },
+            width: { ideal: idealWidth },
+            height: { ideal: idealHeight },
           },
         },
         {
           audio: false,
           video: { deviceId: { exact: selectedDeviceId } },
+        },
+        {
+          audio: false,
+          video: {
+            facingMode: { ideal: 'environment' },
+            width: { ideal: idealWidth },
+            height: { ideal: idealHeight },
+          },
+        },
+        {
+          audio: false,
+          video: { facingMode: { ideal: 'environment' } },
+        },
+        {
+          audio: false,
+          video: true,
         },
       ]
     : [
@@ -163,8 +201,8 @@ async function openCameraStream(selectedDeviceId: string): Promise<MediaStream> 
           audio: false,
           video: {
             facingMode: { ideal: 'environment' },
-            width: { ideal: 1920 },
-            height: { ideal: 1080 },
+            width: { ideal: idealWidth },
+            height: { ideal: idealHeight },
           },
         },
         {
@@ -189,6 +227,9 @@ async function openCameraStream(selectedDeviceId: string): Promise<MediaStream> 
           : '';
       if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
         throw err;
+      }
+      if (ios) {
+        await new Promise((r) => window.setTimeout(r, 90));
       }
     }
   }
@@ -263,6 +304,16 @@ export function useBarcodeScanner(onCodeDetected: (code: string) => void) {
       const videoEl = videoRef.current;
       if (!videoEl) return;
 
+      enforceVideoAttrs(videoEl);
+      const ios = isIosDevice();
+      if (videoEl.srcObject) {
+        stopCamera();
+        if (ios) {
+          await new Promise((r) => window.setTimeout(r, 200));
+        }
+      }
+      if (cancelled) return;
+
       try {
         const stream = await openCameraStream(selectedDeviceId);
         if (cancelled) {
@@ -270,9 +321,9 @@ export function useBarcodeScanner(onCodeDetected: (code: string) => void) {
           return;
         }
 
-        // Request continuous autofocus when supported by the camera track
+        // Request continuous autofocus on non-iOS browsers (iOS manages AF + auto-macro natively).
         const videoTrack = stream.getVideoTracks()[0];
-        if (videoTrack && typeof videoTrack.applyConstraints === 'function') {
+        if (!ios && videoTrack && typeof videoTrack.applyConstraints === 'function') {
           try {
             const caps = videoTrack.getCapabilities?.() as Record<string, unknown> | undefined;
             const focusModes = Array.isArray(caps?.focusMode) ? caps.focusMode : [];
@@ -286,8 +337,14 @@ export function useBarcodeScanner(onCodeDetected: (code: string) => void) {
           }
         }
 
+        enforceVideoAttrs(videoEl);
         videoEl.srcObject = stream;
-        await videoEl.play().catch(() => undefined);
+        await videoEl.play().catch(async () => {
+          await new Promise((r) => window.setTimeout(r, 120));
+          if (!cancelled && videoEl.srcObject === stream) {
+            await videoEl.play().catch(() => undefined);
+          }
+        });
         if (cancelled) return;
         setCameraReady(true);
 
@@ -443,10 +500,22 @@ export function useBarcodeScanner(onCodeDetected: (code: string) => void) {
       }
     };
 
+    const handleVisibilityResume = () => {
+      if (cancelled || document.hidden) return;
+      const vid = videoRef.current;
+      if (vid && vid.srcObject && vid.paused) {
+        void vid.play().catch(() => undefined);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityResume);
+    window.addEventListener('pageshow', handleVisibilityResume);
+
     void startScanner();
 
     return () => {
       cancelled = true;
+      document.removeEventListener('visibilitychange', handleVisibilityResume);
+      window.removeEventListener('pageshow', handleVisibilityResume);
       if (pollTimer !== null) window.clearTimeout(pollTimer);
       stopCamera();
     };

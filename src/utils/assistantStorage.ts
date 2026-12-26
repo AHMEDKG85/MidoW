@@ -627,7 +627,7 @@ export function loadMidoAiPreferences(userId?: string | null): MidoAiPreferences
     if (!raw) return { ...DEFAULT_MIDO_AI_PREFERENCES };
     const p = JSON.parse(raw) as Partial<MidoAiPreferences>;
     return {
-      language: p.language === 'ar' || p.language === 'en' ? p.language : 'auto',
+      language: p.language === 'en' ? 'en' : 'ar',
       preferredModel:
         p.preferredModel === 'gemini-3.5-flash-lite'
           ? 'gemini-3.5-flash-lite'

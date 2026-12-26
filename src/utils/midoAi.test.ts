@@ -371,6 +371,25 @@ test('assistantStorage: يدير تعدد المحادثات وإعدادات ا
   assert.equal(loadedPrefs.allowWebSearch, false);
   assert.equal(loadedPrefs.autoSpeakReplies, true);
   assert.equal(loadedPrefs.dailyLimit, 120);
+
+  // Legacy 'auto' or unsupported language codes must normalize strictly to 'ar'
+  saveMidoAiPreferences(
+    {
+      ...loadedPrefs,
+      language: 'auto' as unknown as 'ar',
+    },
+    'uid_prefs_legacy',
+  );
+  assert.equal(loadMidoAiPreferences('uid_prefs_legacy').language, 'ar');
+
+  saveMidoAiPreferences(
+    {
+      ...loadedPrefs,
+      language: 'fr' as unknown as 'ar',
+    },
+    'uid_prefs_fr',
+  );
+  assert.equal(loadMidoAiPreferences('uid_prefs_fr').language, 'ar');
 });
 
 test('midoAiTools: ينفّذ أوامر التنقل والقراءة المباشرة محلياً ويتجاهل الأوامر المركبة', () => {

@@ -66,11 +66,15 @@ import {
 } from './lib/labelPdf';
 import { validateExcelImportRows } from './lib/excel';
 import {
+  buildCameraConstraintAttempts,
   buildMacroFocusConstraints,
   buildMacroVideoConstraints,
   computeRecommendedMacroZoom,
   enhanceQrImageDataContrast,
   extractMacroCapabilities,
+  formatCameraErrorMessage,
+  isFrameLikelyBlack,
+  isIosUserAgent,
   pickPreferredMacroCamera,
   rankCamerasForMacro,
 } from './lib/macroCamera';
@@ -1252,6 +1256,67 @@ test('macroCamera prefers dedicated macro lenses, respects saved lens, and confi
   // Uniform blank frames skip contrast amplification cleanly
   const flatFrame = new Uint8ClampedArray(20 * 4).fill(128);
   assert.equal(enhanceQrImageDataContrast(flatFrame), false);
+
+  // iOS detection handles iPhone, iPad, iPadOS desktop-mode UA, and rejects Android/Desktop
+  assert.equal(
+    isIosUserAgent('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15', 5),
+    true
+  );
+  assert.equal(
+    isIosUserAgent('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15', 5),
+    true
+  );
+  assert.equal(
+    isIosUserAgent('Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36', 5),
+    false
+  );
+  assert.equal(
+    isIosUserAgent('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36', 0),
+    false
+  );
+
+  // Apple multi-lens list ranks real Back Camera above virtual/ultra-wide/telephoto lenses
+  const iphoneDevices = [
+    { id: 'front', label: 'Front Camera' },
+    { id: 'uw', label: 'Back Ultra Wide Camera' },
+    { id: 'tele', label: 'Back Telephoto Camera' },
+    { id: 'triple', label: 'Back Triple Camera' },
+    { id: 'dual', label: 'Back Dual Wide Camera' },
+    { id: 'main', label: 'Back Camera' },
+  ];
+  const iphoneRanked = rankCamerasForMacro(iphoneDevices);
+  assert.equal(iphoneRanked[0].id, 'main');
+  assert.equal(iphoneRanked[0].friendlyLabelAr, 'خلفية رئيسية');
+  assert.equal(iphoneRanked[iphoneRanked.length - 1].id, 'front');
+  assert.equal(iphoneRanked.find((c) => c.id === 'triple')?.friendlyLabelAr, 'ثلاثية');
+  assert.equal(iphoneRanked.find((c) => c.id === 'dual')?.friendlyLabelAr, 'مزدوجة واسعة');
+  assert.equal(iphoneRanked.find((c) => c.id === 'uw')?.friendlyLabelAr, 'واسعة جداً');
+
+  // Constraint fallback chain always falls back from deviceId -> facingMode environment -> video: true
+  const attemptsWithId = buildCameraConstraintAttempts({ cameraId: 'virtual-3', isIos: true });
+  assert.equal(attemptsWithId.length, 5);
+  assert.deepEqual((attemptsWithId[0].video as MediaTrackConstraints).deviceId, { exact: 'virtual-3' });
+  assert.deepEqual((attemptsWithId[0].video as MediaTrackConstraints).width, { ideal: 1280 });
+  assert.deepEqual((attemptsWithId[2].video as MediaTrackConstraints).facingMode, { ideal: 'environment' });
+  assert.equal(attemptsWithId[4].video, true);
+
+  // Black-frame detection catches all-black Safari feeds while allowing dark indoor scenes
+  const allBlack = new Uint8ClampedArray(64 * 4);
+  for (let i = 3; i < allBlack.length; i += 4) allBlack[i] = 255;
+  assert.equal(isFrameLikelyBlack(allBlack), true);
+  const litFrame = new Uint8ClampedArray(64 * 4);
+  for (let i = 0; i < litFrame.length; i += 4) {
+    litFrame[i] = 45;
+    litFrame[i + 1] = 48;
+    litFrame[i + 2] = 52;
+    litFrame[i + 3] = 255;
+  }
+  assert.equal(isFrameLikelyBlack(litFrame), false);
+
+  // Error messages provide iPhone Safari settings tip on permission denial
+  const iosPermMsg = formatCameraErrorMessage({ name: 'NotAllowedError', message: 'denied' }, { lang: 'ar', isIos: true });
+  assert.match(iosPermMsg, /Safari/);
+  assert.match(iosPermMsg, /إعادة المحاولة/);
 });
 
 test('parseInventoryBackupPayload supports GitHub nightly v2 Firestore REST, full-store backups, wrapped records, unversioned catalogs, and rejects non-inventory backups cleanly', () => {

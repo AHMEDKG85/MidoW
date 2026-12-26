@@ -77,7 +77,7 @@
 
   /* dialogs, sheets, menus, toasts */
   .fixed.inset-0[class*="bg-"]:not(.lens-inventory-root *) { -webkit-backdrop-filter: blur(10px) saturate(130%); backdrop-filter: blur(10px) saturate(130%); animation: lg-fade .2s ease-out both; }
-  :is(.fixed.inset-0 > :is(.rounded-xl,.rounded-2xl,.rounded-3xl,[class*="rounded-t-"]), [role="dialog"]:not(.inset-0), [role="menu"]:not(.lg-menu), [role="listbox"]):not(.lens-inventory-root *) {
+  :is(.fixed.inset-0 > :is(.rounded-xl,.rounded-2xl,.rounded-3xl,[class*="rounded-t-"]), [role="dialog"]:not(.inset-0), [role="menu"]:not(.lg-menu), [role="listbox"]:not(.mido-solid-dropdown)):not(.lens-inventory-root *) {
     background-color: var(--lg-raised) !important; border: 1px solid var(--lg-line); box-shadow: var(--lg-shadow), 0 30px 70px -20px rgba(0,0,0,.45);
     animation: lg-rise .38s var(--lg-spring) backwards; }
   .fixed.inset-0 > .lg-genie-dialog { animation: none !important; will-change: transform, clip-path, opacity; }
@@ -780,6 +780,79 @@ button, [role="button"], .lg-actions > label { -webkit-user-select: none; user-s
     .lg-inv-nav, :root.dark .lg-inv-nav, .lg-voice-hud, :root.dark .lg-voice-hud {
       background: var(--lg-bg);
     }
+  }
+
+  /* قوائم اختيار فخمة صلبة (بدون شفافية زجاجية أو ظلال أزرار داخلية) */
+  button[data-category-trigger="true"] {
+    background-color: var(--lg-inset) !important;
+    background-image: none !important;
+    border-color: var(--lg-edge) !important;
+    border-radius: .9rem !important;
+    box-shadow: none !important;
+    transition: border-color .22s ease, box-shadow .24s var(--lg-spring), background-color .22s ease;
+  }
+  button[data-category-trigger="true"]:is(:focus, :focus-visible, [aria-expanded="true"]) {
+    background-color: #ffffff !important;
+    border-color: var(--lg-gold) !important;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--lg-gold) 24%, transparent) !important;
+    outline: 2px solid transparent !important;
+  }
+  :root.dark button[data-category-trigger="true"]:is(:focus, :focus-visible, [aria-expanded="true"]) {
+    background-color: #142130 !important;
+  }
+
+  :root .mido-solid-dropdown[role="listbox"] {
+    background-color: #ffffff !important;
+    background-image: none !important;
+    border: 1px solid rgba(201, 162, 75, 0.42) !important;
+    border-radius: 1rem !important;
+    box-shadow: 0 20px 44px -12px rgba(15, 23, 42, 0.24), 0 4px 12px -4px rgba(15, 23, 42, 0.1) !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    animation: lg-rise .22s var(--lg-spring) backwards !important;
+  }
+  :root.dark .mido-solid-dropdown[role="listbox"] {
+    background-color: #142130 !important;
+    border-color: rgba(201, 162, 75, 0.42) !important;
+    box-shadow: 0 22px 48px -12px rgba(0, 0, 0, 0.72), 0 4px 14px -4px rgba(0, 0, 0, 0.45) !important;
+  }
+
+  .mido-solid-dropdown [role="option"] {
+    background-color: transparent !important;
+    background-image: none !important;
+    border: 1px solid transparent !important;
+    border-radius: 0.75rem !important;
+    box-shadow: none !important;
+    color: #1e293b !important;
+    min-height: 0 !important;
+    transform: none !important;
+    filter: none !important;
+  }
+  :root.dark .mido-solid-dropdown [role="option"] {
+    color: #e2e8f0 !important;
+  }
+  .mido-solid-dropdown [role="option"]:hover,
+  .mido-solid-dropdown [role="option"][data-highlighted="true"] {
+    background-color: #f1f5f9 !important;
+    color: #0f172a !important;
+  }
+  :root.dark .mido-solid-dropdown [role="option"]:hover,
+  :root.dark .mido-solid-dropdown [role="option"][data-highlighted="true"] {
+    background-color: #1e3145 !important;
+    color: #ffffff !important;
+  }
+  .mido-solid-dropdown [role="option"][aria-selected="true"] {
+    background-color: rgba(201, 162, 75, 0.14) !important;
+    border-color: rgba(201, 162, 75, 0.36) !important;
+    color: #8f6c1e !important;
+  }
+  :root.dark .mido-solid-dropdown [role="option"][aria-selected="true"] {
+    background-color: rgba(201, 162, 75, 0.2) !important;
+    border-color: rgba(201, 162, 75, 0.42) !important;
+    color: #f0d88f !important;
+  }
+  .mido-solid-dropdown [role="option"]:not(:disabled):active {
+    transform: scale(0.99) !important;
   }
 }
 

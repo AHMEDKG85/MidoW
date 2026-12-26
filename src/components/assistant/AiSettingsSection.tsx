@@ -357,9 +357,8 @@ export const AiSettingsSection: React.FC<AiSettingsSectionProps> = ({
             onChange={(e) => updatePref('language', e.target.value as MidoAiLanguagePref)}
             className="w-full min-h-[38px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] font-bold"
           >
-            <option value="auto">{isEn ? 'Auto (Arabic + English)' : 'تلقائي (مصري + فصحى + English)'}</option>
-            <option value="ar">{isEn ? 'Egyptian Arabic Primary' : 'العربية (لهجة مصرية / فصحى)'}</option>
-            <option value="en">{isEn ? 'English Primary' : 'English'}</option>
+            <option value="ar">{isEn ? 'Arabic' : 'العربية'}</option>
+            <option value="en">English</option>
           </select>
         </div>
 

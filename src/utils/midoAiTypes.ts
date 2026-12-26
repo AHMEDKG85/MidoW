@@ -26,7 +26,7 @@ export const CLIENT_MUTATION_ACTION_TYPES = new Set<AssistantActionType>([
   'deliver_repair',
 ]);
 
-export type MidoAiLanguagePref = 'auto' | 'ar' | 'en';
+export type MidoAiLanguagePref = 'ar' | 'en';
 export type MidoAiSpeedMode = 'fast' | 'balanced';
 export type MidoAiPanelTab = 'chat' | 'search' | 'gallery' | 'fashion_bi';
 export type LiveConnectionState =
@@ -50,7 +50,7 @@ export interface MidoAiPreferences {
 }
 
 export const DEFAULT_MIDO_AI_PREFERENCES: MidoAiPreferences = {
-  language: 'auto',
+  language: 'ar',
   preferredModel: 'gemini-4-hydrogen',
   speedMode: 'fast',
   voiceName: 'Kore',

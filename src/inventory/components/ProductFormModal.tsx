@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Glasses, Plus, Trash2, Upload, X } from 'lucide-react';
+import { Camera, Check, ChevronDown, Glasses, Plus, Trash2, Upload, X } from 'lucide-react';
 import { compressFramePhotoFile } from '../../utils/image';
 import { getInvDict } from '../i18n';
+import { PhotoCaptureModal } from './PhotoCaptureModal';
 import { getBranchDisplayName } from '../lib/branches';
 import {
   formatFrameSizeParts,
@@ -19,6 +20,8 @@ import {
   InvVariant,
   UpdateModelInput,
 } from '../types';
+
+const MODEL_NAME_PRESETS = ['Round', 'Square', 'Double Bridge', 'Eye Cat'] as const;
 
 interface DraftVariantRow {
   key: string;
@@ -85,11 +88,27 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
 
   const [variants, setVariants] = useState<DraftVariantRow[]>([]);
   const [saving, setSaving] = useState(false);
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const [activeModelOptionIdx, setActiveModelOptionIdx] = useState(-1);
+  const [categoryMenuOpen, setCategoryMenuOpen] = useState(false);
+  const [activeCategoryOptionIdx, setActiveCategoryOptionIdx] = useState(-1);
+  const [cameraModalOpen, setCameraModalOpen] = useState(false);
   const skuInputRef = useRef<HTMLInputElement | null>(null);
+  const categoryTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const categoryWrapperRef = useRef<HTMLDivElement | null>(null);
+  const modelImageUploadRef = useRef<HTMLInputElement | null>(null);
   const formRef = useRef<HTMLFormElement | null>(null);
 
+  const isMobileCameraPreferred =
+    typeof navigator !== 'undefined' &&
+    (/iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ||
+      (navigator.maxTouchPoints > 1 && /Macintosh/i.test(navigator.userAgent)));
+
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      setCameraModalOpen(false);
+      return;
+    }
     setRemoveModelImage(false);
     if (editingModel) {
       setSku(editingModel.sku);
@@ -110,12 +129,12 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
     setSku('');
     setName('');
     setBrand('');
-    setCategoryId(
-      preselectedCategoryId && preselectedCategoryId !== 'all'
-        ? preselectedCategoryId
-        : activeCategories[0]?.id || ''
-    );
+    setCategoryId('');
     setBranchId(defaultBranchId || activeBranches[0]?.id || DEFAULT_MAIN_BRANCH_ID);
+    setModelMenuOpen(false);
+    setActiveModelOptionIdx(-1);
+    setCategoryMenuOpen(false);
+    setActiveCategoryOptionIdx(-1);
     setLensDiameter('');
     setBridgeLength('');
     setTempleLength('');
@@ -144,13 +163,10 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
 
   useEffect(() => {
     if (!isOpen || editingModel) return;
-    if (!categoryId && activeCategories[0]?.id) {
-      setCategoryId(activeCategories[0].id);
-    }
     if (!branchId && (defaultBranchId || activeBranches[0]?.id)) {
       setBranchId(defaultBranchId || activeBranches[0]?.id || DEFAULT_MAIN_BRANCH_ID);
     }
-  }, [isOpen, editingModel, categoryId, branchId, activeCategories, activeBranches, defaultBranchId]);
+  }, [isOpen, editingModel, branchId, activeBranches, defaultBranchId]);
 
   useEffect(() => {
     if (!isOpen || editingModel) return;
@@ -160,7 +176,86 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
     return () => cancelAnimationFrame(raf);
   }, [isOpen, editingModel]);
 
+  useEffect(() => {
+    if (!categoryMenuOpen) return;
+    const handleOutsideClick = (event: MouseEvent) => {
+      if (
+        categoryWrapperRef.current &&
+        !categoryWrapperRef.current.contains(event.target as Node)
+      ) {
+        setCategoryMenuOpen(false);
+        setActiveCategoryOptionIdx(-1);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, [categoryMenuOpen]);
+
   if (!isOpen) return null;
+
+  const getCategoryDisplayLabel = (cat: InvCategory): string =>
+    lang === 'en' ? cat.name || cat.nameAr : cat.nameAr || cat.name;
+
+  const selectedCategoryObj = activeCategories.find((c) => c.id === categoryId) ?? null;
+
+  const focusNextFieldAfter = (currentEl: HTMLElement) => {
+    const form = formRef.current;
+    if (!form) return;
+    const focusables = Array.from(
+      form.querySelectorAll<HTMLElement>(
+        'input:not([type="hidden"]):not([type="file"]):not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]):not([disabled]), select:not([disabled]), button[data-category-trigger="true"]:not([disabled]), textarea:not([disabled]), button[type="submit"]:not([disabled])'
+      )
+    ).filter((el) => el.offsetParent !== null);
+    const currentIndex = focusables.indexOf(currentEl);
+    if (currentIndex === -1 || currentIndex >= focusables.length - 1) return;
+    const next = focusables[currentIndex + 1];
+    next.focus();
+    if (next instanceof HTMLInputElement) {
+      try {
+        next.select();
+      } catch {
+        // Ignore input types that do not support selection
+      }
+    }
+  };
+
+  const openCategoryMenu = () => {
+    if (activeCategories.length === 0) return;
+    setCategoryMenuOpen(true);
+    const existingIdx = activeCategories.findIndex((c) => c.id === categoryId);
+    setActiveCategoryOptionIdx(existingIdx >= 0 ? existingIdx : 0);
+  };
+
+  const handleSelectCategory = (catId: string, advanceFocus = false) => {
+    setCategoryId(catId);
+    setCategoryMenuOpen(false);
+    setActiveCategoryOptionIdx(-1);
+    if (advanceFocus && categoryTriggerRef.current) {
+      requestAnimationFrame(() => {
+        if (categoryTriggerRef.current) {
+          focusNextFieldAfter(categoryTriggerRef.current);
+        }
+      });
+    }
+  };
+
+  const filteredModelPresets = (() => {
+    const q = name.trim().toLowerCase();
+    if (!q || MODEL_NAME_PRESETS.some((preset) => preset.toLowerCase() === q)) {
+      return [...MODEL_NAME_PRESETS];
+    }
+    const matches = MODEL_NAME_PRESETS.filter((preset) => preset.toLowerCase().includes(q));
+    return matches.length > 0 ? matches : [...MODEL_NAME_PRESETS];
+  })();
+
+  const handleSelectModelPreset = (preset: string) => {
+    setName(preset);
+    setModelMenuOpen(false);
+    setActiveModelOptionIdx(-1);
+    requestAnimationFrame(() => {
+      categoryTriggerRef.current?.focus();
+    });
+  };
 
   const handleFormKeyDown = (e: React.KeyboardEvent<HTMLFormElement>) => {
     if (
@@ -175,7 +270,26 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
     }
 
     const target = e.target;
-    if (!(target instanceof HTMLInputElement || target instanceof HTMLSelectElement)) {
+    if (
+      !(
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLSelectElement ||
+        target === categoryTriggerRef.current
+      )
+    ) {
+      return;
+    }
+
+    // Pressing Enter while focused on the Category trigger opens its options immediately.
+    if (target === categoryTriggerRef.current) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!categoryMenuOpen) {
+        openCategoryMenu();
+      } else if (activeCategoryOptionIdx >= 0) {
+        const picked = activeCategories[activeCategoryOptionIdx];
+        if (picked) handleSelectCategory(picked.id, true);
+      }
       return;
     }
 
@@ -186,27 +300,19 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       return;
     }
 
-    const form = formRef.current;
-    if (!form) return;
-
-    const focusables = Array.from(
-      form.querySelectorAll<HTMLElement>(
-        'input:not([type="hidden"]):not([type="file"]):not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), button[type="submit"]:not([disabled])'
-      )
-    ).filter((el) => el.offsetParent !== null);
-
-    const currentIndex = focusables.indexOf(target);
-    if (currentIndex === -1 || currentIndex >= focusables.length - 1) return;
-
     e.preventDefault();
-    const next = focusables[currentIndex + 1];
-    next.focus();
-    if (next instanceof HTMLInputElement) {
-      try {
-        next.select();
-      } catch {
-        // Ignore input types that do not support selection
-      }
+    if (target instanceof HTMLElement) {
+      focusNextFieldAfter(target);
+    }
+  };
+
+  const processModelImageFile = async (file: File) => {
+    try {
+      const compressed = await compressFramePhotoFile(file, 360, 0.72);
+      setImageDataUrl(compressed);
+      setRemoveModelImage(false);
+    } catch {
+      onToast(lang === 'en' ? 'Failed to load image' : 'تعذر معالجة الصورة');
     }
   };
 
@@ -214,11 +320,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const compressed = await compressFramePhotoFile(file, 360, 0.72);
-      setImageDataUrl(compressed);
-      setRemoveModelImage(false);
-    } catch {
-      onToast(lang === 'en' ? 'Failed to load image' : 'تعذر معالجة الصورة');
+      await processModelImageFile(file);
     } finally {
       e.target.value = '';
     }
@@ -434,35 +536,210 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
               />
             </div>
 
-            <div>
+            <div className="relative">
               <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 block mb-1">
                 {dict.fields.modelName} *
               </label>
               <input
                 required
+                autoComplete="off"
+                role="combobox"
+                aria-expanded={modelMenuOpen}
+                aria-autocomplete="list"
                 value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="FASHION 205"
+                onFocus={() => setModelMenuOpen(true)}
+                onClick={() => setModelMenuOpen(true)}
+                onBlur={() => {
+                  window.setTimeout(() => {
+                    setModelMenuOpen(false);
+                    setActiveModelOptionIdx(-1);
+                  }, 120);
+                }}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  setModelMenuOpen(true);
+                  setActiveModelOptionIdx(-1);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setModelMenuOpen(true);
+                    setActiveModelOptionIdx((prev) =>
+                      prev < filteredModelPresets.length - 1 ? prev + 1 : 0
+                    );
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setModelMenuOpen(true);
+                    setActiveModelOptionIdx((prev) =>
+                      prev > 0 ? prev - 1 : filteredModelPresets.length - 1
+                    );
+                  } else if (e.key === 'Escape' && modelMenuOpen) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setModelMenuOpen(false);
+                    setActiveModelOptionIdx(-1);
+                  } else if (e.key === 'Enter' && modelMenuOpen && activeModelOptionIdx >= 0) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const picked = filteredModelPresets[activeModelOptionIdx];
+                    if (picked) handleSelectModelPreset(picked);
+                  } else if (e.key === 'Enter' && !name.trim() && !modelMenuOpen) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setModelMenuOpen(true);
+                    setActiveModelOptionIdx(0);
+                  } else if (e.key === 'Enter' && name.trim()) {
+                    setModelMenuOpen(false);
+                    setActiveModelOptionIdx(-1);
+                  }
+                }}
+                placeholder={lang === 'en' ? 'Round / Square / Double Bridge / Eye Cat' : 'اختر أو اكتب اسم الموديل'}
                 className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-sm focus:outline-none focus:border-[#c9a24b]"
               />
+              {modelMenuOpen && filteredModelPresets.length > 0 && (
+                <div
+                  role="listbox"
+                  aria-label={dict.fields.modelName}
+                  className="mido-solid-dropdown absolute z-30 start-0 end-0 mt-1.5 p-1.5 space-y-0.5 max-h-64 overflow-y-auto"
+                >
+                  {filteredModelPresets.map((preset, idx) => {
+                    const isHighlighted = idx === activeModelOptionIdx;
+                    const isCurrent = name.trim().toLowerCase() === preset.toLowerCase();
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        role="option"
+                        aria-selected={isCurrent}
+                        data-highlighted={isHighlighted ? 'true' : undefined}
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          handleSelectModelPreset(preset);
+                        }}
+                        onMouseEnter={() => setActiveModelOptionIdx(idx)}
+                        className="w-full text-start px-3 py-2 text-sm font-semibold transition-colors cursor-pointer flex items-center justify-between gap-2"
+                      >
+                        <span>{preset}</span>
+                        {isCurrent && <Check className="w-4 h-4 shrink-0 text-[#c9a24b]" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
-            <div>
+            <div ref={categoryWrapperRef} className="relative">
               <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 block mb-1">
                 {dict.fields.category} *
               </label>
-              <select
-                required
-                value={categoryId}
-                onChange={(e) => setCategoryId(e.target.value)}
-                className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-sm focus:outline-none focus:border-[#c9a24b]"
+              <button
+                ref={categoryTriggerRef}
+                type="button"
+                data-category-trigger="true"
+                role="combobox"
+                aria-haspopup="listbox"
+                aria-expanded={categoryMenuOpen}
+                aria-required="true"
+                aria-label={dict.fields.category}
+                onClick={() => {
+                  if (categoryMenuOpen) {
+                    setCategoryMenuOpen(false);
+                    setActiveCategoryOptionIdx(-1);
+                  } else {
+                    openCategoryMenu();
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    if (!categoryMenuOpen) {
+                      openCategoryMenu();
+                    } else {
+                      setActiveCategoryOptionIdx((prev) =>
+                        prev < activeCategories.length - 1 ? prev + 1 : 0
+                      );
+                    }
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    if (!categoryMenuOpen) {
+                      openCategoryMenu();
+                    } else {
+                      setActiveCategoryOptionIdx((prev) =>
+                        prev > 0 ? prev - 1 : activeCategories.length - 1
+                      );
+                    }
+                  } else if (e.key === 'Escape' && categoryMenuOpen) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setCategoryMenuOpen(false);
+                    setActiveCategoryOptionIdx(-1);
+                  } else if (e.key === 'Enter') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (!categoryMenuOpen) {
+                      openCategoryMenu();
+                    } else if (activeCategoryOptionIdx >= 0) {
+                      const picked = activeCategories[activeCategoryOptionIdx];
+                      if (picked) handleSelectCategory(picked.id, true);
+                    }
+                  }
+                }}
+                className={`w-full min-h-[40px] px-3 rounded-xl border bg-white dark:bg-[#0d1722] text-sm text-start flex items-center justify-between gap-2 transition cursor-pointer focus:outline-none ${
+                  categoryMenuOpen
+                    ? 'border-[#c9a24b] ring-2 ring-[#c9a24b]/20'
+                    : 'border-slate-200 dark:border-slate-700 hover:border-[#c9a24b]/60 focus:border-[#c9a24b]'
+                }`}
               >
-                {activeCategories.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {lang === 'en' ? c.name : `${c.nameAr} (${c.name})`}
-                  </option>
-                ))}
-              </select>
+                <span
+                  className={`truncate ${
+                    selectedCategoryObj
+                      ? 'font-semibold text-slate-900 dark:text-slate-100'
+                      : 'text-slate-400 dark:text-slate-500'
+                  }`}
+                >
+                  {selectedCategoryObj
+                    ? getCategoryDisplayLabel(selectedCategoryObj)
+                    : lang === 'en'
+                      ? 'Select category...'
+                      : 'اختر الفئة...'}
+                </span>
+                <ChevronDown
+                  className={`w-4 h-4 shrink-0 text-[#c9a24b] transition-transform duration-150 ${
+                    categoryMenuOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {categoryMenuOpen && (
+                <div
+                  role="listbox"
+                  aria-label={dict.fields.category}
+                  className="mido-solid-dropdown absolute z-40 start-0 end-0 mt-1.5 p-1.5 max-h-80 overflow-y-auto space-y-0.5"
+                >
+                  {activeCategories.map((c, idx) => {
+                    const isSelected = c.id === categoryId;
+                    const isHighlighted = idx === activeCategoryOptionIdx;
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        role="option"
+                        aria-selected={isSelected}
+                        data-highlighted={isHighlighted ? 'true' : undefined}
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          handleSelectCategory(c.id, true);
+                        }}
+                        onMouseEnter={() => setActiveCategoryOptionIdx(idx)}
+                        className="w-full text-start px-3 py-2 text-sm font-semibold transition-colors cursor-pointer flex items-center justify-between gap-2"
+                      >
+                        <span className="truncate">{getCategoryDisplayLabel(c)}</span>
+                        {isSelected && <Check className="w-4 h-4 shrink-0 text-[#c9a24b]" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             {!editingModel && activeBranches.length > 0 && (
@@ -490,17 +767,43 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
               <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 block mb-1">
                 {dict.fields.image}
               </label>
-              <div className="flex items-center gap-2">
-                <label className="min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#f3f9fd] dark:bg-[#1b3042] text-xs font-bold text-[#8f6c1e] dark:text-[#e8cf8b] inline-flex items-center gap-1.5 cursor-pointer">
-                  <Upload className="w-3.5 h-3.5" />
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#f3f9fd] dark:bg-[#1b3042] text-xs font-bold text-[#8f6c1e] dark:text-[#e8cf8b] inline-flex items-center gap-1.5 cursor-pointer hover:border-[#c9a24b]/60 transition">
+                  <Upload className="w-3.5 h-3.5 shrink-0" />
                   <span>{lang === 'en' ? 'Upload' : 'رفع صورة'}</span>
                   <input
+                    ref={modelImageUploadRef}
                     type="file"
                     accept="image/*"
                     onChange={(e) => void handleModelImageUpload(e)}
                     className="hidden"
                   />
                 </label>
+
+                {isMobileCameraPreferred ? (
+                  <label className="min-h-[40px] px-3 rounded-xl border border-[#c9a24b]/55 bg-[#f8f0dc] dark:bg-[#2d291c] text-xs font-bold text-[#7d5d16] dark:text-[#f5df94] inline-flex items-center gap-1.5 cursor-pointer hover:border-[#c9a24b] transition">
+                    <Camera className="w-3.5 h-3.5 shrink-0" />
+                    <span>{lang === 'en' ? 'Camera' : 'تصوير'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      onChange={(e) => void handleModelImageUpload(e)}
+                      className="hidden"
+                    />
+                  </label>
+                ) : (
+                  <button
+                    type="button"
+                    data-camera-capture-btn="true"
+                    onClick={() => setCameraModalOpen(true)}
+                    className="min-h-[40px] px-3 rounded-xl border border-[#c9a24b]/55 bg-[#f8f0dc] dark:bg-[#2d291c] text-xs font-bold text-[#7d5d16] dark:text-[#f5df94] text-start inline-flex items-center gap-1.5 cursor-pointer hover:border-[#c9a24b] transition"
+                  >
+                    <Camera className="w-3.5 h-3.5 shrink-0" />
+                    <span>{lang === 'en' ? 'Camera' : 'تصوير'}</span>
+                  </button>
+                )}
+
                 {imageDataUrl && !removeModelImage && (
                   <div className="flex items-center gap-1.5">
                     <img
@@ -744,6 +1047,14 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
           </div>
         </form>
       </div>
+
+      <PhotoCaptureModal
+        isOpen={cameraModalOpen}
+        lang={lang}
+        onClose={() => setCameraModalOpen(false)}
+        onCapture={processModelImageFile}
+        onFallbackUpload={() => modelImageUploadRef.current?.click()}
+      />
     </div>
   );
 };
