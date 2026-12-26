@@ -195,8 +195,8 @@ function buildLiveTools(allowWebSearch: boolean): Array<{ functionDeclarations: 
 function buildLiveSystemInstruction(ticket: LiveVoiceTicketRecord): string {
   const langRule =
     ticket.language === 'en'
-      ? 'Respond in clear natural English only.'
-      : 'Respond in clear natural Arabic only.';
+      ? 'Respond in clear natural English only. The user speaks English or Egyptian Arabic only — never interpret or transcribe speech as Hindi, Devanagari, Urdu, or any other language.'
+      : 'Respond in clear natural Arabic only. The user speaks Egyptian Arabic or English optical terms only — never interpret or transcribe speech as Hindi, Devanagari, Urdu, or any other language.';
 
   return [
     'You are Mido AI, the real-time voice business partner built inside Mido Optics.',
@@ -346,11 +346,22 @@ export function attachLiveVoiceWebSocket(httpServer: http.Server): WebSocketServ
             }
 
             if (serverContent?.inputTranscription?.text) {
-              sendToClient({
-                type: 'input_transcript',
-                text: serverContent.inputTranscription.text,
-                finished: Boolean(serverContent.inputTranscription.finished),
-              });
+              const rawInputText = serverContent.inputTranscription.text;
+              const isAllowedScript = !/[\u0679\u0688\u0691\u06BA\u06BE\u06C1\u06D2]/.test(
+                rawInputText,
+              ) &&
+                [...rawInputText].every(
+                  (ch) =>
+                    !/[\p{L}\p{M}]/u.test(ch) ||
+                    /[\p{Script=Arabic}\p{Script=Latin}\u064B-\u065F\u0670]/u.test(ch),
+                );
+              if (isAllowedScript) {
+                sendToClient({
+                  type: 'input_transcript',
+                  text: rawInputText,
+                  finished: Boolean(serverContent.inputTranscription.finished),
+                });
+              }
             }
 
             if (serverContent?.outputTranscription?.text) {

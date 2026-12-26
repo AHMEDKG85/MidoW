@@ -16,6 +16,25 @@ export const MIDO_LENS_GITHUB_URL = 'https://github.com/AHMEDKG85/lens-inventory
 
 export type LensEyeUsageRole = 'distance' | 'reading';
 export type LensMovementType = 'sale_out' | 'sale_restore';
+export type LensDeductionEyeMode = 'both' | 'R' | 'L';
+
+export interface LensEyeOptionInfo {
+  eye: 'R' | 'L';
+  lensType: string;
+  sph: string;
+  cyl: string;
+  qty: number;
+  availableQty: number;
+  status: 'in-stock' | 'low-stock' | 'out-of-stock' | 'missing-sheet' | 'invalid';
+}
+
+export interface LensEyeDeductionSummary {
+  rightItems: LensEyeOptionInfo[];
+  leftItems: LensEyeOptionInfo[];
+  hasRight: boolean;
+  hasLeft: boolean;
+  shouldPrompt: boolean;
+}
 
 export interface LensEyeRequirement {
   key: string;
@@ -351,12 +370,93 @@ export function didCustomerLensInputsChange(
   return false;
 }
 
+export function getLensEyeDeductionSummary(params: {
+  customer: CustomerRecord;
+  inventory: LensInventorySnapshot | null;
+  requirePreferredSheetMatch?: boolean;
+}): LensEyeDeductionSummary {
+  const { customer, inventory, requirePreferredSheetMatch = false } = params;
+  if (!inventory) {
+    return {
+      rightItems: [],
+      leftItems: [],
+      hasRight: false,
+      hasLeft: false,
+      shouldPrompt: false,
+    };
+  }
+
+  const allReqs = extractCustomerLensRequirements(customer);
+  const rightItems: LensEyeOptionInfo[] = [];
+  const leftItems: LensEyeOptionInfo[] = [];
+
+  for (const req of allReqs) {
+    if (
+      requirePreferredSheetMatch &&
+      !hasMatchingLensSheetInSnapshot(inventory, req.preferredLensName)
+    ) {
+      continue;
+    }
+
+    const availability = checkEyeLensAvailability(
+      req.eye,
+      req.tuple,
+      inventory,
+      req.preferredLensName
+    );
+    const info: LensEyeOptionInfo = {
+      eye: req.eye,
+      lensType: req.preferredLensName || availability.sheetName || 'عدسة طبية',
+      sph: req.sph,
+      cyl: req.cyl,
+      qty: Math.max(1, Math.trunc(Number(req.qty) || 1)),
+      availableQty:
+        availability.status === 'in-stock' || availability.status === 'low-stock'
+          ? Math.max(0, Math.floor(Number(availability.qty) || 0))
+          : 0,
+      status:
+        availability.status === 'in-stock' ||
+        availability.status === 'low-stock' ||
+        availability.status === 'invalid'
+          ? availability.status
+          : availability.status === 'order-needed'
+            ? 'out-of-stock'
+            : 'missing-sheet',
+    };
+
+    if (req.eye === 'R') {
+      rightItems.push(info);
+    } else {
+      leftItems.push(info);
+    }
+  }
+
+  const hasRight = rightItems.length > 0;
+  const hasLeft = leftItems.length > 0;
+  return {
+    rightItems,
+    leftItems,
+    hasRight,
+    hasLeft,
+    shouldPrompt: hasRight && hasLeft,
+  };
+}
+
+export function shouldPromptLensEyeDeduction(params: {
+  customer: CustomerRecord;
+  inventory: LensInventorySnapshot | null;
+  requirePreferredSheetMatch?: boolean;
+}): boolean {
+  return getLensEyeDeductionSummary(params).shouldPrompt;
+}
+
 export function evaluateAndPlanCustomerLensDeduction(params: {
   customer: CustomerRecord;
   inventory: LensInventorySnapshot | null;
   previousLedgerEntry?: LensOrderLedgerEntry | null;
   strictStockCheck?: boolean;
   requirePreferredSheetMatch?: boolean;
+  eyeMode?: LensDeductionEyeMode;
   ownerId?: string;
   nowMs?: number;
 }): LensDeductionPlan {
@@ -366,10 +466,17 @@ export function evaluateAndPlanCustomerLensDeduction(params: {
     previousLedgerEntry = null,
     strictStockCheck = false,
     requirePreferredSheetMatch = false,
+    eyeMode = 'both',
     ownerId,
     nowMs = Date.now(),
   } = params;
-  const requirements = extractCustomerLensRequirements(customer);
+  const allRequirements = extractCustomerLensRequirements(customer);
+  const requirements =
+    eyeMode === 'R'
+      ? allRequirements.filter((r) => r.eye === 'R')
+      : eyeMode === 'L'
+        ? allRequirements.filter((r) => r.eye === 'L')
+        : allRequirements;
 
   if (!inventory) {
     return {

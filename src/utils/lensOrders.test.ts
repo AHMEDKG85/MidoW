@@ -8,8 +8,10 @@ import {
   evaluateAndPlanCustomerLensDeduction,
   formatMissingLensOrderSummary,
   getDeductedLensesCount,
+  getLensEyeDeductionSummary,
   hasActiveDeductedLenses,
   mergeMissingLensOrdersForCustomer,
+  shouldPromptLensEyeDeduction,
   shouldSyncOrderLensDeductions,
 } from './lensOrders';
 import { parseLensInventoryBackupJson } from './optics';
@@ -515,3 +517,105 @@ test('didCustomerLensInputsChange and orderLensInputsChanged detect lens/Rx edit
     true
   );
 });
+
+test('evaluateAndPlanCustomerLensDeduction supports eyeMode R only, L only, and both', () => {
+  const snapshot = makeLensSnapshot();
+  const customer = makeCustomer({
+    id: 'cust_eye_mode',
+    status: 4,
+    lens: 'B.N',
+    r: ['-1.25', '-0.50', '90'],
+    l: ['-2.00', '0.00', '0'],
+  });
+
+  const rightOnly = evaluateAndPlanCustomerLensDeduction({
+    customer,
+    inventory: snapshot,
+    eyeMode: 'R',
+    strictStockCheck: false,
+    requirePreferredSheetMatch: true,
+  });
+  assert.equal(rightOnly.deductedCount, 1);
+  assert.deepEqual(
+    rightOnly.netDeltas.map((d) => [d.cellKey, d.delta]),
+    [['1.25|0.50', -1]]
+  );
+  assert.equal(rightOnly.missingOrders.length, 0);
+
+  const leftOnly = evaluateAndPlanCustomerLensDeduction({
+    customer,
+    inventory: snapshot,
+    eyeMode: 'L',
+    strictStockCheck: false,
+    requirePreferredSheetMatch: true,
+  });
+  assert.equal(leftOnly.deductedCount, 1);
+  assert.deepEqual(
+    leftOnly.netDeltas.map((d) => [d.cellKey, d.delta]),
+    [['2.00|plano', -1]]
+  );
+  assert.equal(leftOnly.missingOrders.length, 0);
+
+  const both = evaluateAndPlanCustomerLensDeduction({
+    customer,
+    inventory: snapshot,
+    eyeMode: 'both',
+    strictStockCheck: false,
+    requirePreferredSheetMatch: true,
+  });
+  assert.equal(both.deductedCount, 2);
+});
+
+test('shouldPromptLensEyeDeduction returns true only when both R and L match inventory', () => {
+  const snapshot = makeLensSnapshot();
+  const bothEyes = makeCustomer({
+    id: 'cust_both_eyes',
+    status: 4,
+    lens: 'B.N',
+    r: ['-1.25', '-0.50', '90'],
+    l: ['-2.00', '0.00', '0'],
+  });
+  const rightOnlyCustomer = makeCustomer({
+    id: 'cust_right_only',
+    status: 4,
+    lens: 'B.N',
+    r: ['-1.25', '-0.50', '90'],
+    l: ['-', '-', '-'],
+  });
+
+  assert.equal(
+    shouldPromptLensEyeDeduction({
+      customer: bothEyes,
+      inventory: snapshot,
+      requirePreferredSheetMatch: true,
+    }),
+    true
+  );
+  const summary = getLensEyeDeductionSummary({
+    customer: bothEyes,
+    inventory: snapshot,
+    requirePreferredSheetMatch: true,
+  });
+  assert.equal(summary.hasRight, true);
+  assert.equal(summary.hasLeft, true);
+  assert.equal(summary.rightItems[0]?.availableQty, 2);
+  assert.equal(summary.leftItems[0]?.availableQty, 1);
+
+  assert.equal(
+    shouldPromptLensEyeDeduction({
+      customer: bothEyes,
+      inventory: null,
+      requirePreferredSheetMatch: true,
+    }),
+    false
+  );
+  assert.equal(
+    shouldPromptLensEyeDeduction({
+      customer: rightOnlyCustomer,
+      inventory: snapshot,
+      requirePreferredSheetMatch: true,
+    }),
+    false
+  );
+});
+

@@ -35,6 +35,7 @@ import {
   buildRestoreLensDeltas,
   buildRestoreLensMovementRecords,
   evaluateAndPlanCustomerLensDeduction,
+  LensDeductionEyeMode,
   LensDeductionPlan,
   LensMissingOrder,
   LensMissingOrderStatus,
@@ -531,7 +532,11 @@ export function useLensInventory(shopUser: User | null = null) {
   const syncOrderLensDeductions = useCallback(
     async (
       customer: CustomerRecord,
-      options?: { strictStockCheck?: boolean; requirePreferredSheetMatch?: boolean }
+      options?: {
+        strictStockCheck?: boolean;
+        requirePreferredSheetMatch?: boolean;
+        eyeMode?: LensDeductionEyeMode;
+      }
     ): Promise<{
       deductedCount: number;
       restoredCount: number;
@@ -553,6 +558,7 @@ export function useLensInventory(shopUser: User | null = null) {
           previousLedgerEntry: previousLedger,
           strictStockCheck: options?.strictStockCheck ?? true,
           requirePreferredSheetMatch: options?.requirePreferredSheetMatch ?? false,
+          eyeMode: options?.eyeMode ?? 'both',
           ownerId: sharedOwnerId,
           nowMs,
         });

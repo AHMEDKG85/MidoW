@@ -1303,6 +1303,56 @@ test('assistant: الصوت يبدأ بـ Gemini ويستخدم Gemini Flash ا�
   }
 });
 
+test('assistant: transcribeAssistantAudio يرفض نصوص الهندية/الديفاناجاري ويعيد المحاولة للعربية أو يرجع 422', async () => {
+  const retryRes = await transcribeAssistantAudio(
+    {
+      audioBase64: 'UklGRiQAAABXQVZFZm10IBAAAAABAAEA',
+      mimeType: 'audio/webm',
+      language: 'ar',
+    },
+    'hindi-reject-retry',
+    {
+      audioAiClient: {
+        interactions: {
+          create: async () => ({ output_text: 'जय कामले' }),
+        },
+      },
+      aiClient: {
+        interactions: {
+          create: async () => ({ output_text: 'طيب أكثر مبيعنا' }),
+        },
+      },
+    },
+  );
+  assert.equal(retryRes.status, 200);
+  assert.equal(retryRes.json.ok, true);
+  assert.equal(retryRes.json.transcript, 'طيب أكثر مبيعنا');
+
+  const allBadRes = await transcribeAssistantAudio(
+    {
+      audioBase64: 'UklGRiQAAABXQVZFZm10IBAAAAABAAEA',
+      mimeType: 'audio/webm',
+      language: 'ar',
+    },
+    'hindi-reject-all',
+    {
+      audioAiClient: {
+        interactions: {
+          create: async () => ({ output_text: 'जय कामले' }),
+        },
+      },
+      aiClient: {
+        interactions: {
+          create: async () => ({ output_text: 'जय कामले' }),
+        },
+      },
+    },
+  );
+  assert.equal(allBadRes.status, 422);
+  assert.equal(allBadRes.json.ok, false);
+  assert.match(allBadRes.json.error || '', /العربية أو الإنجليزية/);
+});
+
 test('assistant: synthesizeAssistantSpeechStream ينتقل تلقائياً إلى gemini-3.8-flash-tts عند تعثر lite-tts', async () => {
   const modelsTried: string[] = [];
   const events: TtsStreamEvent[] = [];

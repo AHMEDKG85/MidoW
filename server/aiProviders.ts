@@ -1133,9 +1133,7 @@ export async function transcribeAudioWithGroq(params: {
   if (params.prompt) {
     form.append('prompt', params.prompt.slice(0, 400));
   }
-  if (params.language === 'ar' || params.language === 'en') {
-    form.append('language', params.language);
-  }
+  form.append('language', params.language === 'en' ? 'en' : 'ar');
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 12_000);

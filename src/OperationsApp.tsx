@@ -36,9 +36,13 @@ import { InvoiceModal } from './components/InvoiceModal';
 import { CustomerTrackView } from './components/CustomerTrackView';
 import { CustomerInput, RepairInput, useOpticsStore } from './hooks/useOpticsStore';
 import { useLensInventory } from './hooks/useLensInventory';
+import { LensEyeDeductionModal } from './components/LensEyeDeductionModal';
 import {
   didCustomerLensInputsChange,
+  getLensEyeDeductionSummary,
   hasActiveDeductedLenses,
+  LensDeductionEyeMode,
+  LensEyeDeductionSummary,
   shouldSyncOrderLensDeductions,
 } from './utils/lensOrders';
 import { usePickupNotifications } from './hooks/usePickupNotifications';
@@ -194,11 +198,86 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
   const [qrDeliverOpen, setQrDeliverOpen] = useState(false);
   const [shortcutsGuideOpen, setShortcutsGuideOpen] = useState(false);
   const [shareCardInput, setShareCardInput] = useState<ProductShareCardInput | null>(null);
+  const [lensEyePrompt, setLensEyePrompt] = useState<{
+    customerName: string;
+    summary: LensEyeDeductionSummary;
+  } | null>(null);
+  const lensEyeResolverRef = useRef<((mode: LensDeductionEyeMode | null) => void) | null>(null);
   const { prefs: shortcutPrefs } = useShortcutPreferences();
+
+  useEffect(() => {
+    return () => {
+      if (lensEyeResolverRef.current) {
+        lensEyeResolverRef.current(null);
+        lensEyeResolverRef.current = null;
+      }
+    };
+  }, []);
+
+  const settleLensEyePrompt = useCallback((choice: LensDeductionEyeMode | null) => {
+    const resolver = lensEyeResolverRef.current;
+    lensEyeResolverRef.current = null;
+    setLensEyePrompt(null);
+    if (resolver) {
+      resolver(choice);
+    }
+  }, []);
+
+  const formatLensDeductionNote = (
+    deductedCount: number,
+    eyeMode: LensDeductionEyeMode,
+    missingCount: number
+  ): string => {
+    const eyeSuffix =
+      eyeMode === 'R'
+        ? ' (عين يمين فقط)'
+        : eyeMode === 'L'
+          ? ' (عين شمال فقط)'
+          : '';
+    if (missingCount > 0) {
+      return ` · تم خصم ${deductedCount} عدسة${eyeSuffix} من الاستوك وتسجيل ${missingCount} طلب ناقص`;
+    }
+    if (eyeMode === 'R') {
+      return ' · تم خصم عدسة العين اليمين فقط من الاستوك';
+    }
+    if (eyeMode === 'L') {
+      return ' · تم خصم عدسة العين الشمال فقط من الاستوك';
+    }
+    return ` · تم خصم ${deductedCount} عدسة من الاستوك`;
+  };
 
   const uiLanguage = resolveUiLanguage(store.settings.uiLanguage);
 
   const lensBridge = useLensInventory(store.user);
+  const requestLensEyeMode = useCallback(
+    (
+      customer: CustomerRecord,
+      options: { requirePreferredSheetMatch?: boolean; shouldAsk: boolean }
+    ): Promise<LensDeductionEyeMode | null> => {
+      if (!options.shouldAsk) {
+        return Promise.resolve('both');
+      }
+      const summary = getLensEyeDeductionSummary({
+        customer,
+        inventory: lensBridge.inventory,
+        requirePreferredSheetMatch: options.requirePreferredSheetMatch ?? true,
+      });
+      if (!summary.shouldPrompt) {
+        return Promise.resolve('both');
+      }
+      if (lensEyeResolverRef.current) {
+        lensEyeResolverRef.current(null);
+      }
+      return new Promise<LensDeductionEyeMode | null>((resolve) => {
+        lensEyeResolverRef.current = resolve;
+        setLensEyePrompt({
+          customerName: customer.name || '',
+          summary,
+        });
+      });
+    },
+    [lensBridge.inventory]
+  );
   const inventoryStore = useInventoryStore('mido_app', {
     loadHeavyHistory: routeState.page === 'inventory',
   });
@@ -541,25 +620,34 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
       })
     ) {
       try {
-        const lensSyncRes = await lensBridge.syncOrderLensDeductions(record, {
-          strictStockCheck: false,
+        const shouldAsk =
+          isNew || stageJustBecameReady || orderLensInputsChanged || !hasExistingLensLedger;
+        const selectedEyeMode = await requestLensEyeMode(record, {
           requirePreferredSheetMatch: true,
+          shouldAsk,
         });
-        if (
-          lensSyncRes.netDeltasCount > 0 &&
-          lensSyncRes.deductedCount > 0 &&
-          lensSyncRes.missingOrders.length > 0
-        ) {
-          lensSyncNote = ` · تم خصم ${lensSyncRes.deductedCount} عدسة من المخزن وتسجيل ${lensSyncRes.missingOrders.length} طلب ناقص`;
-        } else if (lensSyncRes.netDeltasCount > 0 && lensSyncRes.deductedCount > 0) {
-          lensSyncNote = ` · تم خصم ${lensSyncRes.deductedCount} عدسة من المخزن`;
-        } else if (lensSyncRes.netDeltasCount > 0 && lensSyncRes.restoredCount > 0) {
-          lensSyncNote = ` · تم استرجاع ${lensSyncRes.restoredCount} عدسة إلى المخزن`;
-        } else if (
-          lensSyncRes.missingOrders.length > 0 &&
-          (isNew || stageJustBecameReady || orderLensInputsChanged)
-        ) {
-          lensSyncNote = ' · مقاس العدسة غير متوفر بالمخزن (أُضيف لقائمة النواقص)';
+        if (!selectedEyeMode) {
+          lensSyncNote = ' · تم تخطي خصم العدسات من الاستوك';
+        } else {
+          const lensSyncRes = await lensBridge.syncOrderLensDeductions(record, {
+            strictStockCheck: false,
+            requirePreferredSheetMatch: true,
+            eyeMode: selectedEyeMode,
+          });
+          if (lensSyncRes.netDeltasCount > 0 && lensSyncRes.deductedCount > 0) {
+            lensSyncNote = formatLensDeductionNote(
+              lensSyncRes.deductedCount,
+              selectedEyeMode,
+              lensSyncRes.missingOrders.length
+            );
+          } else if (lensSyncRes.netDeltasCount > 0 && lensSyncRes.restoredCount > 0) {
+            lensSyncNote = ` · تم استرجاع ${lensSyncRes.restoredCount} عدسة إلى المخزن`;
+          } else if (
+            lensSyncRes.missingOrders.length > 0 &&
+            (isNew || stageJustBecameReady || orderLensInputsChanged)
+          ) {
+            lensSyncNote = ' · مقاس العدسة غير متوفر بالمخزن (أُضيف لقائمة النواقص)';
+          }
         }
       } catch (err) {
         lensSyncNote =
@@ -645,16 +733,27 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
         })
       ) {
         try {
-          const lensSyncRes = await lensBridge.syncOrderLensDeductions(updated, {
-            strictStockCheck: false,
+          const selectedEyeMode = await requestLensEyeMode(updated, {
             requirePreferredSheetMatch: true,
+            shouldAsk: stageJustBecameReady || !hasExistingLensLedger,
           });
-          if (lensSyncRes.deductedCount > 0 && lensSyncRes.missingOrders.length > 0) {
-            lensSyncNote = ` · تم خصم ${lensSyncRes.deductedCount} عدسة من الاستوك وتسجيل ${lensSyncRes.missingOrders.length} طلب ناقص`;
-          } else if (lensSyncRes.deductedCount > 0) {
-            lensSyncNote = ` · تم خصم ${lensSyncRes.deductedCount} عدسة من الاستوك`;
-          } else if (lensSyncRes.missingOrders.length > 0) {
-            lensSyncNote = ' · مقاس العدسة غير متوفر بالاستوك (أُضيف لقائمة النواقص)';
+          if (!selectedEyeMode) {
+            lensSyncNote = ' · تم تخطي خصم العدسات من الاستوك';
+          } else {
+            const lensSyncRes = await lensBridge.syncOrderLensDeductions(updated, {
+              strictStockCheck: false,
+              requirePreferredSheetMatch: true,
+              eyeMode: selectedEyeMode,
+            });
+            if (lensSyncRes.deductedCount > 0) {
+              lensSyncNote = formatLensDeductionNote(
+                lensSyncRes.deductedCount,
+                selectedEyeMode,
+                lensSyncRes.missingOrders.length
+              );
+            } else if (lensSyncRes.missingOrders.length > 0) {
+              lensSyncNote = ' · مقاس العدسة غير متوفر بالاستوك (أُضيف لقائمة النواقص)';
+            }
           }
         } catch (err) {
           lensSyncNote =
@@ -816,18 +915,29 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
         })
       ) {
         try {
-          const lensSyncRes = await lensBridge.syncOrderLensDeductions(updated, {
-            strictStockCheck: false,
+          const selectedEyeMode = await requestLensEyeMode(updated, {
             requirePreferredSheetMatch: true,
+            shouldAsk:
+              prevStage < ORDER_READY_STAGE || hadPendingMissingOrder || !hadActiveLensLedger,
           });
-          if (lensSyncRes.netDeltasCount > 0 && lensSyncRes.deductedCount > 0) {
-            lensDeductedCount = lensSyncRes.deductedCount;
-            lensSyncNote =
-              lensSyncRes.missingOrders.length > 0
-                ? ` · تم خصم ${lensSyncRes.deductedCount} عدسة من الاستوك وتسجيل ${lensSyncRes.missingOrders.length} طلب ناقص`
-                : ` · تم خصم ${lensSyncRes.deductedCount} عدسة من الاستوك`;
-          } else if (lensSyncRes.missingOrders.length > 0) {
-            lensSyncNote = ' · مقاس العدسة غير متوفر بالاستوك (أُضيف لقائمة النواقص)';
+          if (!selectedEyeMode) {
+            lensSyncNote = ' · تم تخطي خصم العدسات من الاستوك';
+          } else {
+            const lensSyncRes = await lensBridge.syncOrderLensDeductions(updated, {
+              strictStockCheck: false,
+              requirePreferredSheetMatch: true,
+              eyeMode: selectedEyeMode,
+            });
+            if (lensSyncRes.netDeltasCount > 0 && lensSyncRes.deductedCount > 0) {
+              lensDeductedCount = lensSyncRes.deductedCount;
+              lensSyncNote = formatLensDeductionNote(
+                lensSyncRes.deductedCount,
+                selectedEyeMode,
+                lensSyncRes.missingOrders.length
+              );
+            } else if (lensSyncRes.missingOrders.length > 0) {
+              lensSyncNote = ' · مقاس العدسة غير متوفر بالاستوك (أُضيف لقائمة النواقص)';
+            }
           }
         } catch (err) {
           lensSyncNote =
@@ -2505,6 +2615,15 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
               ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
           }, 120);
         }}
+      />
+
+      <LensEyeDeductionModal
+        isOpen={Boolean(lensEyePrompt)}
+        customerName={lensEyePrompt?.customerName || ''}
+        summary={lensEyePrompt?.summary || null}
+        lang={uiLanguage}
+        onSelect={(mode) => settleLensEyePrompt(mode)}
+        onCancel={() => settleLensEyePrompt(null)}
       />
 
       {toastMsg && (

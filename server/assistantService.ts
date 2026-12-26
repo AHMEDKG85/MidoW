@@ -2130,6 +2130,22 @@ export interface TranscribeDeps {
   };
 }
 
+const PURE_URDU_CHARS_RE = /[\u0679\u0688\u0691\u06BA\u06BE\u06C1\u06D2]/;
+
+export function hasDisallowedTranscriptScript(text: string): boolean {
+  const trimmed = String(text || '').trim();
+  if (!trimmed) return false;
+  if (PURE_URDU_CHARS_RE.test(trimmed)) return true;
+  for (const ch of trimmed) {
+    if (/[\p{L}\p{M}]/u.test(ch)) {
+      if (!/[\p{Script=Arabic}\p{Script=Latin}\u064B-\u065F\u0670]/u.test(ch)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 export async function transcribeAssistantAudio(
   body: unknown,
   rateKey: string,
@@ -2160,11 +2176,15 @@ export async function transcribeAssistantAudio(
   }
 
   const mimeType = normalizeAudioMimeType(obj.mimeType);
+  const preferredLang: 'ar' | 'en' = obj.language === 'en' ? 'en' : 'ar';
   const promptText =
-    'Transcribe verbatim in original language (Arabic, English, numbers, optical terms SPH, CYL, AXIS, ADD, IPD). Return ONLY the transcript.';
+    preferredLang === 'en'
+      ? 'Transcribe this audio verbatim strictly in English (or Arabic only if clearly spoken in Arabic), digits, and optical terms (SPH, CYL, AXIS, ADD, IPD, B.N., PH.G, Blue Cut, Mido Optics). NEVER output Hindi, Devanagari, Urdu, Chinese, Japanese, Korean, Cyrillic, or any script other than English/Latin and Arabic. Return ONLY the transcript.'
+      : 'Transcribe this audio verbatim strictly in Arabic (Egyptian Arabic as spoken) or English optical terms (SPH, CYL, AXIS, ADD, IPD, B.N., PH.G, Blue Cut, Mido Optics) and digits ONLY. NEVER output Hindi, Devanagari, Urdu, Chinese, Japanese, Korean, Cyrillic, or any script other than Arabic and English/Latin. Return ONLY the transcript.';
 
   let lastGeminiErrMsg = '';
   let geminiProducedEmpty = false;
+  let sawDisallowedScript = false;
 
   if (hasGeminiAccess) {
     const audioAi = (deps?.audioAiClient ?? getFastAudioAiClient(apiKey)) as {
@@ -2189,9 +2209,15 @@ export async function transcribeAssistantAudio(
       });
       const transcript = (interaction.output_text ?? '').trim();
       if (transcript) {
-        return { status: 200, json: { ok: true, transcript } };
+        if (hasDisallowedTranscriptScript(transcript)) {
+          sawDisallowedScript = true;
+          recordAiEvent('warn', 'live', 'Gemini primary transcribe returned disallowed script; retrying fallback.');
+        } else {
+          return { status: 200, json: { ok: true, transcript } };
+        }
+      } else {
+        geminiProducedEmpty = true;
       }
-      geminiProducedEmpty = true;
     } catch (err) {
       lastGeminiErrMsg = err instanceof Error ? err.message : String(err);
       recordAiEvent('warn', 'live', `Gemini transcribe primary failed: ${lastGeminiErrMsg}`);
@@ -2223,9 +2249,19 @@ export async function transcribeAssistantAudio(
         });
         const transcript = (res.output_text ?? '').trim();
         if (transcript) {
-          return { status: 200, json: { ok: true, transcript } };
+          if (hasDisallowedTranscriptScript(transcript)) {
+            sawDisallowedScript = true;
+            recordAiEvent(
+              'warn',
+              'live',
+              `Gemini Flash transcribe (${candidate.model}) returned disallowed script; retrying fallback.`,
+            );
+          } else {
+            return { status: 200, json: { ok: true, transcript } };
+          }
+        } else {
+          geminiProducedEmpty = true;
         }
-        geminiProducedEmpty = true;
       } catch (err) {
         lastGeminiErrMsg = err instanceof Error ? err.message : String(err);
         recordAiEvent(
@@ -2246,10 +2282,15 @@ export async function transcribeAssistantAudio(
       audioBase64: cleanBase64,
       mimeType,
       prompt: 'Mido Optics, SPH, CYL, AXIS, ADD, IPD, B.N., PH.G, Blue Cut, عميل, نظارة, عدسات, كشف',
-      language: obj.language,
+      language: preferredLang,
     });
     if (groqSttRes.ok && groqSttRes.transcript) {
-      return { status: 200, json: { ok: true, transcript: groqSttRes.transcript } };
+      if (hasDisallowedTranscriptScript(groqSttRes.transcript)) {
+        sawDisallowedScript = true;
+        recordAiEvent('warn', 'live', 'Groq Whisper returned disallowed script.');
+      } else {
+        return { status: 200, json: { ok: true, transcript: groqSttRes.transcript } };
+      }
     }
     if (!hasGeminiAccess) {
       if (groqSttRes.status === 401 || groqSttRes.status === 403) {
@@ -2287,6 +2328,15 @@ export async function transcribeAssistantAudio(
     return {
       status: 429,
       json: { ok: false, error: 'خدمة الصوت وصلت للحد المسموح حالياً، جرّب بعد شوية.' },
+    };
+  }
+  if (sawDisallowedScript) {
+    return {
+      status: 422,
+      json: {
+        ok: false,
+        error: 'لم أفهم الصوت بوضوح — تحدث بالعربية أو الإنجليزية وحاول مرة أخرى.',
+      },
     };
   }
   if (geminiProducedEmpty && !lastGeminiErrMsg) {
