@@ -67,7 +67,7 @@ export const LiveVoiceHud: React.FC<LiveVoiceHudProps> = ({
         ? 'أسمعك الآن... تكلّم أو اضغط إرسال'
         : 'مكالمة صوتية نشطة (تكلّم بحرية)'
       : state === 'speaking' && mode === 'turn_based'
-        ? 'المساعد يتحدث (اضغط مقاطعة للإيقاف)'
+        ? 'المساعد يتحدث (تكلّم لمقاطعته أو اضغط مقاطعة)'
         : meta.ar;
   const barMultipliers = [0.42, 0.78, 1.0, 0.72, 0.48];
   const normalizedLevel = muted ? 0.14 : Math.min(1, Math.max(0.18, micLevel * 6.5));

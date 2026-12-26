@@ -322,6 +322,7 @@ export class StreamingSpeechController {
   private skipServerTts = false;
   private browserFallbackUsed = false;
   private pendingPcmByte: number | null = null;
+  private playbackGen = 0;
 
   private ensureAudioContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -729,10 +730,14 @@ export class StreamingSpeechController {
 
     const controller = new AbortController();
     this.abortControllers.add(controller);
+    const timeoutId =
+      typeof window !== 'undefined'
+        ? window.setTimeout(() => controller.abort(), 20_000)
+        : null;
 
     try {
       const headers = await seg.opts.getAuthHeaders();
-      if (this.disposed) return null;
+      if (this.disposed || controller.signal.aborted) return null;
 
       const res = await fetch('/api/assistant/tts', {
         method: 'POST',
@@ -851,6 +856,9 @@ export class StreamingSpeechController {
       setClientCachedTts(seg.cacheKey, entry);
       return entry;
     } finally {
+      if (timeoutId !== null && typeof window !== 'undefined') {
+        window.clearTimeout(timeoutId);
+      }
       this.abortControllers.delete(controller);
     }
   }
@@ -958,8 +966,9 @@ export class StreamingSpeechController {
   private async drainQueue(onError?: (err: Error) => void): Promise<void> {
     if (this.processing) return;
     this.processing = true;
+    const drainGen = this.playbackGen;
     try {
-      while (this.queue.length > 0 && !this.disposed) {
+      while (this.queue.length > 0 && !this.disposed && drainGen === this.playbackGen) {
         const seg = this.queue.shift()!;
         const segmentPromise = this.runSegment(seg);
         // Kick off background prefetches immediately after the active segment starts fetching
@@ -967,17 +976,22 @@ export class StreamingSpeechController {
         try {
           await segmentPromise;
         } catch (err) {
-          const handler = seg.opts.onError ?? onError;
-          handler?.(err instanceof Error ? err : new Error(String(err)));
+          if (drainGen === this.playbackGen) {
+            const handler = seg.opts.onError ?? onError;
+            handler?.(err instanceof Error ? err : new Error(String(err)));
+          }
         }
       }
-      if (!this.disposed) {
+      if (!this.disposed && drainGen === this.playbackGen) {
         await this.waitForScheduledAudioDrain();
       }
     } finally {
       this.processing = false;
       const resolvers = this.idleResolvers.splice(0, this.idleResolvers.length);
       for (const resolve of resolvers) resolve();
+      if (!this.disposed && this.queue.length > 0) {
+        void this.drainQueue(onError);
+      }
     }
   }
 
@@ -996,6 +1010,7 @@ export class StreamingSpeechController {
    */
   public clearPlayback(): void {
     if (this.disposed) return;
+    this.playbackGen += 1;
     this.queue = [];
     this.startedPlayback = false;
     this.browserFallbackUsed = false;

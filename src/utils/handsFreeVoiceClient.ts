@@ -1,14 +1,18 @@
 /**
  * Browser Hands-Free Voice Call client for environments without WebSocket relay (e.g. Vercel Serverless).
- * Uses Web Audio AnalyserNode for real-time mic levels + adaptive VAD silence detection,
- * recording spoken turns via MediaRecorder without closing the microphone stream between turns.
+ * Uses Web Audio AnalyserNode for real-time mic levels, adaptive VAD silence detection,
+ * and continuous barge-in monitoring so the user can interrupt AI replies by speaking naturally.
  */
+
+import { stepBargeInDetector, stepListeningVad } from './voiceTurnControl';
 
 export interface HandsFreeVoiceClientCallbacks {
   onMicLevel?: (rms: number) => void;
   onSpeechDetectedChange?: (speaking: boolean) => void;
+  onBargeIn?: () => void;
   onTurnAudio: (blob: Blob, mimeType: string) => void;
   onError?: (message: string) => void;
+  silenceCommitMs?: number;
 }
 
 const MIME_CANDIDATES = [
@@ -17,6 +21,8 @@ const MIME_CANDIDATES = [
   'audio/mp4',
   'audio/ogg;codecs=opus',
 ];
+
+const MIN_TURN_BLOB_BYTES = 400;
 
 export class HandsFreeLiveVoiceClient {
   private stream: MediaStream | null = null;
@@ -27,24 +33,30 @@ export class HandsFreeLiveVoiceClient {
   private meterTimer: number | null = null;
 
   private recorder: MediaRecorder | null = null;
+  private recorderSeq = 0;
   private chunks: Blob[] = [];
   private chosenMime = '';
   private turnStartedAtMs = 0;
   private speechStartedAtMs = 0;
   private lastSpeechAtMs = 0;
   private hasSpokenInTurn = false;
-  private discardCurrentTurn = false;
   private noiseFloor = 0.008;
   private calibrationFrames = 0;
+
+  private bargeInStartedAtMs = 0;
+  private lastBargeInAtMs = 0;
+  private monitorBargeIn = false;
 
   private muted = false;
   private paused = false;
   private disposed = false;
 
+  private readonly silenceCommitMs: number;
   private readonly callbacks: HandsFreeVoiceClientCallbacks;
 
   constructor(callbacks: HandsFreeVoiceClientCallbacks) {
     this.callbacks = callbacks;
+    this.silenceCommitMs = callbacks.silenceCommitMs ?? 1000;
   }
 
   public async start(): Promise<void> {
@@ -97,7 +109,16 @@ export class HandsFreeLiveVoiceClient {
     }
     this.meterTimer = window.setInterval(() => {
       if (this.disposed) return;
-      if (this.muted || this.paused || !this.analyser || !this.freqBuffer) {
+      if (this.muted || !this.analyser || !this.freqBuffer) {
+        this.callbacks.onMicLevel?.(0);
+        return;
+      }
+      if (this.audioCtx && this.audioCtx.state === 'suspended') {
+        void this.audioCtx.resume().catch(() => {});
+      }
+
+      // If paused and not monitoring for voice barge-in, stay quiet.
+      if (this.paused && !this.monitorBargeIn) {
         this.callbacks.onMicLevel?.(0);
         return;
       }
@@ -112,53 +133,100 @@ export class HandsFreeLiveVoiceClient {
       this.callbacks.onMicLevel?.(rms);
 
       const now = Date.now();
-      const speechThreshold = Math.max(0.011, Math.min(0.04, this.noiseFloor * 2.2));
-      if (rms >= speechThreshold) {
-        if (!this.speechStartedAtMs) {
-          this.speechStartedAtMs = now;
+
+      // While AI is thinking/speaking, watch for sustained user speech above echo threshold.
+      if (this.paused && this.monitorBargeIn) {
+        const barge = stepBargeInDetector({
+          rms,
+          nowMs: now,
+          noiseFloor: this.noiseFloor,
+          bargeInStartedAtMs: this.bargeInStartedAtMs,
+          lastBargeInAtMs: this.lastBargeInAtMs,
+        });
+        this.bargeInStartedAtMs = barge.bargeInStartedAtMs;
+        this.lastBargeInAtMs = barge.lastBargeInAtMs;
+        if (barge.triggered) {
+          this.paused = false;
+          this.monitorBargeIn = false;
+          this.callbacks.onBargeIn?.();
+          if (!this.disposed && !this.muted) {
+            this.startTurnRecorder(true);
+          }
         }
-        if (!this.hasSpokenInTurn && now - this.speechStartedAtMs >= 110) {
-          this.hasSpokenInTurn = true;
-          this.callbacks.onSpeechDetectedChange?.(true);
-        }
-        this.lastSpeechAtMs = now;
-      } else {
-        this.speechStartedAtMs = 0;
-        const alpha = this.calibrationFrames < 15 ? 0.2 : 0.08;
-        this.noiseFloor = this.noiseFloor * (1 - alpha) + Math.min(0.025, rms) * alpha;
-        this.calibrationFrames += 1;
+        return;
       }
 
-      // Auto-commit turn after ~1100ms of silence following detected speech, or 25s max turn
+      // Ensure a recorder is always running when actively listening.
+      if (!this.paused && !this.muted && (!this.recorder || this.recorder.state === 'inactive')) {
+        this.startTurnRecorder(false);
+      }
+
+      const vad = stepListeningVad({
+        rms,
+        nowMs: now,
+        noiseFloor: this.noiseFloor,
+        calibrationFrames: this.calibrationFrames,
+        speechStartedAtMs: this.speechStartedAtMs,
+        lastSpeechAtMs: this.lastSpeechAtMs,
+        hasSpokenInTurn: this.hasSpokenInTurn,
+        turnStartedAtMs: this.turnStartedAtMs,
+        silenceCommitMs: this.silenceCommitMs,
+      });
+
+      this.noiseFloor = vad.noiseFloor;
+      this.calibrationFrames = vad.calibrationFrames;
+      this.speechStartedAtMs = vad.speechStartedAtMs;
+      this.lastSpeechAtMs = vad.lastSpeechAtMs;
+      this.hasSpokenInTurn = vad.hasSpokenInTurn;
+
+      if (vad.speechJustStarted) {
+        this.callbacks.onSpeechDetectedChange?.(true);
+      }
+
       if (this.recorder && this.recorder.state === 'recording') {
-        const silenceMs = this.hasSpokenInTurn ? now - this.lastSpeechAtMs : 0;
-        const turnElapsedMs = now - this.turnStartedAtMs;
-        if ((this.hasSpokenInTurn && silenceMs >= 1100) || (this.hasSpokenInTurn && turnElapsedMs >= 25_000)) {
+        if (vad.shouldCommitTurn) {
           this.commitCurrentTurn();
-        } else if (!this.hasSpokenInTurn && turnElapsedMs >= 15_000) {
-          // Rotate silent buffer cleanly so audio blob doesn't accumulate long silence
-          this.discardCurrentTurn = true;
-          try {
-            this.recorder.stop();
-          } catch {
-            // ignore
-          }
+        } else if (vad.shouldRotateIdle) {
+          this.discardAndResetRecorder();
+          this.startTurnRecorder(false);
         }
       }
     }, 50);
   }
 
-  private startTurnRecorder(): void {
-    if (this.disposed || this.paused || this.muted || !this.stream) return;
-    if (this.recorder && this.recorder.state !== 'inactive') return;
-
+  private discardAndResetRecorder(): void {
+    this.recorderSeq += 1;
+    const prev = this.recorder;
+    this.recorder = null;
     this.chunks = [];
     this.hasSpokenInTurn = false;
     this.speechStartedAtMs = 0;
     this.lastSpeechAtMs = 0;
-    this.turnStartedAtMs = Date.now();
-    this.discardCurrentTurn = false;
-    this.callbacks.onSpeechDetectedChange?.(false);
+    if (prev && prev.state !== 'inactive') {
+      try {
+        prev.ondataavailable = null;
+        prev.onstop = null;
+        prev.onerror = null;
+        prev.stop();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  private startTurnRecorder(triggeredByBargeIn = false): void {
+    if (this.disposed || this.paused || this.muted || !this.stream) return;
+    if (this.recorder && this.recorder.state !== 'inactive') return;
+
+    const now = Date.now();
+    const seq = ++this.recorderSeq;
+    this.chunks = [];
+    this.hasSpokenInTurn = triggeredByBargeIn;
+    this.speechStartedAtMs = triggeredByBargeIn ? now : 0;
+    this.lastSpeechAtMs = triggeredByBargeIn ? now : 0;
+    this.turnStartedAtMs = now;
+    this.bargeInStartedAtMs = 0;
+    this.callbacks.onSpeechDetectedChange?.(triggeredByBargeIn);
 
     try {
       const rec = this.chosenMime
@@ -166,13 +234,22 @@ export class HandsFreeLiveVoiceClient {
         : new MediaRecorder(this.stream);
 
       rec.ondataavailable = (ev) => {
+        if (seq !== this.recorderSeq || this.disposed) return;
         if (ev.data && ev.data.size > 0) {
           this.chunks.push(ev.data);
         }
       };
 
+      rec.onerror = () => {
+        if (seq !== this.recorderSeq || this.disposed) return;
+        this.discardAndResetRecorder();
+        if (!this.paused && !this.muted) {
+          this.startTurnRecorder(false);
+        }
+      };
+
       rec.onstop = () => {
-        const shouldDiscard = this.discardCurrentTurn || this.disposed;
+        if (seq !== this.recorderSeq || this.disposed) return;
         const hadSpeech = this.hasSpokenInTurn;
         const capturedChunks = [...this.chunks];
         const mime = rec.mimeType || this.chosenMime || 'audio/webm';
@@ -181,25 +258,27 @@ export class HandsFreeLiveVoiceClient {
         this.chunks = [];
         this.hasSpokenInTurn = false;
         this.speechStartedAtMs = 0;
+        this.lastSpeechAtMs = 0;
         this.callbacks.onSpeechDetectedChange?.(false);
 
-        if (!shouldDiscard && hadSpeech && capturedChunks.length > 0) {
+        if (!this.paused && !this.muted && hadSpeech && capturedChunks.length > 0) {
           const blob = new Blob(capturedChunks, { type: mime });
-          if (blob.size >= 1400) {
+          if (blob.size >= MIN_TURN_BLOB_BYTES) {
             this.callbacks.onTurnAudio(blob, mime);
             return;
           }
         }
 
-        // If discarded or too tiny, keep listening cleanly when still active
+        // If too tiny or silently stopped while still active, keep listening seamlessly.
         if (!this.disposed && !this.paused && !this.muted) {
-          this.startTurnRecorder();
+          this.startTurnRecorder(false);
         }
       };
 
       this.recorder = rec;
       rec.start(100);
     } catch (err) {
+      this.recorder = null;
       this.callbacks.onError?.(
         err instanceof Error ? err.message : 'تعذر بدء التقاط الصوت.',
       );
@@ -210,35 +289,43 @@ export class HandsFreeLiveVoiceClient {
     if (this.disposed) return;
     if (this.recorder && this.recorder.state === 'recording') {
       this.hasSpokenInTurn = true;
-      this.discardCurrentTurn = false;
       try {
         this.recorder.stop();
       } catch {
-        // ignore
+        this.discardAndResetRecorder();
       }
     }
   }
 
-  public pauseListening(): void {
+  /**
+   * Stops capturing turn audio while the assistant is thinking/speaking,
+   * optionally keeping the analyser alive to detect natural voice barge-in.
+   */
+  public pauseListening(opts: { monitorBargeIn?: boolean } = {}): void {
     this.paused = true;
-    this.discardCurrentTurn = true;
-    this.callbacks.onMicLevel?.(0);
+    this.monitorBargeIn = Boolean(opts.monitorBargeIn);
+    this.bargeInStartedAtMs = 0;
     this.callbacks.onSpeechDetectedChange?.(false);
-    if (this.recorder && this.recorder.state !== 'inactive') {
-      try {
-        this.recorder.stop();
-      } catch {
-        this.recorder = null;
-      }
+    if (!this.monitorBargeIn) {
+      this.callbacks.onMicLevel?.(0);
     }
+    this.discardAndResetRecorder();
   }
 
-  public resumeListening(): void {
+  public resumeListening(opts: { forceFreshRecorder?: boolean } = {}): void {
     if (this.disposed) return;
     this.paused = false;
+    this.monitorBargeIn = false;
+    this.bargeInStartedAtMs = 0;
     this.calibrationFrames = 0;
+    if (this.audioCtx && this.audioCtx.state === 'suspended') {
+      void this.audioCtx.resume().catch(() => {});
+    }
+    if (opts.forceFreshRecorder) {
+      this.discardAndResetRecorder();
+    }
     if (!this.muted) {
-      this.startTurnRecorder();
+      this.startTurnRecorder(false);
     }
   }
 
@@ -250,18 +337,15 @@ export class HandsFreeLiveVoiceClient {
       }
     }
     if (mute) {
-      this.discardCurrentTurn = true;
+      this.bargeInStartedAtMs = 0;
       this.callbacks.onMicLevel?.(0);
       this.callbacks.onSpeechDetectedChange?.(false);
-      if (this.recorder && this.recorder.state !== 'inactive') {
-        try {
-          this.recorder.stop();
-        } catch {
-          this.recorder = null;
-        }
-      }
+      this.discardAndResetRecorder();
     } else if (!this.paused && !this.disposed) {
-      this.startTurnRecorder();
+      if (this.audioCtx && this.audioCtx.state === 'suspended') {
+        void this.audioCtx.resume().catch(() => {});
+      }
+      this.startTurnRecorder(false);
     }
   }
 
@@ -281,20 +365,12 @@ export class HandsFreeLiveVoiceClient {
   public stop(): void {
     this.disposed = true;
     this.paused = true;
-    this.discardCurrentTurn = true;
+    this.monitorBargeIn = false;
     if (this.meterTimer !== null) {
       window.clearInterval(this.meterTimer);
       this.meterTimer = null;
     }
-    if (this.recorder && this.recorder.state !== 'inactive') {
-      try {
-        this.recorder.stop();
-      } catch {
-        // ignore
-      }
-    }
-    this.recorder = null;
-    this.chunks = [];
+    this.discardAndResetRecorder();
     try {
       this.sourceNode?.disconnect();
       this.analyser?.disconnect();

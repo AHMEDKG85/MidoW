@@ -1,12 +1,15 @@
 import crypto from 'node:crypto';
 import type http from 'node:http';
 import {
+  ActivityHandling,
   Behavior,
+  EndSensitivity,
   type FunctionDeclaration,
   InteractionStatus,
   type LiveServerMessage,
   Modality,
   type Session,
+  StartSensitivity,
   ThinkingLevel,
   Type,
 } from '@google/genai';
@@ -354,6 +357,16 @@ export function attachLiveVoiceWebSocket(httpServer: http.Server): WebSocketServ
           thinkingConfig: {
             thinkingLevel: ThinkingLevel.MINIMAL,
           },
+          realtimeInputConfig: {
+            activityHandling: ActivityHandling.START_OF_ACTIVITY_INTERRUPTS,
+            automaticActivityDetection: {
+              disabled: false,
+              startOfSpeechSensitivity: StartSensitivity.START_SENSITIVITY_HIGH,
+              endOfSpeechSensitivity: EndSensitivity.END_SENSITIVITY_HIGH,
+              prefixPaddingMs: 200,
+              silenceDurationMs: 800,
+            },
+          },
           inputAudioTranscription: {},
           outputAudioTranscription: {},
           tools: buildLiveTools(ticket.allowWebSearch),
@@ -412,12 +425,20 @@ export function attachLiveVoiceWebSocket(httpServer: http.Server): WebSocketServ
               }
             }
 
+            if (message.goAway) {
+              sendToClient({
+                type: 'go_away',
+                timeLeft: message.goAway.timeLeft || '',
+              });
+            }
+
             const status = serverContent?.interactionStatus;
             if (status === InteractionStatus.IN_PROGRESS) {
               sendToClient({ type: 'interaction_status', status: 'in_progress' });
             } else if (status === InteractionStatus.IDLE) {
               sendToClient({ type: 'interaction_status', status: 'idle' });
-            } else if (serverContent?.turnComplete) {
+            }
+            if (serverContent?.turnComplete) {
               sendToClient({ type: 'turn_complete' });
             }
 
@@ -613,9 +634,20 @@ export function attachLiveVoiceWebSocket(httpServer: http.Server): WebSocketServ
           });
         } else if (msg.type === 'end_audio') {
           session.sendRealtimeInput({ audioStreamEnd: true });
+        } else if (msg.type === 'interrupt') {
+          // Client triggered barge-in manually or via local VAD; notify client so turn state resets immediately.
+          sendToClient({ type: 'interrupted' });
         }
-      } catch {
-        // ignore malformed frames or closing session race
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : String(err);
+        if (/closed|not open|disconnected|websocket/i.test(errMsg)) {
+          recordAiEvent('warn', 'live', `Gemini Live send failed on closed session: ${errMsg}`);
+          sendToClient({ type: 'closed' });
+          cleanup();
+          if (clientWs.readyState === WebSocket.OPEN) {
+            clientWs.close(1012, 'Gemini session closed');
+          }
+        }
       }
     });
 

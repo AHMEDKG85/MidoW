@@ -6,6 +6,7 @@
  */
 
 import { computeScheduledStartTime, parsePcmSampleRate } from './speechPipeline';
+import { shouldDropTrailingAudioPacket } from './voiceTurnControl';
 
 function float32ToPcm16Base64(float32: Float32Array): { base64: string; rms: number } {
   const pcm16 = new Int16Array(float32.length);
@@ -69,6 +70,7 @@ export class LiveVoiceAudioSession {
   private disposed = false;
   private notifiedPlaybackBlock = false;
   private pendingPcmByte: number | null = null;
+  private suppressOutputUntilMs = 0;
 
   public onAudioChunk?: (base64Pcm16: string, rmsLevel: number) => void;
   public onPlaybackStateChange?: (isPlaying: boolean) => void;
@@ -135,6 +137,9 @@ export class LiveVoiceAudioSession {
 
     this.processorNode.onaudioprocess = (event) => {
       if (this.disposed || this.muted) return;
+      if (this.inputCtx && this.inputCtx.state === 'suspended') {
+        void this.inputCtx.resume().catch(() => {});
+      }
       const rawData = event.inputBuffer.getChannelData(0);
       const pcmData = resampleFloat32To16k(rawData, captureSampleRate);
       const { base64, rms } = float32ToPcm16Base64(pcmData);
@@ -172,8 +177,21 @@ export class LiveVoiceAudioSession {
     return unlocked;
   }
 
+  public suppressOutputFor(durationMs = 350): void {
+    this.suppressOutputUntilMs = Math.max(this.suppressOutputUntilMs, Date.now() + Math.max(0, durationMs));
+  }
+
+  public clearOutputSuppression(): void {
+    this.suppressOutputUntilMs = 0;
+  }
+
+  public isPlayingOutput(): boolean {
+    return this.activePlaybackNodes.size > 0;
+  }
+
   public enqueueOutputPcm24k(base64Pcm: string, mimeType?: string): void {
     if (this.disposed || !base64Pcm) return;
+    if (shouldDropTrailingAudioPacket(Date.now(), this.suppressOutputUntilMs)) return;
     if (!this.outputCtx || this.outputCtx.state === 'closed') {
       const AudioCtx =
         window.AudioContext ||

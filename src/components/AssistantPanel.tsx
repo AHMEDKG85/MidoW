@@ -105,6 +105,7 @@ import type {
   MidoAiPreferences,
   PendingConfirmationItem,
 } from '../utils/midoAiTypes';
+import { stepBargeInDetector } from '../utils/voiceTurnControl';
 import {
   buildRepairStageWhatsAppDispatch,
   buildRepairTrackingUrl,
@@ -547,7 +548,14 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
   const liveAudioSessionRef = useRef<LiveVoiceAudioSession | null>(null);
   const handsFreeClientRef = useRef<HandsFreeLiveVoiceClient | null>(null);
   const handsFreeBusyRef = useRef(false);
+  const handsFreeTurnGenRef = useRef(0);
+  const handsFreeTranscribeAbortRef = useRef<AbortController | null>(null);
   const liveModeRef = useRef<'websocket' | 'turn_based'>('websocket');
+  const liveStateRef = useRef<LiveConnectionState>('idle');
+  liveStateRef.current = liveState;
+  const liveNoiseFloorRef = useRef(0.008);
+  const liveBargeInStartedAtRef = useRef(0);
+  const liveLastBargeInAtRef = useRef(0);
   const liveManualCloseRef = useRef(false);
   const liveReconnectAttemptRef = useRef(0);
   const liveReconnectTimerRef = useRef<number | null>(null);
@@ -848,7 +856,13 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
       handsFreeClientRef.current.stop();
       handsFreeClientRef.current = null;
     }
+    handsFreeTurnGenRef.current += 1;
+    handsFreeTranscribeAbortRef.current?.abort();
+    handsFreeTranscribeAbortRef.current = null;
     handsFreeBusyRef.current = false;
+    liveBargeInStartedAtRef.current = 0;
+    liveLastBargeInAtRef.current = 0;
+    liveNoiseFloorRef.current = 0.008;
     setLiveMicLevel(0);
     setLiveSpeechDetected(false);
     if (resetState) {
@@ -1845,24 +1859,52 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
     ) => Promise<string | null>
   >(async () => null);
 
+  const cancelActiveHandsFreeTurn = useCallback(() => {
+    handsFreeTurnGenRef.current += 1;
+    handsFreeTranscribeAbortRef.current?.abort();
+    handsFreeTranscribeAbortRef.current = null;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    requestGenRef.current += 1;
+    sendingLockRef.current = false;
+    handsFreeBusyRef.current = false;
+    setLoading(false);
+    setStreamingReply('');
+    setStreamPhase(null);
+    stopActiveSpeech();
+    setLiveInputText('');
+    setLiveOutputText('');
+    setLiveError('');
+    liveStateRef.current = 'listening';
+    setLiveState('listening');
+  }, []);
+
   const startHandsFreeLiveSession = useCallback(async () => {
     if (liveManualCloseRef.current) return;
     stopLiveResources(false);
     liveModeRef.current = 'turn_based';
     setLiveMode('turn_based');
     setLiveError('');
+    liveStateRef.current = 'connecting';
     setLiveState('connecting');
 
     const client = new HandsFreeLiveVoiceClient({
+      silenceCommitMs: 950,
       onMicLevel: (rms) => setLiveMicLevel(rms),
       onSpeechDetectedChange: (detected) => setLiveSpeechDetected(detected),
       onError: (msg) => setLiveError(msg),
+      onBargeIn: () => {
+        if (liveManualCloseRef.current) return;
+        cancelActiveHandsFreeTurn();
+      },
       onTurnAudio: (blob, mimeType) => {
         if (liveManualCloseRef.current || handsFreeBusyRef.current) return;
+        const turnGen = ++handsFreeTurnGenRef.current;
         void (async () => {
           handsFreeBusyRef.current = true;
-          client.pauseListening();
+          client.pauseListening({ monitorBargeIn: true });
           setLiveError('');
+          liveStateRef.current = 'thinking';
           setLiveState('thinking');
           try {
             const audioBase64 = await new Promise<string>((resolve, reject) => {
@@ -1876,26 +1918,42 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
               reader.readAsDataURL(blob);
             });
 
+            if (liveManualCloseRef.current || turnGen !== handsFreeTurnGenRef.current) return;
+
             const headers: Record<string, string> = { 'Content-Type': 'application/json' };
             const idToken = await getFastIdToken();
             if (idToken) headers.Authorization = `Bearer ${idToken}`;
 
-            const res = await fetch('/api/assistant/transcribe', {
-              method: 'POST',
-              headers,
-              body: JSON.stringify({
-                audioBase64,
-                mimeType,
-                language: liveDataRef.current.prefs.language,
-              }),
-            });
+            if (liveManualCloseRef.current || turnGen !== handsFreeTurnGenRef.current) return;
+
+            const sttAbort = new AbortController();
+            handsFreeTranscribeAbortRef.current = sttAbort;
+            const sttTimeoutId = window.setTimeout(() => sttAbort.abort(), 15_000);
+            let res: Response;
+            try {
+              res = await fetch('/api/assistant/transcribe', {
+                method: 'POST',
+                headers,
+                signal: sttAbort.signal,
+                body: JSON.stringify({
+                  audioBase64,
+                  mimeType,
+                  language: liveDataRef.current.prefs.language,
+                }),
+              });
+            } finally {
+              window.clearTimeout(sttTimeoutId);
+              if (handsFreeTranscribeAbortRef.current === sttAbort) {
+                handsFreeTranscribeAbortRef.current = null;
+              }
+            }
             const data = (await res.json().catch(() => null)) as {
               ok?: boolean;
               transcript?: string;
               error?: string;
             } | null;
 
-            if (liveManualCloseRef.current) return;
+            if (liveManualCloseRef.current || turnGen !== handsFreeTurnGenRef.current) return;
 
             if (!res.ok || !data?.ok) {
               setLiveError(
@@ -1925,7 +1983,13 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
               useLiveSpeechController: true,
               awaitAutoSpeak: true,
               onReplyReady: (text) => {
-                if (liveManualCloseRef.current || recordedAssistantTurn) return;
+                if (
+                  liveManualCloseRef.current ||
+                  turnGen !== handsFreeTurnGenRef.current ||
+                  recordedAssistantTurn
+                ) {
+                  return;
+                }
                 recordedAssistantTurn = true;
                 setLiveInputText('');
                 setLiveRecentTurns((prev) => [
@@ -1939,9 +2003,9 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
                 ]);
               },
             });
+            if (liveManualCloseRef.current || turnGen !== handsFreeTurnGenRef.current) return;
             setLiveInputText('');
 
-            if (liveManualCloseRef.current) return;
             if (replyText && !recordedAssistantTurn) {
               setLiveRecentTurns((prev) => [
                 ...prev.slice(-8),
@@ -1954,17 +2018,31 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
               ]);
             }
           } catch (err) {
-            if (!liveManualCloseRef.current) {
+            if (
+              !liveManualCloseRef.current &&
+              turnGen === handsFreeTurnGenRef.current &&
+              (err as Error)?.name !== 'AbortError'
+            ) {
               setLiveError(
                 err instanceof Error ? err.message : 'تعذر إتمام الدور الصوتي، حاول مجدداً.',
               );
+            } else if (
+              !liveManualCloseRef.current &&
+              turnGen === handsFreeTurnGenRef.current &&
+              (err as Error)?.name === 'AbortError'
+            ) {
+              setLiveError('انتهت مهلة تحويل الصوت لنص — تحدث مجدداً.');
             }
           } finally {
-            handsFreeBusyRef.current = false;
-            setLiveInputText('');
-            if (!liveManualCloseRef.current && handsFreeClientRef.current === client) {
-              setLiveState('listening');
-              client.resumeListening();
+            if (turnGen === handsFreeTurnGenRef.current) {
+              handsFreeBusyRef.current = false;
+              setLiveInputText('');
+              setLiveOutputText('');
+              if (!liveManualCloseRef.current && handsFreeClientRef.current === client) {
+                liveStateRef.current = 'listening';
+                setLiveState('listening');
+                client.resumeListening();
+              }
             }
           }
         })();
@@ -1978,8 +2056,9 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
       client.stop();
       return;
     }
+    liveStateRef.current = 'listening';
     setLiveState('listening');
-  }, [liveMuted, speakLiveTurnReply, stopLiveResources]);
+  }, [cancelActiveHandsFreeTurn, getFastIdToken, liveMuted, stopLiveResources]);
 
   const connectLiveSession = useCallback(
     async (isReconnect = false) => {
@@ -2015,6 +2094,44 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
         audioSession.setMuted(liveMuted);
         audioSession.onAudioChunk = (base64Pcm16, rms) => {
           setLiveMicLevel(rms);
+          const now = Date.now();
+          const isSpeaking =
+            liveStateRef.current === 'speaking' || Boolean(liveAudioSessionRef.current?.isPlayingOutput());
+          if (isSpeaking) {
+            const barge = stepBargeInDetector({
+              rms,
+              nowMs: now,
+              noiseFloor: liveNoiseFloorRef.current,
+              bargeInStartedAtMs: liveBargeInStartedAtRef.current,
+              lastBargeInAtMs: liveLastBargeInAtRef.current,
+            });
+            liveBargeInStartedAtRef.current = barge.bargeInStartedAtMs;
+            liveLastBargeInAtRef.current = barge.lastBargeInAtMs;
+            if (barge.triggered) {
+              liveAudioSessionRef.current?.interruptPlayback();
+              liveAudioSessionRef.current?.suppressOutputFor(400);
+              const partialOut = liveOutputAccRef.current.trim();
+              if (partialOut) {
+                setLiveRecentTurns((prev) => [
+                  ...prev.slice(-8),
+                  { id: createAssistantMessageId(), role: 'assistant', text: partialOut, atMs: now },
+                ]);
+                liveOutputAccRef.current = '';
+                setLiveOutputText('');
+              }
+              liveStateRef.current = 'listening';
+              setLiveState('listening');
+              const activeWs = liveWsRef.current;
+              if (activeWs && activeWs.readyState === WebSocket.OPEN) {
+                activeWs.send(JSON.stringify({ type: 'interrupt' }));
+              }
+            }
+          } else {
+            liveBargeInStartedAtRef.current = 0;
+            liveNoiseFloorRef.current =
+              liveNoiseFloorRef.current * 0.92 + Math.min(0.025, rms) * 0.08;
+          }
+
           const ws = liveWsRef.current;
           if (ws && ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({ type: 'audio', audio: base64Pcm16 }));
@@ -2023,7 +2140,9 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
         audioSession.onPlaybackStateChange = (playing) => {
           setLiveState((prev) => {
             if (prev === 'idle' || prev === 'error' || prev === 'reconnecting') return prev;
-            return playing ? 'speaking' : 'listening';
+            const next = playing ? 'speaking' : 'listening';
+            liveStateRef.current = next;
+            return next;
           });
         };
         audioSession.onPlaybackError = (err) => {
@@ -2116,8 +2235,10 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
                 liveOutputAccRef.current = '';
                 setLiveOutputText('');
               }
+              liveStateRef.current = 'listening';
               setLiveState('listening');
             } else if (msg.type === 'input_transcript' && msg.text) {
+              liveAudioSessionRef.current?.clearOutputSuppression();
               liveInputAccRef.current += msg.text;
               setLiveInputText(liveInputAccRef.current);
               if (msg.finished) {
@@ -2161,11 +2282,27 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
               }
             } else if (msg.type === 'interaction_status') {
               if (msg.status === 'in_progress') {
-                setLiveState((prev) => (prev === 'speaking' ? 'speaking' : 'thinking'));
+                liveAudioSessionRef.current?.clearOutputSuppression();
+                setLiveState((prev) => {
+                  const next = prev === 'speaking' ? 'speaking' : 'thinking';
+                  liveStateRef.current = next;
+                  return next;
+                });
               } else if (msg.status === 'idle') {
-                setLiveState((prev) => (prev === 'speaking' ? 'speaking' : 'listening'));
+                liveAudioSessionRef.current?.clearOutputSuppression();
+                setLiveState((prev) => {
+                  const next =
+                    prev === 'speaking' || liveAudioSessionRef.current?.isPlayingOutput()
+                      ? 'speaking'
+                      : 'listening';
+                  liveStateRef.current = next;
+                  return next;
+                });
               }
+            } else if (msg.type === 'go_away') {
+              ws.close(1012, 'GoAway reconnect');
             } else if (msg.type === 'turn_complete') {
+              liveAudioSessionRef.current?.clearOutputSuppression();
               const flushIn = liveInputAccRef.current.trim();
               const flushOut = liveOutputAccRef.current.trim();
               liveInputAccRef.current = '';
@@ -2188,6 +2325,10 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
                   ...prev,
                   messages: [...prev.messages, ...msgAdditions],
                 }));
+              }
+              if (!liveAudioSessionRef.current?.isPlayingOutput()) {
+                liveStateRef.current = 'listening';
+                setLiveState('listening');
               }
             } else if (msg.type === 'tool_side_effect') {
               if (msg.kind === 'web_search' && msg.data && typeof msg.data === 'object') {
@@ -2299,13 +2440,22 @@ export const AssistantPanel: React.FC<AssistantPanelProps> = ({
   };
 
   const interruptLiveVoice = () => {
-    liveAudioSessionRef.current?.interruptPlayback();
-    stopActiveSpeech();
-    setLiveOutputText('');
-    setLiveState('listening');
     if (liveModeRef.current === 'turn_based') {
-      handsFreeClientRef.current?.resumeListening();
+      cancelActiveHandsFreeTurn();
+      handsFreeClientRef.current?.resumeListening({ forceFreshRecorder: true });
+      return;
     }
+    liveAudioSessionRef.current?.interruptPlayback();
+    liveAudioSessionRef.current?.suppressOutputFor(400);
+    const ws = liveWsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'interrupt' }));
+    }
+    stopActiveSpeech();
+    liveOutputAccRef.current = '';
+    setLiveOutputText('');
+    liveStateRef.current = 'listening';
+    setLiveState('listening');
   };
 
   const commitHandsFreeTurn = () => {
