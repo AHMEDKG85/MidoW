@@ -24,6 +24,7 @@ import {
   searchEyewearImagesWithPexels,
   searchWebWithTavily,
 } from './aiProviders.js';
+import { hasDisallowedTranscriptScript } from './assistantService.js';
 
 interface LiveVoiceTicketRecord {
   ticket: string;
@@ -228,8 +229,8 @@ function buildLiveTools(allowWebSearch: boolean): Array<{ functionDeclarations: 
 function buildLiveSystemInstruction(ticket: LiveVoiceTicketRecord): string {
   const langRule =
     ticket.language === 'en'
-      ? 'Respond in clear natural English only. The user speaks English or Egyptian Arabic only — never interpret or transcribe speech as Hindi, Devanagari, Urdu, or any other language.'
-      : 'Respond in clear natural Arabic only. The user speaks Egyptian Arabic or English optical terms only — never interpret or transcribe speech as Hindi, Devanagari, Urdu, or any other language.';
+      ? 'STRICT LANGUAGE RULE: Understand and recognize ONLY English and Arabic (Egyptian or Modern Standard). Respond in clear natural English only (you may understand Arabic input). NEVER transcribe, interpret, translate, or respond in Hindi, Devanagari, Urdu, Persian, French, Spanish, German, Turkish, Chinese, Japanese, Korean, Russian, or any language other than English and Arabic. If the speaker uses another language, politely ask in English to speak in English or Arabic only.'
+      : 'STRICT LANGUAGE RULE: Understand and recognize ONLY Arabic (Egyptian or Modern Standard) and English. Respond in clear natural Arabic only (you may understand English input and optical terms). NEVER transcribe, interpret, translate, or respond in Hindi, Devanagari, Urdu, Persian, French, Spanish, German, Turkish, Chinese, Japanese, Korean, Russian, or any language other than Arabic and English. If the speaker uses another language, politely ask in Arabic to speak in Arabic or English only.';
 
   return [
     'You are Mido AI, the real-time voice business partner built inside Mido Optics.',
@@ -367,8 +368,12 @@ export function attachLiveVoiceWebSocket(httpServer: http.Server): WebSocketServ
               silenceDurationMs: 800,
             },
           },
-          inputAudioTranscription: {},
-          outputAudioTranscription: {},
+          inputAudioTranscription: {
+            languageCodes: ticket.language === 'en' ? ['en-US', 'ar-EG'] : ['ar-EG', 'en-US'],
+          },
+          outputAudioTranscription: {
+            languageCodes: ticket.language === 'en' ? ['en-US', 'ar-EG'] : ['ar-EG', 'en-US'],
+          },
           tools: buildLiveTools(ticket.allowWebSearch),
           systemInstruction: buildLiveSystemInstruction(ticket),
         },
@@ -390,15 +395,7 @@ export function attachLiveVoiceWebSocket(httpServer: http.Server): WebSocketServ
 
             if (serverContent?.inputTranscription?.text) {
               const rawInputText = serverContent.inputTranscription.text;
-              const isAllowedScript = !/[\u0679\u0688\u0691\u06BA\u06BE\u06C1\u06D2]/.test(
-                rawInputText,
-              ) &&
-                [...rawInputText].every(
-                  (ch) =>
-                    !/[\p{L}\p{M}]/u.test(ch) ||
-                    /[\p{Script=Arabic}\p{Script=Latin}\u064B-\u065F\u0670]/u.test(ch),
-                );
-              if (isAllowedScript) {
+              if (!hasDisallowedTranscriptScript(rawInputText)) {
                 sendToClient({
                   type: 'input_transcript',
                   text: rawInputText,
@@ -408,11 +405,14 @@ export function attachLiveVoiceWebSocket(httpServer: http.Server): WebSocketServ
             }
 
             if (serverContent?.outputTranscription?.text) {
-              sendToClient({
-                type: 'output_transcript',
-                text: serverContent.outputTranscription.text,
-                finished: Boolean(serverContent.outputTranscription.finished),
-              });
+              const rawOutputText = serverContent.outputTranscription.text;
+              if (!hasDisallowedTranscriptScript(rawOutputText)) {
+                sendToClient({
+                  type: 'output_transcript',
+                  text: rawOutputText,
+                  finished: Boolean(serverContent.outputTranscription.finished),
+                });
+              }
             }
 
             for (const part of serverContent?.modelTurn?.parts ?? []) {

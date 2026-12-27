@@ -21,6 +21,7 @@ import {
   buildInteractionInput,
   DEFAULT_GEMINI_MODEL,
   extractGroundingEvidence,
+  hasDisallowedTranscriptScript,
   IncrementalReplyStreamExtractor,
   MUTATION_ACTION_TYPES,
   parseStructuredAssistantOutput,
@@ -1526,6 +1527,20 @@ test('parseStructuredAssistantOutput: accepts full-app actions and forces confir
   assert.equal(parsed.suggestedActions[4].type, 'toggle_theme');
   assert.equal(parsed.suggestedActions[4].autoExecute, true);
   assert.equal(parsed.suggestedActions[4].requiresConfirmation, false);
+});
+
+test('assistant: hasDisallowedTranscriptScript يسمح بالعربية والإنجليزية فقط ويرفض باقي الأبجديات', () => {
+  assert.equal(hasDisallowedTranscriptScript('عايز عدسة Blue Cut مقاس -1.50'), false);
+  assert.equal(hasDisallowedTranscriptScript('Check customer Ahmed SPH -2.00 CYL -0.75'), false);
+  assert.equal(hasDisallowedTranscriptScript('Mido Optics 2026 — تمام'), false);
+
+  // Disallowed scripts: Hindi/Devanagari, Urdu/Persian-exclusive Arabic-block letters, Cyrillic, Chinese, Korean
+  assert.equal(hasDisallowedTranscriptScript('जय कामले'), true);
+  assert.equal(hasDisallowedTranscriptScript('سلام چطورید'), true);
+  assert.equal(hasDisallowedTranscriptScript('مجھے چشمہ چاہیے'), true);
+  assert.equal(hasDisallowedTranscriptScript('Привет мир'), true);
+  assert.equal(hasDisallowedTranscriptScript('你好世界'), true);
+  assert.equal(hasDisallowedTranscriptScript('안녕하세요'), true);
 });
 
 
