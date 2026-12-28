@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import QRCode from 'qrcode';
 import jsQR from 'jsqr';
-import { InvModel, InvVariant } from '../types';
+import { InvCategory, InvModel, InvVariant } from '../types';
 import {
   A4_TAG_SHEET,
   buildEyewearTagBatch,
@@ -17,6 +17,8 @@ import {
   groupPlacementsByPage,
   markTagsGenerated,
   normalizeEyewearTagConfig,
+  resolveCategoryTagThemeId,
+  resolveEffectiveTagConfig,
   splitPriceParts,
   TAG_DIMS,
   TAG_SIZE_PRESETS,
@@ -347,14 +349,28 @@ test('A4 8x3 layout packs 32 vertical tags across 2 pages (24 + 8) with zero ove
   assert.ok(pdfBytes.byteLength > 1500);
 });
 
-test('all 5 tag themes, dimension normalization/clamping, and all 4 size presets pack cleanly onto A4 with zero overlap', () => {
-  assert.equal(EYEWEAR_TAG_THEME_LIST.length, 5);
+test('all 8 tag themes, dimension normalization/clamping, and all 4 size presets pack cleanly onto A4 with zero overlap', () => {
+  assert.equal(EYEWEAR_TAG_THEME_LIST.length, 8);
   const themeIds = new Set(EYEWEAR_TAG_THEME_LIST.map((t) => t.id));
   assert.ok(themeIds.has('classic_gold'));
   assert.ok(themeIds.has('modern_navy'));
   assert.ok(themeIds.has('minimal_black'));
   assert.ok(themeIds.has('sky_pearl'));
   assert.ok(themeIds.has('ivory_editorial'));
+  assert.ok(themeIds.has('rose_glam'));
+  assert.ok(themeIds.has('kids_sky'));
+  assert.ok(themeIds.has('kids_pink'));
+
+  // Every theme must carry its own luxury identity metadata
+  for (const t of EYEWEAR_TAG_THEME_LIST) {
+    assert.ok(t.frameSilhouette, `${t.id} missing frameSilhouette`);
+    assert.ok(t.editionLabel, `${t.id} missing editionLabel`);
+    assert.ok(t.backBgTop && t.backBgBottom, `${t.id} missing back gradient stops`);
+    assert.ok(t.backFrameStyle, `${t.id} missing backFrameStyle`);
+    assert.ok(t.frontAccentBar, `${t.id} missing frontAccentBar`);
+  }
+  const silhouettes = new Set(EYEWEAR_TAG_THEME_LIST.map((t) => t.frameSilhouette));
+  assert.equal(silhouettes.size, 7, 'Each category group should have its own distinct glasses silhouette');
 
   // All 5 dimension fields accept arbitrary positive integers & decimals as typed
   const custom = normalizeEyewearTagConfig({
@@ -412,6 +428,7 @@ test('all 5 tag themes, dimension normalization/clamping, and all 4 size presets
     const cfg = normalizeEyewearTagConfig({
       ...DEFAULT_TAG_CONFIG,
       themeId: 'modern_navy',
+      autoThemeByCategory: false,
       frontWidthMm: preset.frontWidthMm,
       faceHeightMm: preset.faceHeightMm,
       bridgeWidthMm: preset.bridgeWidthMm,
@@ -481,4 +498,188 @@ test('formatVariantFrameLabel and summarizeSelectedProducts use brand instead of
   assert.equal(summary.framePriceTotal, 1650);
   assert.equal(summary.totalUnits, 3);
 });
+
+test('buildEyewearTagBatch attaches category metadata without altering dataHash and filterEyewearTags filters and searches by category', () => {
+  const categories: InvCategory[] = [
+    {
+      id: 'cat_tr',
+      ownerId: 'owner_test',
+      name: 'TR',
+      nameAr: 'تي آر',
+      slug: 'tr',
+      isDefault: false,
+      sortOrder: 1,
+      status: 'active',
+    },
+    {
+      id: 'cat_metal',
+      ownerId: 'owner_test',
+      name: 'Fashion Metal',
+      nameAr: 'فاشون معدن',
+      slug: 'fashion-metal',
+      isDefault: false,
+      sortOrder: 2,
+      status: 'active',
+    },
+  ];
+
+  const { models, variants } = build32DistinctEyewearFixtures();
+  const m0 = { ...models[0], categoryId: 'cat_tr' };
+  const m1 = { ...models[1], categoryId: 'cat_metal' };
+  const m2 = { ...models[2], categoryId: '' };
+
+  const v0 = { ...variants[0], categoryId: 'cat_tr' };
+  const v1 = { ...variants[1], categoryId: 'cat_metal' };
+  const v2 = { ...variants[2], categoryId: '' };
+
+  const tagsWithCats = buildEyewearTagBatch([v0, v1, v2], [m0, m1, m2], categories);
+  assert.equal(tagsWithCats[0].categoryId, 'cat_tr');
+  assert.equal(tagsWithCats[0].categoryName, 'تي آر');
+  assert.equal(tagsWithCats[1].categoryId, 'cat_metal');
+  assert.equal(tagsWithCats[1].categoryName, 'فاشون معدن');
+  assert.equal(tagsWithCats[2].categoryId, '');
+  assert.equal(tagsWithCats[2].categoryName, '');
+
+  // Changing categoryId alone must NOT mark an already-generated tag outdated
+  const registry = markTagsGenerated({}, tagsWithCats, 1_700_000_000_000);
+  const movedTag = buildEyewearTagBatch(
+    [{ ...v0, categoryId: 'cat_metal' }],
+    [{ ...m0, categoryId: 'cat_metal' }],
+    categories
+  );
+  assert.equal(getEyewearTagStatus(movedTag[0], registry), 'generated');
+
+  const onlyTr = filterEyewearTags({
+    tags: tagsWithCats,
+    query: '',
+    statusFilter: 'all',
+    registry,
+    selectedIds: new Set(),
+    categoryFilter: 'cat_tr',
+  });
+  assert.equal(onlyTr.length, 1);
+  assert.equal(onlyTr[0].variantId, v0.id);
+
+  const onlyUncat = filterEyewearTags({
+    tags: tagsWithCats,
+    query: '',
+    statusFilter: 'all',
+    registry,
+    selectedIds: new Set(),
+    categoryFilter: '__uncategorized__',
+  });
+  assert.equal(onlyUncat.length, 1);
+  assert.equal(onlyUncat[0].variantId, v2.id);
+
+  const byCatName = filterEyewearTags({
+    tags: tagsWithCats,
+    query: 'فاشون معدن',
+    statusFilter: 'all',
+    registry,
+    selectedIds: new Set(),
+  });
+  assert.equal(byCatName.length, 1);
+  assert.equal(byCatName[0].variantId, v1.id);
+});
+
+test('category auto-theming maps every category, alternates kids sky/pink, exports one mixed PDF, and expands color qty 2', () => {
+  const categories: InvCategory[] = [
+    { id: 'cat_fashion_plastic', ownerId: 'o', name: 'Fashion Plastic', nameAr: 'فاشون بلاستيك', slug: 'fp', isDefault: true, sortOrder: 1, status: 'active' },
+    { id: 'cat_fashion_estate', ownerId: 'o', name: 'Fashion Estate', nameAr: 'فاشون إستيت', slug: 'fe', isDefault: true, sortOrder: 2, status: 'active' },
+    { id: 'cat_fashion_metal', ownerId: 'o', name: 'Fashion Metal', nameAr: 'فاشون معدن', slug: 'fm', isDefault: true, sortOrder: 3, status: 'active' },
+    { id: 'cat_tr', ownerId: 'o', name: 'TR', nameAr: 'TR', slug: 'tr', isDefault: true, sortOrder: 4, status: 'active' },
+    { id: 'cat_mens_sunglasses', ownerId: 'o', name: "Men's Sunglasses", nameAr: 'نظارات شمس رجالي', slug: 'ms', isDefault: true, sortOrder: 5, status: 'active' },
+    { id: 'cat_womens_sunglasses', ownerId: 'o', name: "Women's Sunglasses", nameAr: 'نظارات شمس حريمي', slug: 'ws', isDefault: true, sortOrder: 6, status: 'active' },
+    { id: 'cat_kids_custom', ownerId: 'o', name: 'Kids Frames', nameAr: 'أطفال', slug: 'kids', isDefault: false, sortOrder: 7, status: 'active' },
+  ];
+
+  const makeItem = (idx: number, categoryId: string, colorName: string, qty = 1, modelName = `Frame ${idx}`) => {
+    const model: InvModel = {
+      id: `m_${idx}`,
+      ownerId: 'o',
+      sku: `SKU-${idx}`,
+      skuNormalized: `SKU-${idx}`,
+      name: modelName,
+      brand: `BRAND-${idx}`,
+      categoryId,
+      size: '50-18-140',
+      notes: '',
+      status: 'active',
+      variantCount: 1,
+      searchText: `${modelName} ${categoryId}`,
+    };
+    const variant: InvVariant = {
+      id: `v_${idx}`,
+      ownerId: 'o',
+      modelId: model.id,
+      colorName,
+      qty,
+      price: 500 + idx * 50,
+      barcode: `MO0009000${idx}`,
+      lowStockThreshold: 1,
+      status: 'active',
+      sku: model.sku,
+      modelName,
+      brand: model.brand,
+      categoryId,
+      size: model.size,
+    };
+    return { model, variant };
+  };
+
+  const pairs = [
+    makeItem(1, 'cat_fashion_plastic', 'أسود'),
+    makeItem(2, 'cat_fashion_estate', 'هافان'),
+    makeItem(3, 'cat_fashion_metal', 'ذهبي'),
+    makeItem(4, 'cat_tr', 'شفاف'),
+    makeItem(5, 'cat_mens_sunglasses', 'أسود'),
+    makeItem(6, 'cat_womens_sunglasses', 'بيج'),
+    makeItem(7, 'cat_kids_custom', 'أزرق'),
+  ];
+
+  const tags = buildEyewearTagBatch(
+    pairs.map((p) => p.variant),
+    pairs.map((p) => p.model),
+    categories
+  );
+
+  assert.equal(resolveCategoryTagThemeId(tags[0]), 'classic_gold');
+  assert.equal(resolveCategoryTagThemeId(tags[1]), 'minimal_black');
+  assert.equal(resolveCategoryTagThemeId(tags[2]), 'sky_pearl');
+  assert.equal(resolveCategoryTagThemeId(tags[3]), 'ivory_editorial');
+  assert.equal(resolveCategoryTagThemeId(tags[4]), 'modern_navy');
+  assert.equal(resolveCategoryTagThemeId(tags[5]), 'rose_glam');
+  assert.equal(resolveCategoryTagThemeId(tags[6], 'classic_gold', 0), 'kids_sky');
+
+  // Kids hint detection and alternating fallback
+  const kidsPinkHint = { ...tags[6], colorName: 'بينك ورد' };
+  const kidsBlueHint = { ...tags[6], colorName: 'لبني عربيات' };
+  const kidsNeutral = { ...tags[6], colorName: 'أبيض' };
+  assert.equal(resolveCategoryTagThemeId(kidsPinkHint, 'classic_gold', 0), 'kids_pink');
+  assert.equal(resolveCategoryTagThemeId(kidsBlueHint, 'classic_gold', 1), 'kids_sky');
+  assert.equal(resolveCategoryTagThemeId(kidsNeutral, 'classic_gold', 0), 'kids_sky');
+  assert.equal(resolveCategoryTagThemeId(kidsNeutral, 'classic_gold', 1), 'kids_pink');
+
+  // Manual override when autoThemeByCategory is disabled
+  const manualCfg = normalizeEyewearTagConfig({ themeId: 'minimal_black', autoThemeByCategory: false });
+  assert.equal(resolveEffectiveTagConfig(manualCfg, tags[5], 0).themeId, 'minimal_black');
+
+  // Single combined PDF for all 7 categories
+  const mixedPdf = buildEyewearTagsA4Pdf(tags, { config: DEFAULT_TAG_CONFIG });
+  assert.equal(mixedPdf.pageCount, 1);
+  assert.equal(mixedPdf.tagCount, 7);
+  assert.match(mixedPdf.filename, /mixed-7pcs-/);
+
+  // Multi-color model with qty 2 for one color + qty 1 for another expands to 3 tags
+  const multiModel = pairs[0].model;
+  const vBlackQty2: InvVariant = { ...pairs[0].variant, id: 'v_mc_black', colorName: 'أسود', qty: 2, barcode: 'MO00099901' };
+  const vGoldQty1: InvVariant = { ...pairs[0].variant, id: 'v_mc_gold', colorName: 'ذهبي', qty: 1, barcode: 'MO00099902' };
+  const expandedMulti = expandEyewearTagsByQty(
+    buildEyewearTagBatch([vBlackQty2, vGoldQty1], [multiModel], categories)
+  );
+  assert.equal(expandedMulti.length, 3);
+  assert.equal(expandedMulti.filter((t) => t.variantId === 'v_mc_black').length, 2);
+  assert.equal(expandedMulti.filter((t) => t.variantId === 'v_mc_gold').length, 1);
+});
+
 

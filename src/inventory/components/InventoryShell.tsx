@@ -923,6 +923,7 @@ export const InventoryShell: React.FC<InventoryShellProps> = ({
       {activeTab === 'eyewear_tags' && (
         <EyewearTagsView
           lang={lang}
+          categories={store.categories}
           models={store.models}
           variants={store.variants}
           initialFocusVariantId={focusedTagVariantId}

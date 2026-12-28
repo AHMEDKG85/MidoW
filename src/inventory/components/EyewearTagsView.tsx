@@ -17,7 +17,7 @@ import {
   Sparkles,
   Tag,
 } from 'lucide-react';
-import { InvLanguage, InvModel, InvVariant } from '../types';
+import { InvCategory, InvLanguage, InvModel, InvVariant } from '../types';
 import {
   buildEyewearTagBatch,
   computeA4EyewearTagLayout,
@@ -37,6 +37,7 @@ import {
   loadEyewearTagRegistry,
   markTagsGenerated,
   normalizeEyewearTagConfig,
+  resolveEffectiveTagConfig,
   saveEyewearTagConfig,
   saveEyewearTagRegistry,
   TAG_SIZE_PRESETS,
@@ -51,6 +52,7 @@ import { EyewearTagPreview, EyewearTagPreviewMode } from './EyewearTagPreview';
 
 interface EyewearTagsViewProps {
   lang: InvLanguage;
+  categories?: InvCategory[];
   models: InvModel[];
   variants: InvVariant[];
   initialFocusVariantId?: string | null;
@@ -87,6 +89,7 @@ function configToDimDrafts(cfg: EyewearTagConfig): Record<TagDimField, string> {
 
 export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
   lang,
+  categories = [],
   models,
   variants,
   initialFocusVariantId,
@@ -99,9 +102,22 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
     [variants]
   );
 
+  const activeCategories = useMemo(
+    () =>
+      categories
+        .filter((c) => c.status === 'active')
+        .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
+    [categories]
+  );
+
+  const categoryMap = useMemo(
+    () => new Map(activeCategories.map((c) => [c.id, c])),
+    [activeCategories]
+  );
+
   const allTags = useMemo(
-    () => buildEyewearTagBatch(activeVariants, models),
-    [activeVariants, models]
+    () => buildEyewearTagBatch(activeVariants, models, activeCategories),
+    [activeVariants, models, activeCategories]
   );
 
   const [registry, setRegistry] = useState<EyewearTagRegistry>(() => loadEyewearTagRegistry());
@@ -111,8 +127,9 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
   );
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
-  const [useStockQty, setUseStockQty] = useState(false);
+  const [useStockQty, setUseStockQty] = useState(true);
   const [customCopies, setCustomCopies] = useState<Record<string, number>>({});
   const [previewVariantId, setPreviewVariantId] = useState<string | null>(
     () => initialFocusVariantId || allTags[0]?.variantId || null
@@ -121,7 +138,7 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
   const [a4PreviewScope, setA4PreviewScope] = useState<'selection' | 'model'>('selection');
   const [busyAction, setBusyAction] = useState<'pdf' | 'print' | 'preview' | null>(null);
   const [printPayload, setPrintPayload] = useState<
-    Array<{ tag: EyewearTagRecord; dataUrl: string }>
+    Array<{ tag: EyewearTagRecord; dataUrl: string; themeId: EyewearTagConfig['themeId'] }>
   >([]);
 
   const dims = useMemo(() => deriveTagDimensions(tagConfig), [tagConfig]);
@@ -206,6 +223,27 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
     return { total: allTags.length, generated, pending, outdated, needsTag: pending + outdated };
   }, [allTags, registry]);
 
+  const categoryCounts = useMemo(() => {
+    const countsById = new Map<string, number>();
+    let uncategorized = 0;
+    for (const tag of allTags) {
+      const catId = (tag.categoryId || '').trim();
+      if (!catId || !categoryMap.has(catId)) {
+        uncategorized += 1;
+      } else {
+        countsById.set(catId, (countsById.get(catId) ?? 0) + 1);
+      }
+    }
+    return { countsById, uncategorized };
+  }, [allTags, categoryMap]);
+
+  const getCategoryDisplayName = (tag: EyewearTagRecord): string => {
+    const catId = (tag.categoryId || '').trim();
+    const cat = catId ? categoryMap.get(catId) : undefined;
+    if (cat) return isEn ? cat.name || cat.nameAr : cat.nameAr || cat.name;
+    return tag.categoryName || '';
+  };
+
   const filteredTags = useMemo(
     () =>
       filterEyewearTags({
@@ -214,8 +252,9 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
         statusFilter,
         registry,
         selectedIds,
+        categoryFilter,
       }),
-    [allTags, searchQuery, statusFilter, registry, selectedIds]
+    [allTags, searchQuery, statusFilter, registry, selectedIds, categoryFilter]
   );
 
   const selectedTags = useMemo(
@@ -353,7 +392,11 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
       return next;
     });
     onToast(
-      isEn
+      tagConfig.autoThemeByCategory
+        ? isEn
+          ? `Generated ${targets.length} unique eyewear tag(s) (Auto by category).`
+          : `تم إنشاء ${targets.length} تاج فريد بتصميم تلقائي حسب كل تصنيف.`
+        : isEn
         ? `Generated ${targets.length} unique eyewear tag(s) (${activeTheme.nameEn}).`
         : `تم إنشاء ${targets.length} تاج فريد بشكل «${activeTheme.nameAr}».`
     );
@@ -366,6 +409,17 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
     const rawTargets = overrideTargets ?? getTargetsOrToast();
     if (!rawTargets || rawTargets.length === 0) return;
     const targets = pdfMeta?.skipExpand ? rawTargets : expandTargets(rawTargets);
+    const distinctThemes = new Set(
+      targets.map((t, idx) => resolveEffectiveTagConfig(tagConfig, t, idx).themeId)
+    );
+    const themeSummaryEn =
+      distinctThemes.size > 1
+        ? `Auto · ${distinctThemes.size} styles`
+        : getEyewearTagTheme(Array.from(distinctThemes)[0] ?? tagConfig.themeId).nameEn;
+    const themeSummaryAr =
+      distinctThemes.size > 1
+        ? `تلقائي · ${distinctThemes.size} تصاميم`
+        : getEyewearTagTheme(Array.from(distinctThemes)[0] ?? tagConfig.themeId).nameAr;
     setBusyAction('pdf');
     try {
       await new Promise((r) => setTimeout(r, 20));
@@ -377,8 +431,8 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
       persistGenerated(rawTargets);
       onToast(
         isEn
-          ? `Downloaded A4 PDF (${activeTheme.nameEn}): ${res.tagCount} tag(s) · ${res.pageCount} page(s).`
-          : `تم تحميل PDF (${activeTheme.nameAr}): ${res.tagCount} تاج في ${res.pageCount} صفحة A4 (100% Actual Size).`
+          ? `Downloaded A4 PDF (${themeSummaryEn}): ${res.tagCount} tag(s) · ${res.pageCount} page(s).`
+          : `تم تحميل PDF (${themeSummaryAr}): ${res.tagCount} تاج في ${res.pageCount} صفحة A4 (100% Actual Size).`
       );
     } catch (err) {
       onToast(
@@ -435,19 +489,21 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
     try {
       await new Promise((r) => setTimeout(r, 20));
       const dataUrlCache = new Map<string, string>();
-      const rendered = targets.map((tag) => {
-        let dataUrl = dataUrlCache.get(tag.variantId);
+      const rendered = targets.map((tag, idx) => {
+        const itemConfig = resolveEffectiveTagConfig(tagConfig, tag, idx);
+        const cacheKey = `${tag.variantId}:${tag.dataHash}:${itemConfig.themeId}`;
+        let dataUrl = dataUrlCache.get(cacheKey);
         if (!dataUrl) {
           dataUrl = renderEyewearTagSpreadDataUrl(tag, {
             pxPerMm: 22,
-            showFoldLine: tagConfig.showFoldLine,
-            showCutContour: tagConfig.showCutMarks,
+            showFoldLine: itemConfig.showFoldLine,
+            showCutContour: itemConfig.showCutMarks,
             format: 'png',
-            config: tagConfig,
+            config: itemConfig,
           });
-          dataUrlCache.set(tag.variantId, dataUrl);
+          dataUrlCache.set(cacheKey, dataUrl);
         }
-        return { tag, dataUrl };
+        return { tag, dataUrl, themeId: itemConfig.themeId };
       });
       setPrintPayload(rendered);
       persistGenerated(rawTargets);
@@ -498,23 +554,23 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
   const statusBadge = (status: 'pending' | 'generated' | 'outdated') => {
     if (status === 'generated') {
       return (
-        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[11px] font-bold whitespace-nowrap">
-          <CheckCircle2 className="w-3 h-3" />
+        <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 text-[11px] font-semibold whitespace-nowrap">
+          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
           <span>{isEn ? 'Ready' : 'تم إنشاؤه'}</span>
         </span>
       );
     }
     if (status === 'outdated') {
       return (
-        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-300 dark:border-amber-700 text-[11px] font-bold whitespace-nowrap">
-          <AlertCircle className="w-3 h-3" />
+        <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-300 text-[11px] font-semibold whitespace-nowrap">
+          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
           <span>{isEn ? 'Updated' : 'محدّث'}</span>
         </span>
       );
     }
     return (
-      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 text-[11px] font-bold whitespace-nowrap">
-        <Clock className="w-3 h-3" />
+      <span className="inline-flex items-center gap-1 text-slate-500 dark:text-slate-400 text-[11px] font-medium whitespace-nowrap">
+        <Clock className="w-3.5 h-3.5 shrink-0" />
         <span>{isEn ? 'Pending' : 'بدون تاج'}</span>
       </span>
     );
@@ -537,6 +593,24 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
     qrAutoGenerated: false,
   };
 
+  const samplePreviewIndex = useMemo(() => {
+    const idx = allTags.findIndex((t) => t.variantId === samplePreviewTag.variantId);
+    return idx >= 0 ? idx : 0;
+  }, [allTags, samplePreviewTag.variantId]);
+  const samplePreviewConfig = useMemo(
+    () => resolveEffectiveTagConfig(tagConfig, samplePreviewTag, samplePreviewIndex),
+    [tagConfig, samplePreviewTag, samplePreviewIndex]
+  );
+  const samplePreviewTheme = useMemo(
+    () => getEyewearTagTheme(samplePreviewConfig.themeId),
+    [samplePreviewConfig.themeId]
+  );
+  const printHeaderThemeLabel = useMemo(() => {
+    const ids = Array.from(new Set(printPayload.map((p) => p.themeId)));
+    if (ids.length > 1) return `Auto by Category · ${ids.length} styles`;
+    return getEyewearTagTheme(ids[0] ?? tagConfig.themeId).nameEn;
+  }, [printPayload, tagConfig.themeId]);
+
   return (
     <div className="space-y-4">
       {/* Header & Main Actions */}
@@ -549,8 +623,8 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               {isEn
-                ? 'Choose between 5 luxury tag styles, customize exact millimeter dimensions, and inspect the live A4 sheet before downloading.'
-                : 'اختر من بين 5 تصاميم فاخرة، وتحكم في مقاسات التاج بالمليمتر، وعاين صفحة A4 الكاملة قبل التحميل أو الطباعة.'}
+                ? 'Choose from 8 luxury & kids tag styles — auto-assigned per category in a single A4 PDF with full stock quantities.'
+                : '8 تصاميم فاخرة وأطفالي — يُخصّص شكل كل تاج تلقائياً حسب تصنيفه في ملف PDF واحد مع تكرار كل لون حسب كميته.'}
             </p>
           </div>
 
@@ -669,11 +743,17 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
               <span>{isEn ? 'Choose Tag Style' : 'اختر شكل وتصميم التاج'}</span>
             </h3>
             <span className="text-[11px] font-bold text-[#8f6c1e] dark:text-[#e8cf8b]">
-              {isEn ? `Selected: ${activeTheme.nameEn}` : `التصميم المختار: ${activeTheme.nameAr}`}
+              {tagConfig.autoThemeByCategory
+                ? isEn
+                  ? `Auto by Category (Fallback: ${activeTheme.nameEn})`
+                  : `تلقائي حسب التصنيف (الافتراضي: ${activeTheme.nameAr})`
+                : isEn
+                ? `Selected: ${activeTheme.nameEn}`
+                : `التصميم المختار: ${activeTheme.nameAr}`}
             </span>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             {EYEWEAR_TAG_THEME_LIST.map((t) => {
               const selected = tagConfig.themeId === t.id;
               return (
@@ -890,6 +970,15 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
             <label className="inline-flex items-center gap-1.5 cursor-pointer select-none font-bold text-[#8f6c1e] dark:text-[#e8cf8b]">
               <input
                 type="checkbox"
+                checked={tagConfig.autoThemeByCategory}
+                onChange={(e) => updateTagConfig({ autoThemeByCategory: e.target.checked })}
+              />
+              <span>{isEn ? 'Auto theme by category' : 'تصميم تلقائي حسب التصنيف'}</span>
+            </label>
+
+            <label className="inline-flex items-center gap-1.5 cursor-pointer select-none font-bold text-slate-700 dark:text-slate-200">
+              <input
+                type="checkbox"
                 checked={useStockQty}
                 onChange={(e) => {
                   setUseStockQty(e.target.checked);
@@ -962,7 +1051,10 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
                   : `${isEn ? 'Live Tag Preview' : 'معاينة التاج'} · ${samplePreviewTag.brand} ${samplePreviewTag.colorName}`}
               </h3>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono-num truncate">
-                {activeTheme.nameAr} · {dims.frontWidthMm}×{dims.frontHeightMm}mm · Bridge {dims.bridgeWidthMm}×{dims.bridgeHeightMm}mm · QR {dims.qrSizeMm}×{dims.qrSizeMm}mm
+                {isEn ? samplePreviewTheme.nameEn : samplePreviewTheme.nameAr}
+                {tagConfig.autoThemeByCategory ? (isEn ? ' (Auto)' : ' (تلقائي)') : ''}
+                {' · '}
+                {dims.frontWidthMm}×{dims.frontHeightMm}mm · Bridge {dims.bridgeWidthMm}×{dims.bridgeHeightMm}mm · QR {dims.qrSizeMm}×{dims.qrSizeMm}mm
               </p>
             </div>
             {previewTag && statusBadge(getEyewearTagStatus(previewTag, registry))}
@@ -1063,10 +1155,10 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
               >
                 <EyewearTagPreview
                   tag={samplePreviewTag}
-                  config={tagConfig}
+                  config={samplePreviewConfig}
                   mode={previewTab}
                   showDimensions
-                  showFoldLine={tagConfig.showFoldLine}
+                  showFoldLine={samplePreviewConfig.showFoldLine}
                 />
               </div>
             </div>
@@ -1127,8 +1219,8 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={
                   isEn
-                    ? 'Search by SKU, barcode, model name, brand, or color...'
-                    : 'ابحث بكود SKU أو الباركود أو اسم النظارة أو الموديل أو اللون...'
+                    ? 'Search by SKU, barcode, model name, brand, category, or color...'
+                    : 'ابحث بكود SKU أو الباركود أو اسم النظارة أو الموديل أو التصنيف أو اللون...'
                 }
                 className="w-full min-h-[40px] pr-9 pl-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#f3f9fd]/60 dark:bg-[#0d1722] text-xs sm:text-sm focus:outline-none focus:border-[#c9a24b]"
               />
@@ -1193,6 +1285,68 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
               </button>
             ))}
           </div>
+
+          {activeCategories.length > 0 && (
+            <div
+              role="tablist"
+              aria-label={isEn ? 'Filter by category' : 'تصفية حسب التصنيف'}
+              className="flex items-center gap-1.5 overflow-x-auto pb-0.5 pt-1 border-t border-slate-100 dark:border-slate-800/80 text-xs"
+            >
+              <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0 me-1">
+                {isEn ? 'Category:' : 'التصنيف:'}
+              </span>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={categoryFilter === 'all'}
+                onClick={() => setCategoryFilter('all')}
+                className={`min-h-[30px] px-3 rounded-lg border font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  categoryFilter === 'all'
+                    ? 'bg-slate-900 dark:bg-[#e8cf8b] border-slate-900 dark:border-[#c9a24b] text-white dark:text-slate-900'
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-slate-600 dark:text-slate-300 hover:border-[#c9a24b]'
+                }`}
+              >
+                {isEn ? `All Categories (${allTags.length})` : `كل التصنيفات (${allTags.length})`}
+              </button>
+              {activeCategories.map((cat) => {
+                const count = categoryCounts.countsById.get(cat.id) ?? 0;
+                const active = categoryFilter === cat.id;
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setCategoryFilter(cat.id)}
+                    className={`min-h-[30px] px-3 rounded-lg border font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                      active
+                        ? 'bg-slate-900 dark:bg-[#e8cf8b] border-slate-900 dark:border-[#c9a24b] text-white dark:text-slate-900'
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-slate-600 dark:text-slate-300 hover:border-[#c9a24b]'
+                    }`}
+                  >
+                    {isEn ? cat.name || cat.nameAr : cat.nameAr || cat.name} ({count})
+                  </button>
+                );
+              })}
+              {categoryCounts.uncategorized > 0 && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={categoryFilter === '__uncategorized__'}
+                  onClick={() => setCategoryFilter('__uncategorized__')}
+                  className={`min-h-[30px] px-3 rounded-lg border font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                    categoryFilter === '__uncategorized__'
+                      ? 'bg-slate-900 dark:bg-[#e8cf8b] border-slate-900 dark:border-[#c9a24b] text-white dark:text-slate-900'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-slate-500 dark:text-slate-400 hover:border-[#c9a24b]'
+                  }`}
+                >
+                  {isEn
+                    ? `Uncategorized (${categoryCounts.uncategorized})`
+                    : `بدون تصنيف (${categoryCounts.uncategorized})`}
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Eyewear Table */}
@@ -1233,6 +1387,7 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
                   </th>
                   <th className="px-3 py-2.5 text-start">{isEn ? 'Brand / Model' : 'الماركة / الموديل'}</th>
                   <th className="px-3 py-2.5 text-start">{isEn ? 'Color' : 'اللون'}</th>
+                  <th className="px-3 py-2.5 text-start whitespace-nowrap">{isEn ? 'Category' : 'التصنيف'}</th>
                   <th className="px-3 py-2.5 text-start">SKU</th>
                   <th className="px-3 py-2.5 text-start">QR Code</th>
                   <th className="px-3 py-2.5 text-center">{isEn ? 'Price' : 'السعر'}</th>
@@ -1278,6 +1433,37 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
                         </p>
                       </td>
                       <td className="px-3 py-2.5 font-semibold">{tag.colorName}</td>
+                      <td className="px-3 py-2.5 whitespace-nowrap">
+                        {(() => {
+                          const catLabel = getCategoryDisplayName(tag);
+                          const rowTheme = getEyewearTagTheme(
+                            resolveEffectiveTagConfig(tagConfig, tag, filteredTags.indexOf(tag)).themeId
+                          );
+                          return (
+                            <div className="space-y-0.5">
+                              {catLabel ? (
+                                <span className="block text-slate-700 dark:text-slate-200 font-semibold">
+                                  {catLabel}
+                                </span>
+                              ) : (
+                                <span className="block text-slate-400 dark:text-slate-500">
+                                  {isEn ? '—' : 'بدون تصنيف'}
+                                </span>
+                              )}
+                              <span className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                                <span
+                                  className="w-2 h-2 rounded-full border shrink-0"
+                                  style={{
+                                    backgroundColor: rowTheme.swatchPrimary,
+                                    borderColor: rowTheme.swatchAccent,
+                                  }}
+                                />
+                                <span>{isEn ? rowTheme.nameEn : rowTheme.nameAr}</span>
+                              </span>
+                            </div>
+                          );
+                        })()}
+                      </td>
                       <td className="px-3 py-2.5 font-mono-num font-bold" dir="ltr">
                         {tag.sku}
                         {tag.skuAutoGenerated && (
@@ -1337,7 +1523,7 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
                           </button>
                           <button
                             type="button"
-                            onClick={() => void handleDownloadPdf([tag], { skipExpand: true })}
+                            onClick={() => void handleDownloadPdf([tag])}
                             title={isEn ? 'Download PDF' : 'تحميل PDF'}
                             className="min-h-[30px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-[#c9a24b] cursor-pointer"
                           >
@@ -1370,7 +1556,7 @@ export const EyewearTagsView: React.FC<EyewearTagsViewProps> = ({
             {printPages.map((pageEntries, pageIdx) => (
               <section key={pageIdx} className="eyewear-tags-a4-page">
                 <div className="eyewear-tags-a4-header">
-                  <strong>MIDO OPTICS Eyewear Tags ({activeTheme.nameEn})</strong>
+                  <strong>MIDO OPTICS Eyewear Tags ({printHeaderThemeLabel})</strong>
                   <span>
                     {dims.frontWidthMm}×{dims.frontHeightMm}mm · Bridge {dims.bridgeWidthMm}×{dims.bridgeHeightMm}mm · QR {dims.qrSizeMm}×{dims.qrSizeMm}mm · 100% Actual Size
                   </span>

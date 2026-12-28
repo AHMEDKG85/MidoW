@@ -14,6 +14,7 @@ import {
   getMaxDrawableQrSizeMm,
   groupPlacementsByPage,
   normalizeEyewearTagConfig,
+  resolveEffectiveTagConfig,
   sanitizeTagFilenameToken,
   splitPriceParts,
 } from './eyewearTag';
@@ -142,7 +143,7 @@ export function renderQrPayloadDataUrl(payload: string, sizePx = 360): string {
   }
 }
 
-/** Draws the light-blue eyeglasses icon scaled proportionally to the face width. */
+/** Draws a category-specific luxury eyeglasses silhouette scaled proportionally to the face width. */
 function drawLightBlueGlasses(
   ctx: CanvasRenderingContext2D,
   centerX: number,
@@ -151,68 +152,292 @@ function drawLightBlueGlasses(
   theme: EyewearTagThemeSpec,
   mm: (val: number) => number
 ): void {
+  const s = scaleMm / 20;
+  const px = (val: number) => mm(val * s);
+  const silhouette = theme.frameSilhouette || 'acetate_square';
+
   ctx.save();
   ctx.translate(centerX, centerY);
-  const s = scaleMm / 20; // calibrated for 20 mm width
-  ctx.fillStyle = theme.glassesFill;
-  ctx.lineWidth = Math.max(1.8, mm(0.52 * s));
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  const lensW = mm(5.3 * s);
-  const lensH = mm(3.65 * s);
-  const gap = mm(1.8 * s);
-  const rx = mm(1.45 * s);
+  if (silhouette === 'aviator') {
+    const drawTear = (dir: 1 | -1) => {
+      ctx.beginPath();
+      ctx.moveTo(px(-5.9 * dir), px(-1.25));
+      ctx.quadraticCurveTo(px(-3.4 * dir), px(-1.65), px(-0.95 * dir), px(-1.1));
+      ctx.bezierCurveTo(px(-0.75 * dir), px(0.6), px(-1.55 * dir), px(2.1), px(-3.35 * dir), px(2.1));
+      ctx.bezierCurveTo(px(-5.15 * dir), px(2.1), px(-6.05 * dir), px(0.6), px(-5.9 * dir), px(-1.25));
+      ctx.closePath();
+      ctx.fillStyle = theme.glassesFill;
+      ctx.fill();
+      ctx.strokeStyle = theme.glassesStroke;
+      ctx.lineWidth = Math.max(1.2, px(0.34));
+      ctx.stroke();
+    };
+    drawTear(1);
+    drawTear(-1);
 
-  const drawRoundedLens = (x: number, y: number) => {
+    ctx.strokeStyle = theme.glassesBridge;
+    ctx.lineWidth = Math.max(1.0, px(0.3));
     ctx.beginPath();
-    ctx.moveTo(x + rx, y);
-    ctx.lineTo(x + lensW - rx, y);
-    ctx.quadraticCurveTo(x + lensW, y, x + lensW, y + rx);
-    ctx.lineTo(x + lensW, y + lensH - rx * 1.05);
-    ctx.quadraticCurveTo(x + lensW, y + lensH, x + lensW - rx * 1.2, y + lensH);
-    ctx.lineTo(x + rx * 1.2, y + lensH);
-    ctx.quadraticCurveTo(x, y + lensH, x, y + lensH - rx * 1.05);
-    ctx.lineTo(x, y + rx);
-    ctx.quadraticCurveTo(x, y, x + rx, y);
-    ctx.closePath();
+    ctx.moveTo(px(-4.6), px(-1.48));
+    ctx.lineTo(px(4.6), px(-1.48));
+    ctx.stroke();
+
+    ctx.lineWidth = Math.max(0.9, px(0.26));
+    ctx.beginPath();
+    ctx.moveTo(px(-0.98), px(-0.68));
+    ctx.quadraticCurveTo(0, px(-1.25), px(0.98), px(-0.68));
+    ctx.moveTo(px(-5.9), px(-0.95));
+    ctx.lineTo(px(-7.3), px(-1.25));
+    ctx.moveTo(px(5.9), px(-0.95));
+    ctx.lineTo(px(7.3), px(-1.25));
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+    ctx.lineWidth = Math.max(0.8, px(0.2));
+    ctx.beginPath();
+    ctx.moveTo(px(-4.7), px(0.55));
+    ctx.lineTo(px(-3.65), px(-0.75));
+    ctx.moveTo(px(1.95), px(0.55));
+    ctx.lineTo(px(3.0), px(-0.75));
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  if (silhouette === 'cateye') {
+    const drawCat = (dir: 1 | -1) => {
+      ctx.beginPath();
+      ctx.moveTo(px(-6.35 * dir), px(-1.75));
+      ctx.quadraticCurveTo(px(-3.6 * dir), px(-1.4), px(-0.92 * dir), px(-0.65));
+      ctx.bezierCurveTo(px(-0.75 * dir), px(0.85), px(-1.75 * dir), px(1.85), px(-3.5 * dir), px(1.85));
+      ctx.bezierCurveTo(px(-5.1 * dir), px(1.85), px(-6.05 * dir), px(0.55), px(-6.35 * dir), px(-1.75));
+      ctx.closePath();
+      ctx.fillStyle = theme.glassesFill;
+      ctx.fill();
+      ctx.strokeStyle = theme.glassesStroke;
+      ctx.lineWidth = Math.max(1.2, px(0.36));
+      ctx.stroke();
+    };
+    drawCat(1);
+    drawCat(-1);
+
+    ctx.strokeStyle = theme.glassesBridge;
+    ctx.lineWidth = Math.max(1.0, px(0.28));
+    ctx.beginPath();
+    ctx.moveTo(px(-0.92), px(-0.45));
+    ctx.quadraticCurveTo(0, px(-1.1), px(0.92), px(-0.45));
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(255,255,255,0.9)';
+    for (const cx of [-5.8, 5.8]) {
+      ctx.beginPath();
+      ctx.arc(px(cx), px(-1.35), Math.max(1.0, px(0.24)), 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.7)';
+    ctx.lineWidth = Math.max(0.8, px(0.22));
+    ctx.beginPath();
+    ctx.moveTo(px(-4.65), px(0.55));
+    ctx.lineTo(px(-3.7), px(-0.62));
+    ctx.moveTo(px(2.1), px(0.55));
+    ctx.lineTo(px(3.05), px(-0.62));
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  if (silhouette === 'wire_round') {
+    for (const cx of [-3.35, 3.35]) {
+      ctx.beginPath();
+      ctx.arc(px(cx), px(0.1), px(2.25), 0, Math.PI * 2);
+      ctx.fillStyle = theme.glassesFill;
+      ctx.fill();
+      ctx.strokeStyle = theme.glassesStroke;
+      ctx.lineWidth = Math.max(1.0, px(0.24));
+      ctx.stroke();
+    }
+    ctx.strokeStyle = theme.glassesBridge;
+    ctx.lineWidth = Math.max(0.9, px(0.24));
+    ctx.beginPath();
+    ctx.moveTo(px(-1.1), px(-0.2));
+    ctx.quadraticCurveTo(0, px(-0.95), px(1.1), px(-0.2));
+    ctx.moveTo(px(-5.6), px(-0.15));
+    ctx.lineTo(px(-7.25), px(-0.65));
+    ctx.moveTo(px(5.6), px(-0.15));
+    ctx.lineTo(px(7.25), px(-0.65));
+    ctx.stroke();
+
+    ctx.fillStyle = theme.glassesStroke;
+    for (const ex of [-5.6, 5.6]) {
+      ctx.beginPath();
+      ctx.arc(px(ex), px(-0.15), Math.max(0.9, px(0.22)), 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+    ctx.lineWidth = Math.max(0.8, px(0.22));
+    for (const cx of [-3.35, 3.35]) {
+      ctx.beginPath();
+      ctx.arc(px(cx), px(0.1), px(1.55), Math.PI * 1.15, Math.PI * 1.55);
+      ctx.stroke();
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (silhouette === 'estate_bold') {
+    for (const lx of [-6.0, 0.85]) {
+      drawRoundedRectPath(ctx, px(lx), px(-1.65), px(5.15), px(3.2), px(0.62));
+      ctx.fillStyle = theme.glassesFill;
+      ctx.fill();
+      ctx.strokeStyle = theme.glassesStroke;
+      ctx.lineWidth = Math.max(1.4, px(0.44));
+      ctx.stroke();
+    }
+    ctx.strokeStyle = theme.glassesStroke;
+    ctx.lineWidth = Math.max(1.3, px(0.4));
+    ctx.beginPath();
+    ctx.moveTo(px(-6.15), px(-1.52));
+    ctx.lineTo(px(6.15), px(-1.52));
+    ctx.stroke();
+
+    ctx.fillStyle = theme.glassesStroke;
+    ctx.fillRect(px(-5.5), px(-1.15), px(0.48), px(0.22));
+    ctx.fillRect(px(5.02), px(-1.15), px(0.48), px(0.22));
+
+    ctx.strokeStyle = theme.glassesBridge;
+    ctx.lineWidth = Math.max(1.0, px(0.32));
+    ctx.beginPath();
+    ctx.moveTo(px(-6.0), px(-1.0));
+    ctx.lineTo(px(-7.35), px(-1.25));
+    ctx.moveTo(px(6.0), px(-1.0));
+    ctx.lineTo(px(7.35), px(-1.25));
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+    ctx.lineWidth = Math.max(0.8, px(0.18));
+    ctx.beginPath();
+    ctx.moveTo(px(-4.6), px(0.55));
+    ctx.lineTo(px(-3.85), px(-0.65));
+    ctx.moveTo(px(2.2), px(0.55));
+    ctx.lineTo(px(2.95), px(-0.65));
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  if (silhouette === 'tr_oval') {
+    for (const cx of [-3.35, 3.35]) {
+      ctx.beginPath();
+      ctx.ellipse(px(cx), px(0.05), px(2.55), px(1.75), 0, 0, Math.PI * 2);
+      ctx.fillStyle = theme.glassesFill;
+      ctx.fill();
+      ctx.strokeStyle = theme.glassesStroke;
+      ctx.lineWidth = Math.max(1.0, px(0.28));
+      ctx.stroke();
+    }
+    ctx.strokeStyle = theme.glassesBridge;
+    ctx.lineWidth = Math.max(0.9, px(0.26));
+    ctx.beginPath();
+    ctx.moveTo(px(-0.85), px(-0.35));
+    ctx.quadraticCurveTo(0, px(-1.05), px(0.85), px(-0.35));
+    ctx.moveTo(px(-5.88), px(-0.25));
+    ctx.quadraticCurveTo(px(-6.8), px(-0.65), px(-7.45), px(-0.45));
+    ctx.moveTo(px(5.88), px(-0.25));
+    ctx.quadraticCurveTo(px(6.8), px(-0.65), px(7.45), px(-0.45));
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.7)';
+    ctx.lineWidth = Math.max(0.8, px(0.2));
+    ctx.beginPath();
+    ctx.moveTo(px(-4.35), px(0.5));
+    ctx.lineTo(px(-3.55), px(-0.65));
+    ctx.moveTo(px(2.35), px(0.5));
+    ctx.lineTo(px(3.15), px(-0.65));
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  if (silhouette === 'kids_round') {
+    for (const cx of [-3.15, 3.15]) {
+      ctx.beginPath();
+      ctx.arc(px(cx), px(0.1), px(2.2), 0, Math.PI * 2);
+      ctx.fillStyle = theme.glassesFill;
+      ctx.fill();
+      ctx.strokeStyle = theme.glassesStroke;
+      ctx.lineWidth = Math.max(1.4, px(0.44));
+      ctx.stroke();
+    }
+    ctx.strokeStyle = theme.glassesBridge;
+    ctx.lineWidth = Math.max(1.3, px(0.42));
+    ctx.beginPath();
+    ctx.moveTo(px(-0.95), px(-0.2));
+    ctx.quadraticCurveTo(0, px(-0.9), px(0.95), px(-0.2));
+    ctx.stroke();
+
+    ctx.strokeStyle = theme.glassesStroke;
+    ctx.lineWidth = Math.max(1.1, px(0.34));
+    ctx.beginPath();
+    ctx.moveTo(px(-5.35), px(-0.1));
+    ctx.lineTo(px(-6.95), px(-0.6));
+    ctx.moveTo(px(5.35), px(-0.1));
+    ctx.lineTo(px(6.95), px(-0.6));
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(255,255,255,0.8)';
+    for (const cx of [-3.85, 2.45]) {
+      ctx.beginPath();
+      ctx.arc(px(cx), px(-0.75), Math.max(1.0, px(0.36)), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+    return;
+  }
+
+  // Default: 'acetate_square' (Classic Gold / Fashion Plastic)
+  for (const lx of [-5.95, 0.85]) {
+    drawRoundedRectPath(ctx, px(lx), px(-1.7), px(5.1), px(3.45), px(1.15));
+    ctx.fillStyle = theme.glassesFill;
     ctx.fill();
     ctx.strokeStyle = theme.glassesStroke;
+    ctx.lineWidth = Math.max(1.3, px(0.42));
     ctx.stroke();
-  };
-
-  const leftX = -gap / 2 - lensW;
-  const rightX = gap / 2;
-  const topY = -lensH / 2;
-  drawRoundedLens(leftX, topY);
-  drawRoundedLens(rightX, topY);
-
-  // Nose bridge arch
-  ctx.beginPath();
+  }
   ctx.strokeStyle = theme.glassesBridge;
-  ctx.lineWidth = Math.max(1.6, mm(0.46 * s));
-  ctx.moveTo(leftX + lensW - mm(0.1 * s), topY + mm(1.05 * s));
-  ctx.quadraticCurveTo(0, topY + mm(0.05 * s), rightX + mm(0.1 * s), topY + mm(1.05 * s));
-  ctx.stroke();
-
-  // Short temple tips
+  ctx.lineWidth = Math.max(1.1, px(0.36));
   ctx.beginPath();
-  ctx.moveTo(leftX, topY + mm(0.85 * s));
-  ctx.lineTo(leftX - mm(1.35 * s), topY + mm(0.45 * s));
-  ctx.moveTo(rightX + lensW, topY + mm(0.85 * s));
-  ctx.lineTo(rightX + lensW + mm(1.35 * s), topY + mm(0.45 * s));
+  ctx.moveTo(px(-0.9), px(-0.65));
+  ctx.quadraticCurveTo(0, px(-1.35), px(0.9), px(-0.65));
   ctx.stroke();
 
-  // Subtle lens sheen diagonal highlight
+  ctx.lineWidth = Math.max(1.0, px(0.32));
   ctx.beginPath();
-  ctx.strokeStyle = 'rgba(255,255,255,0.82)';
-  ctx.lineWidth = Math.max(1.1, mm(0.24 * s));
-  ctx.moveTo(leftX + mm(1.0 * s), topY + mm(2.2 * s));
-  ctx.lineTo(leftX + mm(1.9 * s), topY + mm(0.95 * s));
-  ctx.moveTo(rightX + mm(1.0 * s), topY + mm(2.2 * s));
-  ctx.lineTo(rightX + mm(1.9 * s), topY + mm(0.95 * s));
+  ctx.moveTo(px(-5.95), px(-0.75));
+  ctx.lineTo(px(-7.25), px(-1.08));
+  ctx.moveTo(px(5.95), px(-0.75));
+  ctx.lineTo(px(7.25), px(-1.08));
   ctx.stroke();
 
+  ctx.fillStyle = theme.glassesStroke;
+  for (const cx of [-5.2, 5.2]) {
+    ctx.beginPath();
+    ctx.arc(px(cx), px(-1.1), Math.max(0.8, px(0.18)), 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.strokeStyle = 'rgba(255,255,255,0.72)';
+  ctx.lineWidth = Math.max(0.8, px(0.22));
+  ctx.beginPath();
+  ctx.moveTo(px(-4.65), px(0.5));
+  ctx.lineTo(px(-3.85), px(-0.7));
+  ctx.moveTo(px(2.15), px(0.5));
+  ctx.lineTo(px(2.95), px(-0.7));
+  ctx.stroke();
   ctx.restore();
 }
 
@@ -303,6 +528,69 @@ function drawCornerDots(
   ctx.restore();
 }
 
+/** Draws small decorative corner diamonds for boutique double-hairline frames. */
+function drawCornerDiamonds(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  radius: number,
+  color: string
+): void {
+  ctx.save();
+  ctx.fillStyle = color;
+  for (const [cx, cy] of [
+    [x, y],
+    [x + w, y],
+    [x + w, y + h],
+    [x, y + h],
+  ]) {
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - radius);
+    ctx.lineTo(cx + radius, cy);
+    ctx.lineTo(cx, cy + radius);
+    ctx.lineTo(cx - radius, cy);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/** Draws a refined hairline divider split by a tiny center diamond ornament. */
+function drawOrnamentalDivider(
+  ctx: CanvasRenderingContext2D,
+  x1: number,
+  x2: number,
+  y: number,
+  lineColor: string,
+  accentColor: string,
+  lineWidth: number,
+  diamondRadius: number
+): void {
+  const mid = (x1 + x2) / 2;
+  const gap = diamondRadius * 2.2;
+  ctx.save();
+  ctx.strokeStyle = lineColor;
+  ctx.lineWidth = lineWidth;
+  ctx.beginPath();
+  ctx.moveTo(x1, y);
+  ctx.lineTo(mid - gap, y);
+  ctx.moveTo(mid + gap, y);
+  ctx.lineTo(x2, y);
+  ctx.stroke();
+
+  ctx.fillStyle = accentColor;
+  ctx.beginPath();
+  ctx.moveTo(mid, y - diamondRadius);
+  ctx.lineTo(mid + diamondRadius, y);
+  ctx.lineTo(mid, y + diamondRadius);
+  ctx.lineTo(mid - diamondRadius, y);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
 /** Draws the uniform fixed MIDO OPTICS Back Face inside the local box (0..fW × 0..fH). */
 function drawBackFace(
   ctx: CanvasRenderingContext2D,
@@ -314,74 +602,197 @@ function drawBackFace(
   const fH = dims.frontHeightMm;
   const minDim = Math.min(fW, fH);
   const s = minDim / 20;
+  const frameStyle = theme.backFrameStyle || 'classic';
+  const bgTop = theme.backBgTop || theme.backBg;
+  const bgBottom = theme.backBgBottom || theme.backBg;
 
-  // Back panel background fill
   ctx.save();
-  drawRoundedRectPath(ctx, mm(0.35), mm(0.35), mm(fW - 0.7), mm(fH - 0.7), mm(0.6));
-  ctx.fillStyle = theme.backBg;
+  const bgGrad = ctx.createLinearGradient(0, mm(0.28), 0, mm(fH - 0.28));
+  bgGrad.addColorStop(0, bgTop);
+  bgGrad.addColorStop(1, bgBottom);
+  drawRoundedRectPath(ctx, mm(0.28), mm(0.28), mm(fW - 0.56), mm(fH - 0.56), mm(0.5));
+  ctx.fillStyle = bgGrad;
   ctx.fill();
   ctx.restore();
 
-  // Outer border strictly around back panel
+  // Outer tailored border
   ctx.save();
-  drawRoundedRectPath(ctx, mm(0.55), mm(0.55), mm(fW - 1.1), mm(fH - 1.1), mm(0.5));
+  drawRoundedRectPath(
+    ctx,
+    mm(0.58),
+    mm(0.58),
+    mm(fW - 1.16),
+    mm(fH - 1.16),
+    mm(frameStyle === 'playful' ? 0.95 : 0.42)
+  );
   ctx.strokeStyle = theme.backBorderOuter;
-  ctx.lineWidth = Math.max(1.4, mm(0.28));
+  ctx.lineWidth = Math.max(1.1, mm(0.2));
   ctx.stroke();
   ctx.restore();
 
-  // Inner hairline border
-  ctx.save();
-  drawRoundedRectPath(ctx, mm(1.15), mm(1.15), mm(fW - 2.3), mm(fH - 2.3), mm(0.35));
-  ctx.strokeStyle = theme.backBorderInner;
-  ctx.lineWidth = Math.max(1, mm(0.16));
-  ctx.stroke();
-  ctx.restore();
+  // Category-specific inner decorative frame
+  if (frameStyle === 'beveled') {
+    const bx = mm(1.25);
+    const by = mm(1.25);
+    const bw = mm(fW - 2.5);
+    const bh = mm(fH - 2.5);
+    const ch = mm(1.35 * s);
+    ctx.save();
+    ctx.strokeStyle = theme.backBorderInner;
+    ctx.lineWidth = Math.max(0.85, mm(0.14));
+    ctx.beginPath();
+    ctx.moveTo(bx + ch, by);
+    ctx.lineTo(bx + bw - ch, by);
+    ctx.lineTo(bx + bw, by + ch);
+    ctx.lineTo(bx + bw, by + bh - ch);
+    ctx.lineTo(bx + bw - ch, by + bh);
+    ctx.lineTo(bx + ch, by + bh);
+    ctx.lineTo(bx, by + bh - ch);
+    ctx.lineTo(bx, by + ch);
+    ctx.closePath();
+    ctx.stroke();
 
-  if (theme.backCornerStyle === 'dots') {
-    drawCornerDots(ctx, mm(1.15), mm(1.15), mm(fW - 2.3), mm(fH - 2.3), Math.max(1.6, mm(0.3)), theme.backCornerAccent);
+    ctx.strokeStyle = theme.backCornerAccent;
+    ctx.lineWidth = Math.max(1.0, mm(0.22));
+    ctx.beginPath();
+    ctx.moveTo(mm(0.58), mm(fH / 2));
+    ctx.lineTo(mm(1.25), mm(fH / 2));
+    ctx.moveTo(mm(fW - 1.25), mm(fH / 2));
+    ctx.lineTo(mm(fW - 0.58), mm(fH / 2));
+    ctx.stroke();
+    ctx.restore();
+  } else if (frameStyle === 'notched') {
+    const nx = mm(1.18);
+    const ny = mm(1.18);
+    const nw = mm(fW - 2.36);
+    const nh = mm(fH - 2.36);
+    const nr = mm(1.15 * s);
+    ctx.save();
+    ctx.strokeStyle = theme.backBorderInner;
+    ctx.lineWidth = Math.max(0.85, mm(0.14));
+    ctx.beginPath();
+    ctx.moveTo(nx + nr, ny);
+    ctx.lineTo(nx + nw - nr, ny);
+    ctx.arc(nx + nw, ny, nr, Math.PI, Math.PI * 0.5, true);
+    ctx.lineTo(nx + nw, ny + nh - nr);
+    ctx.arc(nx + nw, ny + nh, nr, Math.PI * 1.5, Math.PI, true);
+    ctx.lineTo(nx + nr, ny + nh);
+    ctx.arc(nx, ny + nh, nr, 0, Math.PI * 1.5, true);
+    ctx.lineTo(nx, ny + nr);
+    ctx.arc(nx, ny, nr, Math.PI * 0.5, 0, true);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.restore();
+    drawCornerOrnaments(
+      ctx,
+      mm(1.5),
+      mm(1.5),
+      mm(fW - 3.0),
+      mm(fH - 3.0),
+      mm(1.0 * s),
+      theme.backCornerAccent,
+      Math.max(0.85, mm(0.14))
+    );
+  } else if (frameStyle === 'playful') {
+    ctx.save();
+    drawRoundedRectPath(ctx, mm(1.18), mm(1.18), mm(fW - 2.36), mm(fH - 2.36), mm(0.72));
+    ctx.strokeStyle = theme.backBorderInner;
+    ctx.lineWidth = Math.max(0.9, mm(0.18));
+    ctx.setLineDash([mm(0.7), mm(0.55)]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  } else {
+    ctx.save();
+    drawRoundedRectPath(ctx, mm(1.12), mm(1.12), mm(fW - 2.24), mm(fH - 2.24), mm(0.28));
+    ctx.strokeStyle = theme.backBorderInner;
+    ctx.lineWidth = Math.max(0.8, mm(0.1));
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Corner ornaments matching frameStyle
+  if (frameStyle === 'pearl') {
+    drawCornerDots(ctx, mm(1.12), mm(1.12), mm(fW - 2.24), mm(fH - 2.24), Math.max(1.4, mm(0.3)), theme.backCornerAccent);
+    ctx.save();
+    for (const cy of [mm(1.12), mm(fH - 1.12)]) {
+      ctx.beginPath();
+      ctx.arc(mm(fW / 2), cy, Math.max(1.5, mm(0.34)), 0, Math.PI * 2);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fill();
+      ctx.strokeStyle = theme.backCornerAccent;
+      ctx.lineWidth = Math.max(0.9, mm(0.16));
+      ctx.stroke();
+    }
+    ctx.restore();
+  } else if (frameStyle === 'architectural') {
+    drawCornerOrnaments(
+      ctx,
+      mm(1.42),
+      mm(1.42),
+      mm(fW - 2.84),
+      mm(fH - 2.84),
+      mm(1.65 * s),
+      theme.backCornerAccent,
+      Math.max(1.2, mm(0.24))
+    );
+  } else if (theme.backCornerStyle === 'dots') {
+    drawCornerDots(ctx, mm(1.12), mm(1.12), mm(fW - 2.24), mm(fH - 2.24), Math.max(1.3, mm(0.24)), theme.backCornerAccent);
+  } else if (theme.backCornerStyle === 'double') {
+    drawCornerDiamonds(ctx, mm(1.12), mm(1.12), mm(fW - 2.24), mm(fH - 2.24), Math.max(1.6, mm(0.34)), theme.backCornerAccent);
   } else {
     drawCornerOrnaments(
       ctx,
-      mm(1.6),
-      mm(1.6),
-      mm(fW - 3.2),
-      mm(fH - 3.2),
-      mm(1.55 * s),
+      mm(1.55),
+      mm(1.55),
+      mm(fW - 3.1),
+      mm(fH - 3.1),
+      mm(1.35 * s),
       theme.backCornerAccent,
-      Math.max(1, mm(0.22))
+      Math.max(0.9, mm(0.16))
     );
   }
 
   const centerX = mm(fW / 2);
 
-  // Light-blue glasses icon proportionally centered in upper area
-  drawLightBlueGlasses(ctx, centerX, mm(fH * 0.26), minDim, theme, mm);
+  drawLightBlueGlasses(ctx, centerX, mm(fH * 0.255), minDim, theme, mm);
 
-  // Stacked gold "MIDO / OPTICS" wordmark
+  // Subtle tracked category edition micro-label
+  if (theme.editionLabel) {
+    ctx.save();
+    ctx.fillStyle = theme.backCornerAccent;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.direction = 'ltr';
+    const edMaxW = mm(fW - 3.4);
+    fitTextFont(ctx, theme.editionLabel, edMaxW, mm(0.8 * s), mm(0.56), 700, FONT_STACK);
+    ctx.fillText(theme.editionLabel, centerX, mm(fH * 0.378), edMaxW);
+    ctx.restore();
+  }
+
   ctx.save();
   ctx.fillStyle = theme.wordmarkColor;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.direction = 'ltr';
-  const maxWordW = mm(fW - 3.6);
-  fitTextFont(ctx, 'MIDO', maxWordW, mm(3.55 * s), mm(2.0), 700, DISPLAY_FONT);
-  ctx.fillText('MIDO', centerX, mm(fH * 0.475), maxWordW);
-  fitTextFont(ctx, 'OPTICS', maxWordW, mm(2.85 * s), mm(1.6), 700, DISPLAY_FONT);
-  ctx.fillText('OPTICS', centerX, mm(fH * 0.595), maxWordW);
+  const maxWordW = mm(fW - 3.8);
+  fitTextFont(ctx, 'MIDO', maxWordW, mm(3.25 * s), mm(1.9), 700, DISPLAY_FONT);
+  ctx.fillText('MIDO', centerX, mm(fH * 0.482), maxWordW);
+  fitTextFont(ctx, 'OPTICS', maxWordW, mm(2.28 * s), mm(1.45), 600, DISPLAY_FONT);
+  ctx.fillText('OPTICS', centerX, mm(fH * 0.588), maxWordW);
   ctx.restore();
 
-  // Subtle decorative divider line
-  ctx.save();
-  ctx.strokeStyle = theme.backDividerColor;
-  ctx.lineWidth = Math.max(1, mm(0.16));
-  ctx.beginPath();
-  ctx.moveTo(mm(fW * 0.21), mm(fH * 0.685));
-  ctx.lineTo(mm(fW * 0.79), mm(fH * 0.685));
-  ctx.stroke();
-  ctx.restore();
+  drawOrnamentalDivider(
+    ctx,
+    mm(fW * 0.2),
+    mm(fW * 0.8),
+    mm(fH * 0.678),
+    theme.backDividerColor,
+    theme.backCornerAccent,
+    Math.max(0.8, mm(0.13)),
+    Math.max(1.2, mm(0.24))
+  );
 
-  // Two-line tagline below divider
   ctx.save();
   ctx.fillStyle = theme.taglineColor;
   ctx.textAlign = 'center';
@@ -389,14 +800,257 @@ function drawBackFace(
   ctx.direction = 'ltr';
   const taglineLine1 = EYEWEAR_TAG_TAGLINE_LINES[0];
   const taglineLine2 = EYEWEAR_TAG_TAGLINE_LINES[1];
-  const taglineMaxW = mm(fW - 3.4);
-  const f1 = fitTextFont(ctx, taglineLine1, taglineMaxW, mm(1.08 * s), mm(0.75), 700, FONT_STACK);
-  const f2 = fitTextFont(ctx, taglineLine2, taglineMaxW, mm(1.08 * s), mm(0.75), 700, FONT_STACK);
+  const taglineMaxW = mm(fW - 3.6);
+  const f1 = fitTextFont(ctx, taglineLine1, taglineMaxW, mm(0.96 * s), mm(0.72), 600, FONT_STACK);
+  const f2 = fitTextFont(ctx, taglineLine2, taglineMaxW, mm(0.96 * s), mm(0.72), 600, FONT_STACK);
   const taglinePx = Math.min(f1, f2);
-  ctx.font = `700 ${taglinePx}px ${FONT_STACK}`;
-  ctx.fillText(taglineLine1, centerX, mm(fH * 0.758), taglineMaxW);
-  ctx.fillText(taglineLine2, centerX, mm(fH * 0.822), taglineMaxW);
+  ctx.font = `600 ${taglinePx}px ${FONT_STACK}`;
+  ctx.fillText(taglineLine1, centerX, mm(fH * 0.752), taglineMaxW);
+  ctx.fillText(taglineLine2, centerX, mm(fH * 0.812), taglineMaxW);
   ctx.restore();
+
+  // Theme-specific boutique / playful decorative accents
+  const drawCanvasFlower = (cx: number, cy: number, r: number, petalColor: string, centerColor: string) => {
+    ctx.save();
+    ctx.fillStyle = petalColor;
+    for (const deg of [0, 72, 144, 216, 288]) {
+      const rad = (deg * Math.PI) / 180;
+      ctx.beginPath();
+      ctx.arc(cx + Math.cos(rad) * r * 0.85, cy + Math.sin(rad) * r * 0.85, r * 0.56, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = centerColor;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 0.44, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  };
+
+  const drawCanvasSparkle = (cx: number, cy: number, r: number, color: string) => {
+    ctx.save();
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - r);
+    ctx.quadraticCurveTo(cx + r * 0.18, cy - r * 0.18, cx + r, cy);
+    ctx.quadraticCurveTo(cx + r * 0.18, cy + r * 0.18, cx, cy + r);
+    ctx.quadraticCurveTo(cx - r * 0.18, cy + r * 0.18, cx - r, cy);
+    ctx.quadraticCurveTo(cx - r * 0.18, cy - r * 0.18, cx, cy - r);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  };
+
+  const drawCanvasCar = (
+    cx: number,
+    cy: number,
+    scalePx: number,
+    bodyColor: string,
+    windowColor: string,
+    wheelColor: string
+  ) => {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(scalePx, scalePx);
+    // Body
+    drawRoundedRectPath(ctx, -1.8, -0.35, 3.6, 1.15, 0.42);
+    ctx.fillStyle = bodyColor;
+    ctx.fill();
+    // Roof
+    ctx.beginPath();
+    ctx.moveTo(-1.05, -0.3);
+    ctx.lineTo(-0.6, -1.1);
+    ctx.lineTo(0.65, -1.1);
+    ctx.lineTo(1.15, -0.3);
+    ctx.closePath();
+    ctx.fill();
+    // Windows
+    ctx.fillStyle = windowColor;
+    ctx.beginPath();
+    ctx.moveTo(-0.82, -0.34);
+    ctx.lineTo(-0.48, -0.88);
+    ctx.lineTo(-0.05, -0.88);
+    ctx.lineTo(-0.05, -0.34);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(0.08, -0.34);
+    ctx.lineTo(0.08, -0.88);
+    ctx.lineTo(0.54, -0.88);
+    ctx.lineTo(0.9, -0.34);
+    ctx.closePath();
+    ctx.fill();
+    // Wheels
+    for (const wx of [-1.0, 1.0]) {
+      ctx.fillStyle = wheelColor;
+      ctx.beginPath();
+      ctx.arc(wx, 0.82, 0.44, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(wx, 0.82, 0.18, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  };
+
+  if (theme.backMotif === 'atelier_gold') {
+    ctx.save();
+    ctx.strokeStyle = theme.backCornerAccent;
+    ctx.lineWidth = Math.max(0.85, mm(0.16));
+    ctx.beginPath();
+    ctx.moveTo(mm(fW * 0.24), mm(fH * 0.135));
+    ctx.quadraticCurveTo(mm(fW / 2), mm(fH * 0.068), mm(fW * 0.76), mm(fH * 0.135));
+    ctx.stroke();
+
+    const dr = mm(0.38);
+    const dy = mm(fH * 0.072);
+    ctx.fillStyle = theme.backCornerAccent;
+    ctx.beginPath();
+    ctx.moveTo(mm(fW / 2), dy - dr);
+    ctx.lineTo(mm(fW / 2) + dr, dy);
+    ctx.lineTo(mm(fW / 2), dy + dr);
+    ctx.lineTo(mm(fW / 2) - dr, dy);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    drawOrnamentalDivider(
+      ctx,
+      mm(fW * 0.28),
+      mm(fW * 0.72),
+      mm(fH * 0.905),
+      theme.backDividerColor,
+      theme.backCornerAccent,
+      Math.max(0.75, mm(0.12)),
+      Math.max(1.1, mm(0.26))
+    );
+  } else if (theme.backMotif === 'estate_obsidian') {
+    ctx.save();
+    ctx.strokeStyle = theme.backCornerAccent;
+    ctx.lineWidth = Math.max(0.85, mm(0.16));
+    ctx.beginPath();
+    ctx.moveTo(mm(fW * 0.3), mm(fH * 0.11));
+    ctx.lineTo(mm(fW * 0.7), mm(fH * 0.11));
+    ctx.stroke();
+
+    const dr = mm(0.32);
+    const dy = mm(fH * 0.11);
+    ctx.fillStyle = theme.backBg;
+    ctx.beginPath();
+    ctx.moveTo(mm(fW / 2), dy - dr);
+    ctx.lineTo(mm(fW / 2) + dr, dy);
+    ctx.lineTo(mm(fW / 2), dy + dr);
+    ctx.lineTo(mm(fW / 2) - dr, dy);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(mm(fW * 0.34), mm(fH * 0.905));
+    ctx.lineTo(mm(fW * 0.66), mm(fH * 0.905));
+    ctx.stroke();
+    ctx.fillStyle = theme.backCornerAccent;
+    for (const cx of [mm(fW * 0.31), mm(fW * 0.69)]) {
+      ctx.beginPath();
+      ctx.arc(cx, mm(fH * 0.905), Math.max(0.8, mm(0.16)), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  } else if (theme.backMotif === 'metal_pearl') {
+    ctx.save();
+    ctx.fillStyle = '#7DD3FC';
+    for (const cx of [mm(fW * 0.38), mm(fW * 0.62)]) {
+      ctx.beginPath();
+      ctx.arc(cx, mm(fH * 0.115), Math.max(1.0, mm(0.22 * s)), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#0369A1';
+    ctx.beginPath();
+    ctx.arc(mm(fW * 0.5), mm(fH * 0.105), Math.max(1.3, mm(0.32 * s)), 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = '#C5A059';
+    ctx.lineWidth = Math.max(0.8, mm(0.14));
+    ctx.beginPath();
+    ctx.moveTo(mm(fW * 0.24), mm(fH * 0.905));
+    ctx.lineTo(mm(fW * 0.76), mm(fH * 0.905));
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(mm(fW / 2), mm(fH * 0.905), Math.max(1.1, mm(0.26 * s)), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  } else if (theme.backMotif === 'royal_ivory') {
+    ctx.save();
+    ctx.strokeStyle = theme.backCornerAccent;
+    ctx.lineWidth = Math.max(0.85, mm(0.15));
+    ctx.beginPath();
+    ctx.moveTo(mm(fW * 0.34), mm(fH * 0.118));
+    ctx.lineTo(mm(fW / 2), mm(fH * 0.088));
+    ctx.lineTo(mm(fW * 0.66), mm(fH * 0.118));
+    ctx.moveTo(mm(fW * 0.34), mm(fH * 0.892));
+    ctx.lineTo(mm(fW / 2), mm(fH * 0.922));
+    ctx.lineTo(mm(fW * 0.66), mm(fH * 0.892));
+    ctx.stroke();
+    ctx.restore();
+  } else if (theme.backMotif === 'mens_aviator') {
+    ctx.save();
+    ctx.strokeStyle = theme.backCornerAccent;
+    ctx.lineWidth = Math.max(0.85, mm(0.16));
+    ctx.beginPath();
+    ctx.moveTo(mm(fW * 0.22), mm(fH * 0.11));
+    ctx.lineTo(mm(fW * 0.43), mm(fH * 0.11));
+    ctx.moveTo(mm(fW * 0.57), mm(fH * 0.11));
+    ctx.lineTo(mm(fW * 0.78), mm(fH * 0.11));
+    ctx.stroke();
+    ctx.fillStyle = theme.backCornerAccent;
+    ctx.beginPath();
+    ctx.arc(mm(fW / 2), mm(fH * 0.11), Math.max(1.3, mm(0.34 * s)), 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(mm(fW * 0.26), mm(fH * 0.898));
+    ctx.lineTo(mm(fW * 0.74), mm(fH * 0.898));
+    ctx.stroke();
+    ctx.globalAlpha = 0.75;
+    ctx.lineWidth = Math.max(0.75, mm(0.12));
+    ctx.beginPath();
+    ctx.moveTo(mm(fW * 0.38), mm(fH * 0.916));
+    ctx.lineTo(mm(fW * 0.62), mm(fH * 0.916));
+    ctx.stroke();
+    ctx.restore();
+  } else if (theme.backMotif === 'women_chic') {
+    drawCanvasSparkle(mm(fW * 0.18), mm(fH * 0.13), mm(0.72 * s), '#C8808C');
+    drawCanvasSparkle(mm(fW * 0.82), mm(fH * 0.13), mm(0.72 * s), '#C8808C');
+    drawCanvasSparkle(mm(fW * 0.24), mm(fH * 0.905), mm(0.48 * s), '#D9A0AA');
+    drawCanvasSparkle(mm(fW * 0.76), mm(fH * 0.905), mm(0.48 * s), '#D9A0AA');
+    ctx.save();
+    ctx.strokeStyle = '#E7C1C8';
+    ctx.lineWidth = Math.max(0.8, mm(0.14));
+    ctx.beginPath();
+    ctx.moveTo(mm(fW * 0.28), mm(fH * 0.132));
+    ctx.quadraticCurveTo(mm(fW / 2), mm(fH * 0.072), mm(fW * 0.72), mm(fH * 0.132));
+    ctx.stroke();
+    ctx.restore();
+  } else if (theme.backMotif === 'kids_cars') {
+    drawCanvasSparkle(mm(fW * 0.19), mm(fH * 0.12), mm(0.65 * s), '#F59E0B');
+    drawCanvasSparkle(mm(fW * 0.81), mm(fH * 0.12), mm(0.65 * s), '#F59E0B');
+    drawCanvasSparkle(mm(fW * 0.5), mm(fH * 0.1), mm(0.48 * s), '#38BDF8');
+    drawCanvasCar(mm(fW * 0.27), mm(fH * 0.905), mm(0.92 * s), '#0284C7', '#E0F2FE', '#0F172A');
+    drawCanvasCar(mm(fW * 0.73), mm(fH * 0.905), mm(0.92 * s), '#38BDF8', '#F0F9FF', '#0F172A');
+    ctx.save();
+    ctx.fillStyle = '#F59E0B';
+    ctx.beginPath();
+    ctx.arc(mm(fW * 0.5), mm(fH * 0.905), mm(0.28 * s), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  } else if (theme.backMotif === 'kids_flowers') {
+    drawCanvasFlower(mm(fW * 0.19), mm(fH * 0.12), mm(0.82 * s), '#F472B6', '#FDE047');
+    drawCanvasFlower(mm(fW * 0.81), mm(fH * 0.12), mm(0.82 * s), '#F472B6', '#FDE047');
+    drawCanvasSparkle(mm(fW * 0.5), mm(fH * 0.1), mm(0.48 * s), '#EC4899');
+    drawCanvasFlower(mm(fW * 0.25), mm(fH * 0.905), mm(0.78 * s), '#EC4899', '#FEF08A');
+    drawCanvasFlower(mm(fW * 0.5), mm(fH * 0.908), mm(0.62 * s), '#F9A8D4', '#FACC15');
+    drawCanvasFlower(mm(fW * 0.75), mm(fH * 0.905), mm(0.78 * s), '#EC4899', '#FEF08A');
+  }
 }
 
 /** Draws the variable live-inventory Front Face inside the local box (0..fW × 0..fH). */
@@ -415,11 +1069,10 @@ function drawFrontFace(
   const qrSizeMm = Math.min(dims.qrSizeMm, maxDrawableQr);
   const isOversizedQr = qrSizeMm > fH - 13;
   const s = Math.min(fW, fH) / 20;
-  const inkBlack = '#111827';
 
-  // White crisp front face fill
+  // Crisp front face fill
   ctx.save();
-  drawRoundedRectPath(ctx, mm(0.16), mm(0.16), mm(fW - 0.32), mm(fH - 0.32), mm(0.55));
+  drawRoundedRectPath(ctx, mm(0.14), mm(0.14), mm(fW - 0.28), mm(fH - 0.28), mm(0.5));
   ctx.fillStyle = theme.frontBg;
   ctx.fill();
   ctx.restore();
@@ -427,52 +1080,66 @@ function drawFrontFace(
   // QR placement near top (closest to bridge when folded!)
   const qrXMm = (fW - qrSizeMm) / 2;
   const isEdgeToEdgeQr = qrXMm < 1.15;
-  const frameInset = isEdgeToEdgeQr ? 0.16 : 0.5;
-  const frameStroke = isEdgeToEdgeQr ? 0.18 : 0.28;
-  const frameRadius = isEdgeToEdgeQr ? 0.35 : 0.55;
+  const frameInset = isEdgeToEdgeQr ? 0.18 : 0.48;
+  const frameInnerInset = isEdgeToEdgeQr ? 0.18 : 0.88;
+  const frameStroke = isEdgeToEdgeQr ? 0.14 : 0.18;
+  const frameRadius = isEdgeToEdgeQr ? 0.3 : 0.48;
   const qrYMm = isEdgeToEdgeQr
     ? Math.max(0.32, Math.min(0.65, (fH - qrSizeMm) * 0.045))
-    : Math.max(isOversizedQr ? 0.95 : 1.25, Math.min(2.05, (fH - qrSizeMm) * 0.095));
+    : Math.max(isOversizedQr ? 1.05 : 1.38, Math.min(2.1, (fH - qrSizeMm) * 0.1));
   const qrCanvas = createCrispQrCanvas(tag.qrPayload, Math.round(mm(qrSizeMm)));
   ctx.save();
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(qrCanvas, mm(qrXMm), mm(qrYMm), mm(qrSizeMm), mm(qrSizeMm));
   ctx.restore();
 
-  // Sleek black corner brackets around QR when there is comfortable margin
+  // Delicate theme-tinted corner brackets around QR when margin permits
   if (!isEdgeToEdgeQr) {
-    const bracketPad = 0.32;
+    const bracketPad = 0.28;
     drawCornerOrnaments(
       ctx,
       mm(qrXMm - bracketPad),
       mm(qrYMm - bracketPad),
       mm(qrSizeMm + bracketPad * 2),
       mm(qrSizeMm + bracketPad * 2),
-      mm(1.25 * s),
-      inkBlack,
-      Math.max(1.1, mm(0.2))
+      mm(1.15 * s),
+      theme.qrCornerColor,
+      Math.max(0.9, mm(0.14))
     );
   }
 
   // Remaining vertical budget below QR for Brand + (optional Model) + Color + Price + Barcode/SKU
-  const dividerY = qrYMm + qrSizeMm + (isEdgeToEdgeQr ? 0.3 : 0.68);
-  const infoStartY = dividerY + (isEdgeToEdgeQr ? 0.3 : 0.35);
-  const infoEndY = fH - (isOversizedQr ? 0.78 : 1.08);
+  const dividerY = qrYMm + qrSizeMm + (isEdgeToEdgeQr ? 0.34 : 0.72);
+  const infoStartY = dividerY + (isEdgeToEdgeQr ? 0.32 : 0.42);
+  const infoEndY = fH - (isOversizedQr ? 0.82 : 1.18);
   const infoSpan = Math.max(6.5, infoEndY - infoStartY);
   const centerX = mm(fW / 2);
-  const textMaxW = mm(fW - 3.0);
+  const textMaxW = mm(fW - 3.4);
 
-  // Full-width crisp black divider splitting QR box (top) and Info box (bottom)
-  ctx.save();
-  ctx.strokeStyle = inkBlack;
-  ctx.lineWidth = Math.max(1.1, mm(isEdgeToEdgeQr ? 0.18 : 0.24));
-  ctx.beginPath();
-  ctx.moveTo(mm(frameInset), mm(dividerY));
-  ctx.lineTo(mm(fW - frameInset), mm(dividerY));
-  ctx.stroke();
-  ctx.restore();
+  // Ornamental hairline divider splitting QR box (top) and Info box (bottom)
+  if (isEdgeToEdgeQr) {
+    ctx.save();
+    ctx.strokeStyle = theme.frontBorderOuter;
+    ctx.lineWidth = Math.max(0.8, mm(0.12));
+    ctx.beginPath();
+    ctx.moveTo(mm(frameInset + 0.4), mm(dividerY));
+    ctx.lineTo(mm(fW - frameInset - 0.4), mm(dividerY));
+    ctx.stroke();
+    ctx.restore();
+  } else {
+    drawOrnamentalDivider(
+      ctx,
+      mm(frameInnerInset + 1.1),
+      mm(fW - frameInnerInset - 1.1),
+      mm(dividerY),
+      theme.frontBorderInner,
+      theme.qrCornerColor,
+      Math.max(0.8, mm(0.13)),
+      Math.max(1.1, mm(0.22))
+    );
+  }
 
-  // Crisp outer black frame enclosing BOTH QR and info boxes
+  // Refined double-hairline frame harmonized with the active theme
   ctx.save();
   drawRoundedRectPath(
     ctx,
@@ -482,10 +1149,36 @@ function drawFrontFace(
     mm(fH - frameInset * 2),
     mm(frameRadius)
   );
-  ctx.strokeStyle = inkBlack;
-  ctx.lineWidth = Math.max(1.1, mm(frameStroke));
+  ctx.strokeStyle = theme.frontBorderOuter;
+  ctx.lineWidth = Math.max(0.9, mm(frameStroke));
   ctx.stroke();
   ctx.restore();
+
+  if (!isEdgeToEdgeQr) {
+    ctx.save();
+    drawRoundedRectPath(
+      ctx,
+      mm(frameInnerInset),
+      mm(frameInnerInset),
+      mm(fW - frameInnerInset * 2),
+      mm(fH - frameInnerInset * 2),
+      mm(0.28)
+    );
+    ctx.strokeStyle = theme.frontBorderInner;
+    ctx.lineWidth = Math.max(0.7, mm(0.1));
+    ctx.stroke();
+
+    if (theme.frontAccentBar) {
+      ctx.strokeStyle = theme.frontAccentBar;
+      ctx.lineWidth = Math.max(1.4, mm(0.34));
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(mm(fW / 2 - 2.4 * s), mm(frameInset));
+      ctx.lineTo(mm(fW / 2 + 2.4 * s), mm(frameInset));
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -493,13 +1186,12 @@ function drawFrontFace(
   const codeText = (tag.qrPayload || tag.sku).trim();
   const showSubSku = Boolean(tag.sku) && tag.sku.toUpperCase() !== codeText.toUpperCase();
 
-  // Relative vertical slots inside infoSpan (balanced for prominent luxury price plaque)
-  const brandY = infoStartY + infoSpan * (hasModel ? 0.11 : 0.122);
-  const modelY = infoStartY + infoSpan * 0.275;
-  const colorY = infoStartY + infoSpan * (hasModel ? 0.43 : 0.308);
-  const priceY = infoStartY + infoSpan * (hasModel ? 0.65 : 0.568);
-  const codeY = infoStartY + infoSpan * (showSubSku ? 0.825 : 0.855);
-  const subSkuY = infoStartY + infoSpan * 0.948;
+  const brandY = infoStartY + infoSpan * (hasModel ? 0.105 : 0.12);
+  const modelY = infoStartY + infoSpan * 0.27;
+  const colorY = infoStartY + infoSpan * (hasModel ? 0.425 : 0.305);
+  const priceY = infoStartY + infoSpan * (hasModel ? 0.648 : 0.568);
+  const codeY = infoStartY + infoSpan * (showSubSku ? 0.83 : 0.86);
+  const subSkuY = infoStartY + infoSpan * 0.95;
 
   // Brand (uppercase bold)
   const brandLabel = (tag.brand || 'MIDO').toUpperCase();
@@ -509,40 +1201,40 @@ function drawFrontFace(
     ctx,
     brandLabel,
     textMaxW,
-    mm(Math.min(isOversizedQr ? 1.95 : 2.35, 2.05 * s)),
-    mm(1.08),
+    mm(Math.min(isOversizedQr ? 1.88 : 2.2, 1.9 * s)),
+    mm(1.04),
     800,
     FONT_STACK
   );
   ctx.fillText(brandLabel, centerX, mm(brandY), textMaxW);
 
-  // Optional model name (OFF by default per user preference)
+  // Optional model name (OFF by default)
   if (hasModel) {
     const isModelArabic = /[\u0600-\u06FF]/.test(tag.modelName);
     ctx.direction = isModelArabic ? 'rtl' : 'ltr';
-    ctx.fillStyle = inkBlack;
-    fitTextFont(ctx, tag.modelName, textMaxW, mm(Math.min(1.8, 1.55 * s)), mm(1.0), 700, FONT_STACK);
+    ctx.fillStyle = theme.modelColor;
+    fitTextFont(ctx, tag.modelName, textMaxW, mm(Math.min(1.65, 1.42 * s)), mm(0.96), 600, FONT_STACK);
     ctx.fillText(tag.modelName, centerX, mm(modelY), textMaxW);
   }
 
   // Color name (Arabic RTL-aware)
   const isColorArabic = /[\u0600-\u06FF]/.test(tag.colorName);
   ctx.direction = isColorArabic ? 'rtl' : 'ltr';
-  ctx.fillStyle = inkBlack;
+  ctx.fillStyle = theme.colorTextColor;
   fitTextFont(
     ctx,
     tag.colorName,
     textMaxW,
-    mm(Math.min(isOversizedQr ? 1.7 : 2.0, 1.7 * s)),
-    mm(0.98),
-    700,
+    mm(Math.min(isOversizedQr ? 1.6 : 1.88, 1.6 * s)),
+    mm(0.94),
+    600,
     FONT_STACK
   );
   ctx.fillText(tag.colorName, centerX, mm(colorY), textMaxW);
 
-  // Luxury themed price plaque (harmonized across all 5 themes)
-  const priceBoxH = Math.max(2.6, Math.min(isOversizedQr ? 3.35 : 4.15, infoSpan * 0.275));
-  const priceBoxW = Math.max(1, fW - 4);
+  // Minimalist luxury recessed price plaque (harmonized across all 5 themes)
+  const priceBoxH = Math.max(2.45, Math.min(isOversizedQr ? 3.2 : 3.85, infoSpan * 0.26));
+  const priceBoxW = Math.max(1, fW - 4.4);
   const px = mm((fW - priceBoxW) / 2);
   const py = mm(priceY - priceBoxH / 2);
   const pw = mm(priceBoxW);
@@ -565,63 +1257,99 @@ function drawFrontFace(
     }
   > = {
     classic_gold: {
-      gradTop: '#FFFDF5',
-      gradBottom: '#F5E3B3',
-      outerStroke: '#B88F32',
-      innerStroke: '#DFC075',
-      accent: '#C9A24B',
-      amountColor: '#0F172A',
-      currencyColor: '#8B651E',
-      radiusMm: 0.72,
+      gradTop: '#FFFEFB',
+      gradBottom: '#F7EED7',
+      outerStroke: '#C5A059',
+      innerStroke: '#E8D8B2',
+      accent: '#B89242',
+      amountColor: '#1E293B',
+      currencyColor: '#8B6A28',
+      radiusMm: 0.45,
       ornament: 'diamond',
       isDark: false,
     },
     modern_navy: {
-      gradTop: '#1A3152',
-      gradBottom: '#0D1A2D',
-      outerStroke: '#0F1E33',
-      innerStroke: '#D4AF5A',
-      accent: '#E5C36D',
+      gradTop: '#162944',
+      gradBottom: '#0C1829',
+      outerStroke: '#C9A75C',
+      innerStroke: '#7A6438',
+      accent: '#DEC27E',
       amountColor: '#FFFFFF',
-      currencyColor: '#E5C36D',
-      radiusMm: priceBoxH * 0.48,
-      ornament: 'dot',
+      currencyColor: '#E8CF8E',
+      radiusMm: 0.48,
+      ornament: 'diamond',
       isDark: true,
     },
     minimal_black: {
-      gradTop: '#242C3A',
-      gradBottom: '#0B0F17',
-      outerStroke: '#111827',
-      innerStroke: '#E2C275',
-      accent: '#E2C275',
+      gradTop: '#1F242E',
+      gradBottom: '#0E1117',
+      outerStroke: '#DEC27E',
+      innerStroke: '#4B4435',
+      accent: '#DEC27E',
       amountColor: '#FFFFFF',
-      currencyColor: '#F3DC9B',
-      radiusMm: priceBoxH * 0.48,
+      currencyColor: '#EFE0B2',
+      radiusMm: 0.42,
       ornament: 'diamond',
       isDark: true,
     },
     sky_pearl: {
-      gradTop: '#F0F9FF',
-      gradBottom: '#BAE6FD',
-      outerStroke: '#0284C7',
-      innerStroke: '#FFFFFF',
-      accent: '#0284C7',
+      gradTop: '#F8FCFF',
+      gradBottom: '#E3F2FD',
+      outerStroke: '#0369A1',
+      innerStroke: '#C5A059',
+      accent: '#0369A1',
       amountColor: '#0C4A6E',
       currencyColor: '#0369A1',
-      radiusMm: priceBoxH * 0.46,
+      radiusMm: 0.48,
       ornament: 'dot',
       isDark: false,
     },
     ivory_editorial: {
-      gradTop: '#FFFDF8',
-      gradBottom: '#EFE0BA',
-      outerStroke: '#A67C2E',
-      innerStroke: '#D6B772',
-      accent: '#A67C2E',
+      gradTop: '#FFFEFA',
+      gradBottom: '#F3E8CE',
+      outerStroke: '#9A7028',
+      innerStroke: '#DFCCA0',
+      accent: '#9A7028',
       amountColor: '#3B2809',
-      currencyColor: '#8B651E',
-      radiusMm: 0.45,
+      currencyColor: '#785214',
+      radiusMm: 0.36,
       ornament: 'diamond',
+      isDark: false,
+    },
+    rose_glam: {
+      gradTop: '#FFFBFD',
+      gradBottom: '#F7E3E8',
+      outerStroke: '#B76E79',
+      innerStroke: '#EBCBD2',
+      accent: '#B76E79',
+      amountColor: '#4A1D29',
+      currencyColor: '#9E4D5B',
+      radiusMm: priceBoxH * 0.44,
+      ornament: 'diamond',
+      isDark: false,
+    },
+    kids_sky: {
+      gradTop: '#F0F9FF',
+      gradBottom: '#CDECFD',
+      outerStroke: '#0284C7',
+      innerStroke: '#FFFFFF',
+      accent: '#F59E0B',
+      amountColor: '#0C4A6E',
+      currencyColor: '#0284C7',
+      radiusMm: priceBoxH * 0.46,
+      ornament: 'dot',
+      isDark: false,
+    },
+    kids_pink: {
+      gradTop: '#FFF5F9',
+      gradBottom: '#FCD5E6',
+      outerStroke: '#DB2777',
+      innerStroke: '#FFFFFF',
+      accent: '#F472B6',
+      amountColor: '#831843',
+      currencyColor: '#BE185D',
+      radiusMm: priceBoxH * 0.46,
+      ornament: 'dot',
       isDark: false,
     },
   };
@@ -629,7 +1357,6 @@ function drawFrontFace(
   const b = badgeSpec[theme.id];
   ctx.direction = 'ltr';
   ctx.save();
-  // Soft drop elevation for tactile print depth
   const grad = ctx.createLinearGradient(0, py, 0, py + ph);
   grad.addColorStop(0, b.gradTop);
   grad.addColorStop(1, b.gradBottom);
@@ -637,26 +1364,24 @@ function drawFrontFace(
   ctx.fillStyle = grad;
   ctx.fill();
   ctx.strokeStyle = b.outerStroke;
-  ctx.lineWidth = Math.max(1.1, mm(0.2));
+  ctx.lineWidth = Math.max(0.9, mm(0.16));
   ctx.stroke();
 
-  // Inner metallic hairline border for luxury hangtag finish
-  const insetPx = mm(0.32);
+  const insetPx = mm(0.28);
   drawRoundedRectPath(
     ctx,
     px + insetPx,
     py + insetPx,
     pw - insetPx * 2,
     ph - insetPx * 2,
-    Math.max(1, mm(Math.max(0.2, b.radiusMm - 0.24)))
+    Math.max(1, mm(Math.max(0.16, b.radiusMm - 0.18)))
   );
   ctx.strokeStyle = b.innerStroke;
-  ctx.lineWidth = Math.max(0.9, mm(0.11));
+  ctx.lineWidth = Math.max(0.7, mm(0.08));
   ctx.stroke();
 
-  // Subtle side ornaments (flanking diamonds or dots)
-  const ornOffsetX = mm(1.3);
-  const ornR = mm(0.28);
+  const ornOffsetX = mm(1.15);
+  const ornR = mm(0.2);
   const cy = mm(priceY);
   ctx.fillStyle = b.accent;
   for (const ox of [px + ornOffsetX, px + pw - ornOffsetX]) {
@@ -668,33 +1393,32 @@ function drawFrontFace(
       ctx.lineTo(ox - ornR, cy);
       ctx.closePath();
     } else {
-      ctx.arc(ox, cy, ornR * 0.85, 0, Math.PI * 2);
+      ctx.arc(ox, cy, ornR * 0.9, 0, Math.PI * 2);
     }
     ctx.fill();
   }
   ctx.restore();
 
-  // Two-tone typographic lockup: BOLD amount + refined smaller currency
-  const innerAvailW = Math.max(mm(6), pw - mm(3.6));
-  const amtTarget = mm(Math.min(2.7, priceBoxH * 0.68));
-  const curTarget = amtTarget * 0.62;
+  const innerAvailW = Math.max(mm(6), pw - mm(3.2));
+  const amtTarget = mm(Math.min(2.5, priceBoxH * 0.65));
+  const curTarget = amtTarget * 0.58;
   const gapPx = priceCurrency ? mm(0.42) : 0;
 
   let amtSize = amtTarget;
   let curSize = curTarget;
-  while (amtSize > mm(1.15)) {
-    ctx.font = `900 ${amtSize}px ${FONT_STACK}`;
+  while (amtSize > mm(1.1)) {
+    ctx.font = `800 ${amtSize}px ${FONT_STACK}`;
     const wAmt = ctx.measureText(priceAmount).width;
-    ctx.font = `800 ${curSize}px ${FONT_STACK}`;
+    ctx.font = `700 ${curSize}px ${FONT_STACK}`;
     const wCur = priceCurrency ? ctx.measureText(priceCurrency).width : 0;
     if (wAmt + gapPx + wCur <= innerAvailW) break;
     amtSize *= 0.94;
-    curSize = amtSize * 0.62;
+    curSize = amtSize * 0.58;
   }
 
-  ctx.font = `900 ${amtSize}px ${FONT_STACK}`;
+  ctx.font = `800 ${amtSize}px ${FONT_STACK}`;
   const finalAmtW = ctx.measureText(priceAmount).width;
-  ctx.font = `800 ${curSize}px ${FONT_STACK}`;
+  ctx.font = `700 ${curSize}px ${FONT_STACK}`;
   const finalCurW = priceCurrency ? ctx.measureText(priceCurrency).width : 0;
   const totalTextW = finalAmtW + gapPx + finalCurW;
   const startX = centerX - totalTextW / 2;
@@ -702,26 +1426,26 @@ function drawFrontFace(
   ctx.save();
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.font = `900 ${amtSize}px ${FONT_STACK}`;
+  ctx.font = `800 ${amtSize}px ${FONT_STACK}`;
   ctx.fillStyle = b.amountColor;
   ctx.fillText(priceAmount, startX, cy + mm(0.03));
 
   if (priceCurrency) {
-    ctx.font = `800 ${curSize}px ${FONT_STACK}`;
+    ctx.font = `700 ${curSize}px ${FONT_STACK}`;
     ctx.fillStyle = b.currencyColor;
-    ctx.fillText(priceCurrency, startX + finalAmtW + gapPx, cy + mm(0.11));
+    ctx.fillText(priceCurrency, startX + finalAmtW + gapPx, cy + mm(0.09));
   }
   ctx.restore();
 
-  // Barcode / QR payload line in crisp black monospace
-  ctx.fillStyle = inkBlack;
-  fitTextFont(ctx, codeText, textMaxW, mm(Math.min(1.8, 1.55 * s)), mm(0.95), 700, MONO_FONT);
+  // Barcode / QR payload line in refined monospace
+  ctx.fillStyle = theme.codeColor;
+  fitTextFont(ctx, codeText, textMaxW, mm(Math.min(1.6, 1.38 * s)), mm(0.92), 600, MONO_FONT);
   ctx.fillText(codeText, centerX, mm(codeY), textMaxW);
 
-  // Subtle SKU line beneath barcode when distinct (like TR320 beneath MO00000002 in attached PDFs)
+  // Subtle SKU line beneath barcode when distinct
   if (showSubSku) {
     ctx.fillStyle = '#64748B';
-    fitTextFont(ctx, tag.sku, textMaxW, mm(Math.min(1.22, 1.05 * s)), mm(0.78), 600, MONO_FONT);
+    fitTextFont(ctx, tag.sku, textMaxW, mm(Math.min(1.12, 0.96 * s)), mm(0.76), 500, MONO_FONT);
     ctx.fillText(tag.sku, centerX, mm(subSkuY), textMaxW);
   }
 }
@@ -768,10 +1492,10 @@ export function renderEyewearTagSpreadCanvas(
     ctx.restore();
   }
 
-  // Continuous bridge inner border tracing connecting both faces
+  // Continuous delicate bridge inner border tracing connecting both faces
   ctx.save();
   ctx.strokeStyle = theme.bridgeBorder;
-  ctx.lineWidth = Math.max(1.2, mm(0.22));
+  ctx.lineWidth = Math.max(0.9, mm(0.14));
   ctx.beginPath();
   ctx.moveTo(mm(dims.bridgeXStartMm + 0.55), mm(dims.bridgeYStartMm - 0.5));
   ctx.lineTo(mm(dims.bridgeXStartMm + 0.55), mm(dims.bridgeYEndMm + 0.5));
@@ -806,8 +1530,8 @@ export function renderEyewearTagSpreadCanvas(
   if (options?.showFoldLine ?? config.showFoldLine) {
     ctx.save();
     ctx.strokeStyle = theme.foldLineColor;
-    ctx.lineWidth = Math.max(1.2, mm(0.22));
-    ctx.setLineDash([mm(0.85), mm(0.65)]);
+    ctx.lineWidth = Math.max(0.9, mm(0.18));
+    ctx.setLineDash([mm(0.75), mm(0.55)]);
     ctx.beginPath();
     ctx.moveTo(mm(dims.bridgeXStartMm + 0.25), mm(dims.foldYMm));
     ctx.lineTo(mm(dims.bridgeXEndMm - 0.25), mm(dims.foldYMm));
@@ -941,7 +1665,6 @@ export function buildEyewearTagsA4Pdf(
     ...(typeof options?.showCutMarks === 'boolean' ? { showCutMarks: options.showCutMarks } : {}),
     ...(typeof options?.showFoldLine === 'boolean' ? { showFoldLine: options.showFoldLine } : {}),
   });
-  const theme = getEyewearTagTheme(config.themeId);
   const layout = computeA4EyewearTagLayout(tags.length, config);
   const dims = layout.dims;
 
@@ -955,8 +1678,14 @@ export function buildEyewearTagsA4Pdf(
   const pages = groupPlacementsByPage(tags, layout);
   const canUseCanvas = typeof document !== 'undefined';
   const renderedCache = new Map<string, string>();
-  const configSignature = [
-    config.themeId,
+  const resolvedConfigs = tags.map((item, idx) => resolveEffectiveTagConfig(config, item, idx));
+  const distinctThemeIds = Array.from(new Set(resolvedConfigs.map((c) => c.themeId)));
+  const isMixedTheme = distinctThemeIds.length > 1;
+  const themeLabel = isMixedTheme
+    ? `Auto by Category · ${distinctThemeIds.length} styles`
+    : getEyewearTagTheme(distinctThemeIds[0] ?? config.themeId).nameEn;
+
+  const baseSignature = [
     config.orientation,
     dims.frontWidthMm,
     dims.frontHeightMm,
@@ -967,8 +1696,10 @@ export function buildEyewearTagsA4Pdf(
   ].join('_');
 
   const headerTitle = options?.headerTitle
-    ? `MIDO OPTICS  |  ${options.headerTitle} (${theme.nameEn})`
-    : `MIDO OPTICS Eyewear Tags (${theme.nameEn})`;
+    ? `MIDO OPTICS  |  ${options.headerTitle} (${themeLabel})`
+    : `MIDO OPTICS Eyewear Tags (${themeLabel})`;
+
+  let globalTagIndex = 0;
 
   pages.forEach((pageEntries, pageIdx) => {
     if (pageIdx > 0) {
@@ -1005,7 +1736,11 @@ export function buildEyewearTagsA4Pdf(
     }
 
     for (const { item, placement } of pageEntries) {
-      const cacheKey = `${item.variantId}:${item.dataHash}:${configSignature}`;
+      const itemConfig = resolvedConfigs[globalTagIndex] ?? config;
+      const itemTheme = getEyewearTagTheme(itemConfig.themeId);
+      globalTagIndex += 1;
+
+      const cacheKey = `${item.variantId}:${item.dataHash}:${itemConfig.themeId}:${baseSignature}`;
       let dataUrl =
         options?.preRenderedDataUrls?.[item.variantId] || renderedCache.get(cacheKey) || '';
 
@@ -1015,7 +1750,7 @@ export function buildEyewearTagsA4Pdf(
           showFoldLine: false, // vector fold line drawn crisply below
           showCutContour: false, // vector cut contour drawn crisply below
           format: 'png',
-          config,
+          config: itemConfig,
         });
         renderedCache.set(cacheKey, dataUrl);
       }
@@ -1033,18 +1768,21 @@ export function buildEyewearTagsA4Pdf(
         );
       }
 
-      drawPdfTagCutAndFoldMarks(pdf, placement.xMm, placement.yMm, dims, theme, {
-        showCutMarks: config.showCutMarks,
-        showFoldLine: config.showFoldLine,
-        showFoldLabel: config.showFoldLabel,
+      drawPdfTagCutAndFoldMarks(pdf, placement.xMm, placement.yMm, dims, itemTheme, {
+        showCutMarks: itemConfig.showCutMarks,
+        showFoldLine: itemConfig.showFoldLine,
+        showFoldLabel: itemConfig.showFoldLabel,
       });
     }
   });
 
   const dateStamp = new Date().toISOString().slice(0, 10);
+  const fileThemeSlug = isMixedTheme
+    ? 'mixed'
+    : distinctThemeIds[0] ?? config.themeId;
   const prefix = options?.filenamePrefix
-    ? `mido-tags-${sanitizeTagFilenameToken(options.filenamePrefix)}-${config.themeId}`
-    : `mido-optics-tags-${config.themeId}`;
+    ? `mido-tags-${sanitizeTagFilenameToken(options.filenamePrefix)}-${fileThemeSlug}`
+    : `mido-optics-tags-${fileThemeSlug}`;
 
   return {
     pdf,

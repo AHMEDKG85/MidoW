@@ -6,6 +6,7 @@ import {
   EyewearTagRecord,
   getEyewearTagTheme,
   groupPlacementsByPage,
+  resolveEffectiveTagConfig,
 } from '../lib/eyewearTag';
 import { EyewearTagPreview } from './EyewearTagPreview';
 
@@ -35,12 +36,27 @@ export const EyewearTagA4Preview: React.FC<EyewearTagA4PreviewProps> = ({
   const [pageIdx, setPageIdx] = useState(0);
   const [zoomed, setZoomed] = useState(false);
 
-  const theme = useMemo(() => getEyewearTagTheme(config.themeId), [config.themeId]);
   const layout = useMemo(() => computeA4EyewearTagLayout(tags.length, config), [tags.length, config]);
   const pages = useMemo(() => groupPlacementsByPage(tags, layout), [tags, layout]);
+  const resolvedConfigs = useMemo(
+    () => tags.map((item, idx) => resolveEffectiveTagConfig(config, item, idx)),
+    [config, tags]
+  );
+  const distinctThemeIds = useMemo(
+    () => Array.from(new Set(resolvedConfigs.map((c) => c.themeId))),
+    [resolvedConfigs]
+  );
+  const isMixedTheme = distinctThemeIds.length > 1;
+  const headerThemeLabel = isMixedTheme
+    ? `Auto by Category · ${distinctThemeIds.length} styles`
+    : getEyewearTagTheme(distinctThemeIds[0] ?? config.themeId).nameEn;
 
   const safePageIdx = Math.min(Math.max(0, pageIdx), Math.max(0, pages.length - 1));
   const currentEntries = pages[safePageIdx] ?? [];
+  const pageOffset = useMemo(
+    () => pages.slice(0, safePageIdx).reduce((sum, p) => sum + p.length, 0),
+    [pages, safePageIdx]
+  );
   const dims = layout.dims;
 
   // Build all empty slot coordinates for the current page so users can clearly see full A4 capacity
@@ -66,8 +82,8 @@ export const EyewearTagA4Preview: React.FC<EyewearTagA4PreviewProps> = ({
   const pctY = (mm: number) => `${(mm / layout.pageHeightMm) * 100}%`;
 
   const displayHeader = headerTitle
-    ? `MIDO OPTICS | ${headerTitle} (${theme.nameEn})`
-    : `MIDO OPTICS Eyewear Tags (${theme.nameEn})`;
+    ? `MIDO OPTICS | ${headerTitle} (${headerThemeLabel})`
+    : `MIDO OPTICS Eyewear Tags (${headerThemeLabel})`;
 
   return (
     <div className="space-y-3" dir={isEn ? 'ltr' : 'rtl'}>
@@ -180,33 +196,36 @@ export const EyewearTagA4Preview: React.FC<EyewearTagA4PreviewProps> = ({
           ))}
 
           {/* Live Rendered Tags at Exact Millimeter Positions */}
-          {currentEntries.map(({ item, placement }, idx) => (
-            <div
-              key={`${item.variantId}_${safePageIdx}_${idx}`}
-              className="absolute"
-              style={{
-                left: pctX(placement.xMm),
-                top: pctY(placement.yMm),
-                width: pctX(placement.widthMm),
-                height: pctY(placement.heightMm),
-              }}
-              title={`${item.brand} · ${item.colorName} · ${item.priceFormatted} · ${item.qrPayload}`}
-            >
-              {/* Subtle corner crop ticks preview */}
-              {config.showCutMarks && (
-                <div className="absolute inset-0 border border-slate-300/60 pointer-events-none" />
-              )}
-              <EyewearTagPreview
-                tag={item}
-                config={config}
-                mode="spread"
-                showDimensions={false}
-                showFoldLine={config.showFoldLine}
-                showShadow={false}
-                className="w-full h-full"
-              />
-            </div>
-          ))}
+          {currentEntries.map(({ item, placement }, idx) => {
+            const itemConfig = resolvedConfigs[pageOffset + idx] ?? config;
+            return (
+              <div
+                key={`${item.variantId}_${safePageIdx}_${idx}`}
+                className="absolute"
+                style={{
+                  left: pctX(placement.xMm),
+                  top: pctY(placement.yMm),
+                  width: pctX(placement.widthMm),
+                  height: pctY(placement.heightMm),
+                }}
+                title={`${item.brand} · ${item.colorName} · ${item.priceFormatted} · ${item.qrPayload}`}
+              >
+                {/* Subtle corner crop ticks preview */}
+                {itemConfig.showCutMarks && (
+                  <div className="absolute inset-0 border border-slate-300/60 pointer-events-none" />
+                )}
+                <EyewearTagPreview
+                  tag={item}
+                  config={itemConfig}
+                  mode="spread"
+                  showDimensions={false}
+                  showFoldLine={itemConfig.showFoldLine}
+                  showShadow={false}
+                  className="w-full h-full"
+                />
+              </div>
+            );
+          })}
 
           {/* Exact 50 mm Scale Check Ruler at bottom */}
           {config.showScaleCheck ? (

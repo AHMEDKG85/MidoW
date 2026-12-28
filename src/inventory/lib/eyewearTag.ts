@@ -1,4 +1,4 @@
-import type { InvModel, InvVariant } from '../types';
+import type { InvCategory, InvModel, InvVariant } from '../types';
 import { normalizeSearchText, normalizeSku } from './search';
 
 export type EyewearTagThemeId =
@@ -6,7 +6,10 @@ export type EyewearTagThemeId =
   | 'modern_navy'
   | 'minimal_black'
   | 'sky_pearl'
-  | 'ivory_editorial';
+  | 'ivory_editorial'
+  | 'rose_glam'
+  | 'kids_sky'
+  | 'kids_pink';
 
 export type EyewearTagOrientation =
   | 'front_bottom_upright' // Matches attached PDFs: Back 180° on top, Front upright on bottom
@@ -49,6 +52,24 @@ export interface EyewearTagThemeSpec {
   bridgeBg: string;
   bridgeBorder: string;
   foldLineColor: string;
+  // Optional special decorative motif for modern women's & playful kids themes
+  backMotif?:
+    | 'classic'
+    | 'atelier_gold'
+    | 'estate_obsidian'
+    | 'metal_pearl'
+    | 'royal_ivory'
+    | 'mens_aviator'
+    | 'women_chic'
+    | 'kids_cars'
+    | 'kids_flowers';
+  // Category-specific bespoke glasses silhouette & edition identity
+  frameSilhouette?: 'acetate_square' | 'estate_bold' | 'wire_round' | 'tr_oval' | 'aviator' | 'cateye' | 'kids_round';
+  editionLabel?: string;
+  backBgTop?: string;
+  backBgBottom?: string;
+  frontAccentBar?: string;
+  backFrameStyle?: 'classic' | 'notched' | 'beveled' | 'pearl' | 'architectural' | 'arch' | 'playful';
 }
 
 export const EYEWEAR_TAG_THEMES: Record<EyewearTagThemeId, EyewearTagThemeSpec> = {
@@ -56,185 +77,349 @@ export const EYEWEAR_TAG_THEMES: Record<EyewearTagThemeId, EyewearTagThemeSpec> 
     id: 'classic_gold',
     nameAr: 'ذهبي كلاسيك',
     nameEn: 'Classic Gold',
-    descAr: 'أبيض فاخر بإطار ذهبي مزدوج',
-    descEn: 'Crisp white with double gold frame',
-    swatchPrimary: '#FFFFFF',
-    swatchAccent: '#C9A24B',
-    backBg: '#FFFFFF',
-    backBorderOuter: '#C9A24B',
-    backBorderInner: '#E6CD8B',
-    backCornerAccent: '#C9A24B',
+    descAr: 'هوية فاشون بلاستيك: عاجي دافئ وإطار ذهبي ملكي',
+    descEn: 'Fashion Plastic: warm cream with gilded crest',
+    swatchPrimary: '#FAF3E0',
+    swatchAccent: '#B89242',
+    backBg: '#FCF8EC',
+    backBgTop: '#FFFEFA',
+    backBgBottom: '#F5EAD0',
+    backBorderOuter: '#B89242',
+    backBorderInner: '#E4CE9B',
+    backCornerAccent: '#A67F2D',
     backCornerStyle: 'dots',
-    glassesFill: 'rgba(56, 189, 248, 0.22)',
-    glassesStroke: '#38BDF8',
-    glassesBridge: '#0EA5E9',
-    wordmarkColor: '#B88F32',
-    taglineColor: '#8B6B22',
-    backDividerColor: '#E6CD8B',
+    backMotif: 'atelier_gold',
+    backFrameStyle: 'arch',
+    frameSilhouette: 'acetate_square',
+    editionLabel: 'FASHION PLASTIC',
+    glassesFill: 'rgba(184, 146, 66, 0.2)',
+    glassesStroke: '#8F6A20',
+    glassesBridge: '#A67F2D',
+    wordmarkColor: '#8A641B',
+    taglineColor: '#69542C',
+    backDividerColor: '#D6B97A',
     frontBg: '#FFFFFF',
-    frontBorderOuter: '#CBD5E1',
-    frontBorderInner: '#E6CD8B',
-    qrCornerColor: '#C9A24B',
-    brandColor: '#B88F32',
-    modelColor: '#0F172A',
-    colorTextColor: '#334155',
-    priceBg: '#FBF6EA',
-    priceBorder: '#E6CD8B',
-    priceTextColor: '#0F172A',
+    frontBorderOuter: '#B89242',
+    frontBorderInner: '#E9D8B0',
+    frontAccentBar: '#C5A059',
+    qrCornerColor: '#A67F2D',
+    brandColor: '#8A641B',
+    modelColor: '#1E293B',
+    colorTextColor: '#3B3022',
+    priceBg: '#FAF5E8',
+    priceBorder: '#B89242',
+    priceTextColor: '#2B2010',
     priceStyle: 'band',
-    codeColor: '#475569',
-    bridgeBg: '#FFFFFF',
-    bridgeBorder: '#C9A24B',
-    foldLineColor: '#B88F32',
+    codeColor: '#5B4E3B',
+    bridgeBg: '#FEFCF5',
+    bridgeBorder: '#D4BC85',
+    foldLineColor: '#A67F2D',
   },
   modern_navy: {
     id: 'modern_navy',
     nameAr: 'كحلي مودرن',
     nameEn: 'Modern Navy',
-    descAr: 'خلفية كحلي ملكي مع شريط سعر كحلي',
-    descEn: 'Royal navy back with dark price pill',
-    swatchPrimary: '#0F1E33',
+    descAr: 'هوية شمس رجالي: كحلي سهرة مع أفياتور شامبين',
+    descEn: "Men's Sunglasses: midnight navy & aviator gold",
+    swatchPrimary: '#0E1D33',
     swatchAccent: '#D4AF5A',
-    backBg: '#0F1E33',
-    backBorderOuter: '#D4AF5A',
-    backBorderInner: '#9A7830',
-    backCornerAccent: '#D4AF5A',
+    backBg: '#0D1B2F',
+    backBgTop: '#162C4A',
+    backBgBottom: '#081221',
+    backBorderOuter: '#C9A75C',
+    backBorderInner: '#5E5338',
+    backCornerAccent: '#E2C680',
     backCornerStyle: 'corners',
-    glassesFill: 'rgba(56, 189, 248, 0.26)',
-    glassesStroke: '#38BDF8',
-    glassesBridge: '#7DD3FC',
-    wordmarkColor: '#E5C36D',
+    backMotif: 'mens_aviator',
+    backFrameStyle: 'architectural',
+    frameSilhouette: 'aviator',
+    editionLabel: "MEN'S SUN",
+    glassesFill: 'rgba(15, 23, 42, 0.45)',
+    glassesStroke: '#E2C680',
+    glassesBridge: '#C9A75C',
+    wordmarkColor: '#F0DAA0',
     taglineColor: '#CBD5E1',
-    backDividerColor: '#D4AF5A',
+    backDividerColor: '#C9A75C',
     frontBg: '#FFFFFF',
-    frontBorderOuter: '#0F1E33',
-    frontBorderInner: '#CBD5E1',
-    qrCornerColor: '#D4AF5A',
-    brandColor: '#0F1E33',
-    modelColor: '#0F172A',
+    frontBorderOuter: '#172A45',
+    frontBorderInner: '#C9A75C',
+    frontAccentBar: '#172A45',
+    qrCornerColor: '#172A45',
+    brandColor: '#0D1B2F',
+    modelColor: '#1E293B',
     colorTextColor: '#334155',
-    priceBg: '#0F1E33',
-    priceBorder: '#0F1E33',
+    priceBg: '#0E1D33',
+    priceBorder: '#C9A75C',
     priceTextColor: '#FFFFFF',
     priceStyle: 'pill',
     codeColor: '#475569',
-    bridgeBg: '#FFFFFF',
+    bridgeBg: '#F8FAFC',
     bridgeBorder: '#94A3B8',
-    foldLineColor: '#B88F32',
+    foldLineColor: '#A68336',
   },
   minimal_black: {
     id: 'minimal_black',
     nameAr: 'أسود بوتيك',
     nameEn: 'Minimal Black',
-    descAr: 'أسود مطفي فاخر بلمسات شامبين ذهبي',
-    descEn: 'Matte obsidian with champagne gold',
-    swatchPrimary: '#111827',
-    swatchAccent: '#E2C275',
-    backBg: '#111827',
-    backBorderOuter: '#E2C275',
-    backBorderInner: '#4B5563',
-    backCornerAccent: '#E2C275',
+    descAr: 'هوية فاشون إستيت: أسود أوبسيديان وحواف بوتيك ذهبية',
+    descEn: 'Fashion Estate: obsidian matte & beveled gold',
+    swatchPrimary: '#11141B',
+    swatchAccent: '#DFC380',
+    backBg: '#10131A',
+    backBgTop: '#1D222D',
+    backBgBottom: '#080A0F',
+    backBorderOuter: '#DFC380',
+    backBorderInner: '#464136',
+    backCornerAccent: '#E7CFA0',
     backCornerStyle: 'double',
-    glassesFill: 'rgba(56, 189, 248, 0.2)',
-    glassesStroke: '#38BDF8',
-    glassesBridge: '#38BDF8',
-    wordmarkColor: '#F3DC9B',
-    taglineColor: '#9CA3AF',
-    backDividerColor: '#E2C275',
+    backMotif: 'estate_obsidian',
+    backFrameStyle: 'beveled',
+    frameSilhouette: 'estate_bold',
+    editionLabel: 'ESTATE EDITION',
+    glassesFill: 'rgba(223, 195, 128, 0.16)',
+    glassesStroke: '#E7CFA0',
+    glassesBridge: '#C9A75C',
+    wordmarkColor: '#F3E5BE',
+    taglineColor: '#B1B7C4',
+    backDividerColor: '#C9A75C',
     frontBg: '#FFFFFF',
-    frontBorderOuter: '#111827',
-    frontBorderInner: '#E5E7EB',
-    qrCornerColor: '#111827',
-    brandColor: '#111827',
-    modelColor: '#111827',
+    frontBorderOuter: '#161A22',
+    frontBorderInner: '#C9A75C',
+    frontAccentBar: '#161A22',
+    qrCornerColor: '#161A22',
+    brandColor: '#10131A',
+    modelColor: '#1F2937',
     colorTextColor: '#4B5563',
-    priceBg: '#111827',
-    priceBorder: '#111827',
+    priceBg: '#11141B',
+    priceBorder: '#DFC380',
     priceTextColor: '#FFFFFF',
     priceStyle: 'pill',
-    codeColor: '#6B7280',
-    bridgeBg: '#FFFFFF',
-    bridgeBorder: '#111827',
+    codeColor: '#4B5563',
+    bridgeBg: '#FAFAFA',
+    bridgeBorder: '#9CA3AF',
     foldLineColor: '#9A7830',
   },
   sky_pearl: {
     id: 'sky_pearl',
     nameAr: 'لبني لؤلؤي',
     nameEn: 'Sky Pearl',
-    descAr: 'هوية MIDO اللبني النقي مع ذهب ناعم',
-    descEn: 'Signature sky-pearl with subtle gold',
-    swatchPrimary: '#E0F2FE',
-    swatchAccent: '#0284C7',
-    backBg: '#F0F9FF',
-    backBorderOuter: '#0EA5E9',
-    backBorderInner: '#D4AF5A',
+    descAr: 'هوية فاشون معدن: لؤلؤي نقي بإطار تيتانيوم رفيع',
+    descEn: 'Fashion Metal: pearl sky & fine titanium wire',
+    swatchPrimary: '#E3F3FE',
+    swatchAccent: '#0369A1',
+    backBg: '#F1F9FF',
+    backBgTop: '#FFFFFF',
+    backBgBottom: '#DFEFFC',
+    backBorderOuter: '#0369A1',
+    backBorderInner: '#C5A059',
     backCornerAccent: '#0284C7',
     backCornerStyle: 'dots',
-    glassesFill: 'rgba(14, 165, 233, 0.26)',
-    glassesStroke: '#0284C7',
-    glassesBridge: '#0369A1',
+    backMotif: 'metal_pearl',
+    backFrameStyle: 'pearl',
+    frameSilhouette: 'wire_round',
+    editionLabel: 'METAL CRAFT',
+    glassesFill: 'rgba(14, 165, 233, 0.14)',
+    glassesStroke: '#0369A1',
+    glassesBridge: '#0C4A6E',
     wordmarkColor: '#0C4A6E',
-    taglineColor: '#9A7830',
+    taglineColor: '#5B5136',
     backDividerColor: '#7DD3FC',
     frontBg: '#FFFFFF',
-    frontBorderOuter: '#7DD3FC',
+    frontBorderOuter: '#0369A1',
     frontBorderInner: '#BAE6FD',
-    qrCornerColor: '#0284C7',
-    brandColor: '#0369A1',
+    frontAccentBar: '#0369A1',
+    qrCornerColor: '#0369A1',
+    brandColor: '#0C4A6E',
     modelColor: '#0F172A',
     colorTextColor: '#334155',
-    priceBg: '#E0F2FE',
-    priceBorder: '#7DD3FC',
+    priceBg: '#F0F9FF',
+    priceBorder: '#0284C7',
     priceTextColor: '#0C4A6E',
     priceStyle: 'pill',
     codeColor: '#475569',
-    bridgeBg: '#FFFFFF',
-    bridgeBorder: '#38BDF8',
-    foldLineColor: '#0284C7',
+    bridgeBg: '#F8FCFF',
+    bridgeBorder: '#93C5FD',
+    foldLineColor: '#0369A1',
   },
   ivory_editorial: {
     id: 'ivory_editorial',
     nameAr: 'عاجي ملكي',
     nameEn: 'Ivory Editorial',
-    descAr: 'ورق عاجي دافئ مع إطار برونزي ذهبي',
-    descEn: 'Warm ivory paper with bronze gold',
-    swatchPrimary: '#FBF6EA',
-    swatchAccent: '#A67C2E',
-    backBg: '#FBF6EA',
-    backBorderOuter: '#A67C2E',
-    backBorderInner: '#DFC487',
-    backCornerAccent: '#A67C2E',
+    descAr: 'هوية TR: ورق قطني عاجي مع إطار برونزي محفور',
+    descEn: 'TR Flex: archival ivory & notched bronze frame',
+    swatchPrimary: '#F8F0DD',
+    swatchAccent: '#9A7028',
+    backBg: '#FAF4E6',
+    backBgTop: '#FFFCF4',
+    backBgBottom: '#F1E4C6',
+    backBorderOuter: '#8F6520',
+    backBorderInner: '#D9C28E',
+    backCornerAccent: '#8F6520',
     backCornerStyle: 'corners',
-    glassesFill: 'rgba(56, 189, 248, 0.22)',
-    glassesStroke: '#38BDF8',
-    glassesBridge: '#0EA5E9',
-    wordmarkColor: '#8B651E',
-    taglineColor: '#785610',
-    backDividerColor: '#DFC487',
-    frontBg: '#FFFFFF',
-    frontBorderOuter: '#DFC487',
-    frontBorderInner: '#F1E2BF',
-    qrCornerColor: '#A67C2E',
-    brandColor: '#8B651E',
+    backMotif: 'royal_ivory',
+    backFrameStyle: 'notched',
+    frameSilhouette: 'tr_oval',
+    editionLabel: 'TR · FLEX SERIES',
+    glassesFill: 'rgba(143, 101, 32, 0.12)',
+    glassesStroke: '#7C5416',
+    glassesBridge: '#9A7028',
+    wordmarkColor: '#6F490F',
+    taglineColor: '#634E2B',
+    backDividerColor: '#CEB279',
+    frontBg: '#FFFEFB',
+    frontBorderOuter: '#8F6520',
+    frontBorderInner: '#E5D3AD',
+    frontAccentBar: '#9A7028',
+    qrCornerColor: '#8F6520',
+    brandColor: '#6F490F',
     modelColor: '#1E293B',
     colorTextColor: '#475569',
-    priceBg: '#FBF6EA',
-    priceBorder: '#C9A24B',
-    priceTextColor: '#5C4010',
+    priceBg: '#F8F0DC',
+    priceBorder: '#A67E32',
+    priceTextColor: '#442C07',
     priceStyle: 'band',
-    codeColor: '#64748B',
-    bridgeBg: '#FBF6EA',
-    bridgeBorder: '#C9A24B',
-    foldLineColor: '#A67C2E',
+    codeColor: '#5C5242',
+    bridgeBg: '#FBF7EE',
+    bridgeBorder: '#CEB279',
+    foldLineColor: '#8F6520',
+  },
+  rose_glam: {
+    id: 'rose_glam',
+    nameAr: 'روز حديث',
+    nameEn: 'Rose Glam',
+    descAr: 'هوية شمس حريمي: روز جولد ناعم وكات آي عصري',
+    descEn: "Women's Sunglasses: rose gold & chic cat-eye",
+    swatchPrimary: '#FCEEF1',
+    swatchAccent: '#B76E79',
+    backBg: '#FDF5F7',
+    backBgTop: '#FFFBFD',
+    backBgBottom: '#F7E2E7',
+    backBorderOuter: '#B76E79',
+    backBorderInner: '#E7C1C8',
+    backCornerAccent: '#C07480',
+    backCornerStyle: 'double',
+    backFrameStyle: 'arch',
+    frameSilhouette: 'cateye',
+    editionLabel: "WOMEN'S SUN",
+    glassesFill: 'rgba(183, 110, 121, 0.22)',
+    glassesStroke: '#9E4D5B',
+    glassesBridge: '#B76E79',
+    wordmarkColor: '#7D3746',
+    taglineColor: '#6F4A52',
+    backDividerColor: '#E2BAC1',
+    frontBg: '#FFFDFE',
+    frontBorderOuter: '#B76E79',
+    frontBorderInner: '#E8C5CB',
+    frontAccentBar: '#C07480',
+    qrCornerColor: '#B76E79',
+    brandColor: '#8B3E4E',
+    modelColor: '#3A1E26',
+    colorTextColor: '#5C3841',
+    priceBg: '#FDF1F4',
+    priceBorder: '#C07480',
+    priceTextColor: '#3A1E26',
+    priceStyle: 'pill',
+    codeColor: '#684750',
+    bridgeBg: '#FFFDFE',
+    bridgeBorder: '#DEB3BB',
+    foldLineColor: '#B76E79',
+    backMotif: 'women_chic',
+  },
+  kids_sky: {
+    id: 'kids_sky',
+    nameAr: 'أطفالي لبني',
+    nameEn: 'Kids Sky',
+    descAr: 'لبني مبهج بعربيات ونجوم لنظارات الأطفال',
+    descEn: 'Playful sky blue with little cars & stars',
+    swatchPrimary: '#E0F2FE',
+    swatchAccent: '#0284C7',
+    backBg: '#EDF8FF',
+    backBgTop: '#F7FCFF',
+    backBgBottom: '#D6EEFE',
+    backBorderOuter: '#0284C7',
+    backBorderInner: '#7DD3FC',
+    backCornerAccent: '#0284C7',
+    backCornerStyle: 'dots',
+    backFrameStyle: 'playful',
+    frameSilhouette: 'kids_round',
+    editionLabel: 'KIDS EDITION',
+    glassesFill: 'rgba(14, 165, 233, 0.24)',
+    glassesStroke: '#0284C7',
+    glassesBridge: '#F59E0B',
+    wordmarkColor: '#0369A1',
+    taglineColor: '#2B5B7C',
+    backDividerColor: '#7DD3FC',
+    frontBg: '#FFFFFF',
+    frontBorderOuter: '#0EA5E9',
+    frontBorderInner: '#BAE6FD',
+    frontAccentBar: '#0EA5E9',
+    qrCornerColor: '#0284C7',
+    brandColor: '#0369A1',
+    modelColor: '#0C4A6E',
+    colorTextColor: '#1E4E6D',
+    priceBg: '#E6F5FE',
+    priceBorder: '#0EA5E9',
+    priceTextColor: '#0C4A6E',
+    priceStyle: 'pill',
+    codeColor: '#335C7A',
+    bridgeBg: '#FFFFFF',
+    bridgeBorder: '#7DD3FC',
+    foldLineColor: '#0284C7',
+    backMotif: 'kids_cars',
+  },
+  kids_pink: {
+    id: 'kids_pink',
+    nameAr: 'أطفالي بينك',
+    nameEn: 'Kids Pink',
+    descAr: 'بينك ناعم بورد ونجوم لنظارات الأطفال',
+    descEn: 'Playful pastel pink with cute flowers',
+    swatchPrimary: '#FCE7F3',
+    swatchAccent: '#DB2777',
+    backBg: '#FFF1F7',
+    backBgTop: '#FFF9FC',
+    backBgBottom: '#FBD7E8',
+    backBorderOuter: '#DB2777',
+    backBorderInner: '#F9A8D4',
+    backCornerAccent: '#EC4899',
+    backCornerStyle: 'dots',
+    backFrameStyle: 'playful',
+    frameSilhouette: 'kids_round',
+    editionLabel: 'KIDS EDITION',
+    glassesFill: 'rgba(236, 72, 153, 0.2)',
+    glassesStroke: '#DB2777',
+    glassesBridge: '#F472B6',
+    wordmarkColor: '#9D174D',
+    taglineColor: '#7E3D58',
+    backDividerColor: '#F9A8D4',
+    frontBg: '#FFFFFF',
+    frontBorderOuter: '#EC4899',
+    frontBorderInner: '#FBCFE8',
+    frontAccentBar: '#EC4899',
+    qrCornerColor: '#DB2777',
+    brandColor: '#BE185D',
+    modelColor: '#701A3B',
+    colorTextColor: '#832F4F',
+    priceBg: '#FDF2F8',
+    priceBorder: '#EC4899',
+    priceTextColor: '#831843',
+    priceStyle: 'pill',
+    codeColor: '#7E3D58',
+    bridgeBg: '#FFFFFF',
+    bridgeBorder: '#F9A8D4',
+    foldLineColor: '#DB2777',
+    backMotif: 'kids_flowers',
   },
 };
 
 export const EYEWEAR_TAG_THEME_LIST: EyewearTagThemeSpec[] = [
   EYEWEAR_TAG_THEMES.classic_gold,
-  EYEWEAR_TAG_THEMES.modern_navy,
   EYEWEAR_TAG_THEMES.minimal_black,
   EYEWEAR_TAG_THEMES.sky_pearl,
   EYEWEAR_TAG_THEMES.ivory_editorial,
+  EYEWEAR_TAG_THEMES.modern_navy,
+  EYEWEAR_TAG_THEMES.rose_glam,
+  EYEWEAR_TAG_THEMES.kids_sky,
+  EYEWEAR_TAG_THEMES.kids_pink,
 ];
 
 /** Uniform tagline printed on the back face of every MIDO OPTICS eyewear tag. */
@@ -256,6 +441,7 @@ export interface EyewearTagConfig {
   showFoldLabel: boolean;
   showScaleCheck: boolean;
   showModelName: boolean;
+  autoThemeByCategory: boolean;
 }
 
 export interface EyewearTagDimensions {
@@ -343,6 +529,7 @@ export const DEFAULT_TAG_CONFIG: EyewearTagConfig = {
   showFoldLabel: true,
   showScaleCheck: true,
   showModelName: false,
+  autoThemeByCategory: true,
 };
 
 /** Exact default dimensions matching the MIDO OPTICS vertical connected tag (all values in mm). */
@@ -426,6 +613,10 @@ export function normalizeEyewearTagConfig(
     showFoldLabel: typeof input?.showFoldLabel === 'boolean' ? input.showFoldLabel : base.showFoldLabel,
     showScaleCheck: typeof input?.showScaleCheck === 'boolean' ? input.showScaleCheck : base.showScaleCheck,
     showModelName: typeof input?.showModelName === 'boolean' ? input.showModelName : base.showModelName,
+    autoThemeByCategory:
+      typeof input?.autoThemeByCategory === 'boolean'
+        ? input.autoThemeByCategory
+        : base.autoThemeByCategory,
   };
 }
 
@@ -484,6 +675,109 @@ export function getEyewearTagTheme(
   return EYEWEAR_TAG_THEMES.classic_gold;
 }
 
+/**
+ * Automatic category → tag theme mapping requested by MIDO OPTICS:
+ * - Fashion Plastic (فاشون بلاستيك) → classic_gold
+ * - Fashion Estate / Acetate (فاشون إستيت) → minimal_black
+ * - Fashion Metal (فاشون معدن) → sky_pearl
+ * - TR → ivory_editorial
+ * - Men's Sunglasses (شمس رجالي) → modern_navy
+ * - Women's Sunglasses (شمس حريمي) → rose_glam
+ * - Kids (أطفال) → kids_pink (flowers) or kids_sky (cars), auto-detecting color/label hints or alternating
+ */
+export function resolveCategoryTagThemeId(
+  tag: Pick<EyewearTagRecord, 'categoryId' | 'categoryName' | 'colorName' | 'modelName' | 'brand'>,
+  fallbackThemeId: EyewearTagThemeId = DEFAULT_TAG_CONFIG.themeId,
+  occurrenceIndex = 0
+): EyewearTagThemeId {
+  const catId = String(tag.categoryId || '').trim().toLowerCase();
+  const catText = normalizeSearchText(`${catId} ${tag.categoryName || ''}`);
+
+  // Kids categories: detect pink/girl/flower vs blue/boy/car hints, else alternate playfully
+  if (
+    catId.includes('kid') ||
+    catId.includes('child') ||
+    catId.includes('baby') ||
+    /\b(kids?|children|child|baby|junior)\b/.test(catText) ||
+    catText.includes('اطفال') ||
+    catText.includes('طفل') ||
+    catText.includes('اولادي') ||
+    catText.includes('بناتي')
+  ) {
+    const hintText = normalizeSearchText(`${tag.colorName || ''} ${tag.modelName || ''} ${tag.brand || ''}`);
+    const wantsPink =
+      hintText.includes('بينك') ||
+      hintText.includes('بمبي') ||
+      hintText.includes('وردي') ||
+      hintText.includes('زهري') ||
+      hintText.includes('فوشيا') ||
+      hintText.includes('ورد') ||
+      hintText.includes('بناتي') ||
+      /\b(pink|rose|magenta|fuchsia|girl|girls|flower|floral)\b/.test(hintText);
+    const wantsSky =
+      hintText.includes('لبني') ||
+      hintText.includes('ازرق') ||
+      hintText.includes('سماوي') ||
+      hintText.includes('كحلي') ||
+      hintText.includes('اولادي') ||
+      hintText.includes('عربي') ||
+      hintText.includes('سيار') ||
+      /\b(blue|sky|navy|cyan|boy|boys|car|cars|auto)\b/.test(hintText);
+
+    if (wantsPink && !wantsSky) return 'kids_pink';
+    if (wantsSky && !wantsPink) return 'kids_sky';
+    return Math.abs(Math.trunc(occurrenceIndex)) % 2 === 0 ? 'kids_sky' : 'kids_pink';
+  }
+
+  // Exact IDs first
+  if (catId === 'cat_fashion_plastic') return 'classic_gold';
+  if (catId === 'cat_fashion_estate' || catId === 'cat_fashion_acetate') return 'minimal_black';
+  if (catId === 'cat_fashion_metal') return 'sky_pearl';
+  if (catId === 'cat_tr') return 'ivory_editorial';
+  if (catId === 'cat_mens_sunglasses') return 'modern_navy';
+  if (catId === 'cat_womens_sunglasses') return 'rose_glam';
+
+  // Flexible Arabic & English name matching for custom-created categories
+  if (catText.includes('بلاستيك') || catText.includes('plastic')) return 'classic_gold';
+  if (catText.includes('استيت') || catText.includes('acetate') || catText.includes('estate')) {
+    return 'minimal_black';
+  }
+  if (catText.includes('معدن') || catText.includes('metal')) return 'sky_pearl';
+  if (/\btr\b/.test(catText) || catText.includes('تي ار')) return 'ivory_editorial';
+  if (
+    catText.includes('حريمي') ||
+    catText.includes('نسائي') ||
+    catText.includes('women') ||
+    catText.includes('woman') ||
+    catText.includes('ladies') ||
+    catText.includes('female')
+  ) {
+    return 'rose_glam';
+  }
+  if (
+    catText.includes('رجالي') ||
+    catText.includes('men') ||
+    catText.includes('male')
+  ) {
+    return 'modern_navy';
+  }
+
+  return fallbackThemeId;
+}
+
+/** Returns a tag-specific EyewearTagConfig applying automatic category theming when enabled. */
+export function resolveEffectiveTagConfig(
+  baseConfig: Partial<EyewearTagConfig> | EyewearTagConfig | null | undefined,
+  tag: Pick<EyewearTagRecord, 'categoryId' | 'categoryName' | 'colorName' | 'modelName' | 'brand'>,
+  occurrenceIndex = 0
+): EyewearTagConfig {
+  const norm = normalizeEyewearTagConfig(baseConfig);
+  if (!norm.autoThemeByCategory) return norm;
+  const themeId = resolveCategoryTagThemeId(tag, norm.themeId, occurrenceIndex);
+  if (themeId === norm.themeId) return norm;
+  return { ...norm, themeId };
+}
+
 export function loadEyewearTagConfig(): EyewearTagConfig {
   try {
     if (typeof localStorage === 'undefined') return { ...DEFAULT_TAG_CONFIG };
@@ -523,6 +817,8 @@ export interface EyewearTagRecord {
   dataHash: string;
   skuAutoGenerated: boolean;
   qrAutoGenerated: boolean;
+  categoryId?: string;
+  categoryName?: string;
 }
 
 export interface EyewearTagRegistryEntry {
@@ -696,9 +992,11 @@ export function resolveUniqueTagQrPayload(params: {
 /** Builds individual EyewearTagRecord objects directly from live inventory variants & models. */
 export function buildEyewearTagBatch(
   variants: InvVariant[],
-  models: InvModel[]
+  models: InvModel[],
+  categories?: InvCategory[]
 ): EyewearTagRecord[] {
   const modelMap = new Map(models.map((m) => [m.id, m]));
+  const categoryMap = new Map((categories ?? []).map((c) => [c.id, c]));
   const usedSkus = new Set<string>();
   const usedQrPayloads = new Set<string>();
 
@@ -724,6 +1022,9 @@ export function buildEyewearTagBatch(
     const price = Number.isFinite(rawPrice) && rawPrice >= 0 ? rawPrice : 0;
     const size = (model?.size || variant.size || '').trim();
     const qty = Math.max(0, Math.trunc(Number(variant.qty) || 0));
+    const categoryId = (model?.categoryId || variant.categoryId || '').trim();
+    const matchedCat = categoryId ? categoryMap.get(categoryId) : undefined;
+    const categoryName = (matchedCat?.nameAr || matchedCat?.name || '').trim();
 
     const dataHash = computeTagDataHash({
       sku: skuRes.sku,
@@ -748,6 +1049,8 @@ export function buildEyewearTagBatch(
       dataHash,
       skuAutoGenerated: skuRes.autoGenerated,
       qrAutoGenerated: qrRes.autoGenerated,
+      categoryId,
+      categoryName,
     };
   });
 }
@@ -822,12 +1125,21 @@ export function filterEyewearTags(params: {
   statusFilter: 'all' | 'pending' | 'outdated' | 'generated' | 'selected' | 'needs_tag';
   registry: EyewearTagRegistry;
   selectedIds: Set<string>;
+  categoryFilter?: string;
 }): EyewearTagRecord[] {
-  const { tags, query, statusFilter, registry, selectedIds } = params;
+  const { tags, query, statusFilter, registry, selectedIds, categoryFilter = 'all' } = params;
   const normalizedQuery = normalizeSearchText(query);
   const tokens = normalizedQuery ? normalizedQuery.split(' ').filter(Boolean) : [];
 
   return tags.filter((tag) => {
+    if (categoryFilter && categoryFilter !== 'all') {
+      if (categoryFilter === '__uncategorized__') {
+        if ((tag.categoryId || '').trim()) return false;
+      } else if ((tag.categoryId || '').trim() !== categoryFilter) {
+        return false;
+      }
+    }
+
     const status = getEyewearTagStatus(tag, registry);
     if (statusFilter === 'pending' && status !== 'pending') return false;
     if (statusFilter === 'outdated' && status !== 'outdated') return false;
@@ -837,7 +1149,15 @@ export function filterEyewearTags(params: {
 
     if (tokens.length > 0) {
       const haystack = normalizeSearchText(
-        [tag.sku, tag.qrPayload, tag.brand, tag.modelName, tag.colorName, tag.size].join(' ')
+        [
+          tag.sku,
+          tag.qrPayload,
+          tag.brand,
+          tag.modelName,
+          tag.colorName,
+          tag.size,
+          tag.categoryName || '',
+        ].join(' ')
       );
       if (!tokens.every((t) => haystack.includes(t))) return false;
     }

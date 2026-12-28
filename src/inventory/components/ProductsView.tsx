@@ -766,7 +766,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
     if (vars.length === 0) return;
     try {
       const modelsList = model ? [model] : activeModels;
-      const baseTags = buildEyewearTagBatch(vars, modelsList);
+      const baseTags = buildEyewearTagBatch(vars, modelsList, categories);
       const expanded = expandEyewearTagsByQty(baseTags);
       const prefix = model?.sku || baseTags[0]?.sku || baseTags[0]?.brand || 'model';
       const brandLabel = model?.brand || baseTags[0]?.brand || 'MIDO';
@@ -801,7 +801,7 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
       {recentlyCreatedVariants.length > 0 && (() => {
         const createdModel = activeModels.find((m) => m.id === recentlyCreatedVariants[0].modelId);
         const createdTotalQty = expandEyewearTagsByQty(
-          buildEyewearTagBatch(recentlyCreatedVariants, createdModel ? [createdModel] : activeModels)
+          buildEyewearTagBatch(recentlyCreatedVariants, createdModel ? [createdModel] : activeModels, categories)
         ).length;
         return (
           <div
