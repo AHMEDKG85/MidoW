@@ -46,6 +46,8 @@ export interface LensEyeRequirement {
   cyl: string;
   axis: string;
   preferredLensName: string;
+  preferredSheetId?: string;
+  qrScanned?: boolean;
   qty: number;
 }
 
@@ -216,6 +218,8 @@ export function extractCustomerLensRequirements(
         cyl: sanitizePowerDisplay(item.r[1]),
         axis: sanitizePowerDisplay(item.r[2]),
         preferredLensName,
+        ...(item.qrLensRSheetId ? { preferredSheetId: item.qrLensRSheetId } : {}),
+        ...(item.qrLensRScanned ? { qrScanned: true } : {}),
         qty: unitsPerEye,
       });
     }
@@ -231,6 +235,8 @@ export function extractCustomerLensRequirements(
         cyl: sanitizePowerDisplay(item.l[1]),
         axis: sanitizePowerDisplay(item.l[2]),
         preferredLensName,
+        ...(item.qrLensLSheetId ? { preferredSheetId: item.qrLensLSheetId } : {}),
+        ...(item.qrLensLScanned ? { qrScanned: true } : {}),
         qty: unitsPerEye,
       });
     }
@@ -456,6 +462,7 @@ export function evaluateAndPlanCustomerLensDeduction(params: {
   previousLedgerEntry?: LensOrderLedgerEntry | null;
   strictStockCheck?: boolean;
   requirePreferredSheetMatch?: boolean;
+  qrScannedOnly?: boolean;
   eyeMode?: LensDeductionEyeMode;
   ownerId?: string;
   nowMs?: number;
@@ -466,17 +473,21 @@ export function evaluateAndPlanCustomerLensDeduction(params: {
     previousLedgerEntry = null,
     strictStockCheck = false,
     requirePreferredSheetMatch = false,
+    qrScannedOnly = false,
     eyeMode = 'both',
     ownerId,
     nowMs = Date.now(),
   } = params;
   const allRequirements = extractCustomerLensRequirements(customer);
-  const requirements =
+  const eyeFilteredRequirements =
     eyeMode === 'R'
       ? allRequirements.filter((r) => r.eye === 'R')
       : eyeMode === 'L'
         ? allRequirements.filter((r) => r.eye === 'L')
         : allRequirements;
+  const requirements = qrScannedOnly
+    ? eyeFilteredRequirements.filter((r) => r.qrScanned === true)
+    : eyeFilteredRequirements;
 
   if (!inventory) {
     return {
@@ -535,19 +546,34 @@ export function evaluateAndPlanCustomerLensDeduction(params: {
   const shortages: LensShortageItem[] = [];
 
   for (const req of requirements) {
+    const exactScannedSheet =
+      req.preferredSheetId && workingInventory.sheets[req.preferredSheetId]
+        ? workingInventory.sheets[req.preferredSheetId]
+        : null;
+    const effectivePreferredLensName =
+      exactScannedSheet?.name || req.preferredLensName;
+
     if (
       requirePreferredSheetMatch &&
-      !hasMatchingLensSheetInSnapshot(workingInventory, req.preferredLensName)
+      !exactScannedSheet &&
+      !hasMatchingLensSheetInSnapshot(workingInventory, effectivePreferredLensName)
     ) {
       continue;
     }
 
     const reqQty = Math.max(1, Math.trunc(Number(req.qty) || 1));
+    const lookupInventory: LensInventorySnapshot = exactScannedSheet
+      ? {
+          ...workingInventory,
+          sheets: { [exactScannedSheet.id]: exactScannedSheet },
+          sheetOrder: [exactScannedSheet.id],
+        }
+      : workingInventory;
     const availability = checkEyeLensAvailability(
       req.eye,
       req.tuple,
-      workingInventory,
-      req.preferredLensName
+      lookupInventory,
+      effectivePreferredLensName
     );
 
     if (availability.status === 'invalid') {

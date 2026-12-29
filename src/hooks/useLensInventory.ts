@@ -535,6 +535,7 @@ export function useLensInventory(shopUser: User | null = null) {
       options?: {
         strictStockCheck?: boolean;
         requirePreferredSheetMatch?: boolean;
+        qrScannedOnly?: boolean;
         eyeMode?: LensDeductionEyeMode;
       }
     ): Promise<{
@@ -558,6 +559,7 @@ export function useLensInventory(shopUser: User | null = null) {
           previousLedgerEntry: previousLedger,
           strictStockCheck: options?.strictStockCheck ?? true,
           requirePreferredSheetMatch: options?.requirePreferredSheetMatch ?? false,
+          qrScannedOnly: options?.qrScannedOnly ?? false,
           eyeMode: options?.eyeMode ?? 'both',
           ownerId: sharedOwnerId,
           nowMs,

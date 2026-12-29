@@ -64,7 +64,6 @@ import {
   getFamilyMembersWithStats,
   hasRxTupleValues,
 } from '../utils/family';
-import { validateFrameLinesAvailability } from '../utils/invoiceCompletion';
 import { playOkSound, unlockOkSound } from '../utils/soundEffects';
 import {
   calculateReferralDiscount,
@@ -114,6 +113,11 @@ interface GlassesDraftItem {
   ipd: string;
   invVariantId?: string;
   invQty?: number;
+  qrFrameScanned?: boolean;
+  qrLensRScanned?: boolean;
+  qrLensLScanned?: boolean;
+  qrLensRSheetId?: string;
+  qrLensLSheetId?: string;
 }
 
 function draftFromInvoiceItem(item: InvoiceGlassesItem): GlassesDraftItem {
@@ -140,6 +144,11 @@ function draftFromInvoiceItem(item: InvoiceGlassesItem): GlassesDraftItem {
     ipd: item.ipd || '',
     invVariantId: item.invVariantId,
     invQty: item.invVariantId ? Math.max(1, Math.trunc(Number(item.invQty) || 1)) : 0,
+    qrFrameScanned: item.qrFrameScanned === true,
+    qrLensRScanned: item.qrLensRScanned === true,
+    qrLensLScanned: item.qrLensLScanned === true,
+    qrLensRSheetId: item.qrLensRSheetId,
+    qrLensLSheetId: item.qrLensLSheetId,
   };
 }
 
@@ -461,97 +470,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
     [priceItems]
   );
 
-  const liveCompletionStockIssues = useMemo(() => {
-    if (!completeImmediately && !editingCustomer?.delivered) return [] as string[];
-    const builtItems: InvoiceGlassesItem[] = glassesDrafts.map((d) => {
-      const showReading = d.usageType === 'distance_reading';
-      const rTuple: [string, string, string] = [
-        d.rs.trim() || '-',
-        d.rc.trim() || '-',
-        d.ra.trim() || '-',
-      ];
-      const lTuple: [string, string, string] = [
-        d.ls.trim() || '-',
-        d.lc.trim() || '-',
-        d.la.trim() || '-',
-      ];
-      const readingRTuple: [string, string, string] | null = showReading
-        ? [d.readingRs.trim() || '-', d.readingRc.trim() || '-', d.readingRa.trim() || '-']
-        : null;
-      const readingLTuple: [string, string, string] | null = showReading
-        ? [d.readingLs.trim() || '-', d.readingLc.trim() || '-', d.readingLa.trim() || '-']
-        : null;
-      return {
-        id: d.id,
-        frame: d.frame.trim(),
-        lens: d.lens.trim(),
-        framePrice: Math.max(0, Number(d.framePrice) || 0),
-        lensPrice: Math.max(0, Number(d.lensPrice) || 0),
-        usageType: d.usageType,
-        r: rTuple,
-        l: lTuple,
-        readingR: readingRTuple && hasRxTupleValues(readingRTuple) ? readingRTuple : null,
-        readingL: readingLTuple && hasRxTupleValues(readingLTuple) ? readingLTuple : null,
-        ...(d.invVariantId
-          ? {
-              invVariantId: d.invVariantId,
-              invQty: Math.max(1, Math.trunc(Number(d.invQty) || 1)),
-            }
-          : {}),
-      };
-    });
-    const summary = summarizeGlassesItems(builtItems);
-    const previewCustomer: CustomerRecord = {
-      id: editingCustomer?.id || 'preview_cust',
-      name: name.trim() || 'عميل',
-      phone: phone.trim(),
-      frame: summary.frame,
-      lens: summary.lens,
-      framePrice: summary.framePrice,
-      lensPrice: summary.lensPrice,
-      total: Math.max(0, Number(total) || 0),
-      paid: Math.max(0, Number(paid) || 0),
-      photo,
-      date: editingCustomer?.date || new Date().toISOString(),
-      status: editingCustomer?.status ?? 0,
-      hist: editingCustomer?.hist || [],
-      delivered: Boolean(editingCustomer?.delivered),
-      tok: editingCustomer?.tok || 'preview',
-      pickupDate: editingCustomer?.pickupDate || '',
-      r: summary.r,
-      l: summary.l,
-      readingR: summary.readingR,
-      readingL: summary.readingL,
-      glassesItems: builtItems,
-      usageType: summary.usageType,
-    };
-    const issues: string[] = [];
-    const frameCheck = validateFrameLinesAvailability({
-      customer: previewCustomer,
-      variants: inventoryVariants,
-      branchStock,
-      branchId: selectedBranchId,
-      branches,
-      existingSaleLink,
-    });
-    if (!frameCheck.ok && frameCheck.shortageMessage) {
-      issues.push(frameCheck.shortageMessage);
-    }
-    return issues;
-  }, [
-    completeImmediately,
-    editingCustomer,
-    glassesDrafts,
-    name,
-    phone,
-    total,
-    paid,
-    inventoryVariants,
-    branchStock,
-    selectedBranchId,
-    branches,
-    existingSaleLink,
-  ]);
+  const liveCompletionStockIssues: string[] = [];
 
   const [isClosing, setIsClosing] = useState(false);
   const dialogRef = useRef<HTMLDivElement | null>(null);
@@ -870,9 +789,17 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
       return sum + Math.max(1, Math.trunc(Number(d.invQty) || 1));
     }, 0);
 
-  const handleAssignInventoryVariantToCard = (idx: number, variantId: string) => {
+  const handleAssignInventoryVariantToCard = (
+    idx: number,
+    variantId: string,
+    options?: { fromQr?: boolean }
+  ) => {
     if (!variantId) {
-      updateDraftAt(idx, { invVariantId: undefined, invQty: 0 });
+      updateDraftAt(idx, {
+        invVariantId: undefined,
+        invQty: 0,
+        qrFrameScanned: false,
+      });
       return;
     }
     const v =
@@ -897,11 +824,18 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
 
     const label = formatVariantFrameLabel(v, desiredQty);
     const priceVal = Math.round((Number(v.price) || 0) * desiredQty * 100) / 100;
+    const nextQrFlag =
+      options?.fromQr === true
+        ? true
+        : currentDraft?.invVariantId === v.id
+          ? Boolean(currentDraft.qrFrameScanned)
+          : false;
 
     updateDraftAt(idx, {
       invVariantId: v.id,
       invQty: desiredQty,
       frame: label,
+      qrFrameScanned: nextQrFlag,
       ...(priceVal > 0 ? { framePrice: String(priceVal) } : {}),
     });
 
@@ -910,7 +844,11 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
       setPhoto(imgUrl);
       setPhotoFromPriceList(true);
     }
-    onToast(`تم ربط الشمبر من المخزون لنظارة #${idx + 1}: ${formatVariantFrameLabel(v, desiredQty)}`);
+    onToast(
+      options?.fromQr
+        ? `تم قراءة QR الشمبر لنظارة #${idx + 1} (سيُخصم من الاستوك عند الحفظ): ${formatVariantFrameLabel(v, desiredQty)}`
+        : `تم ربط الشمبر لنظارة #${idx + 1}: ${formatVariantFrameLabel(v, desiredQty)}`
+    );
   };
 
   const handleAdjustDraftInventoryQty = (idx: number, nextQty: number) => {
@@ -922,7 +860,11 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
     if (!v) return;
 
     if (nextQty <= 0) {
-      updateDraftAt(idx, { invVariantId: undefined, invQty: 0 });
+      updateDraftAt(idx, {
+        invVariantId: undefined,
+        invQty: 0,
+        qrFrameScanned: false,
+      });
       return;
     }
 
@@ -957,7 +899,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
       return;
     }
     playOkSound();
-    handleAssignInventoryVariantToCard(targetIdx, matched.id);
+    handleAssignInventoryVariantToCard(targetIdx, matched.id, { fromQr: true });
   };
 
   const isLensEyeFilled = (
@@ -1029,13 +971,25 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
 
   const handleClearScannedLensEye = (idx: number, eye: LensScannerEye) => {
     if (eye === 'R') {
-      updateDraftAt(idx, { rs: '', rc: '', ra: '' });
+      updateDraftAt(idx, {
+        rs: '',
+        rc: '',
+        ra: '',
+        qrLensRScanned: false,
+        qrLensRSheetId: undefined,
+      });
       setLensScannedMetaByIdx((prev) => ({
         ...prev,
         [idx]: { ...prev[idx], rLabel: undefined },
       }));
     } else {
-      updateDraftAt(idx, { ls: '', lc: '', la: '' });
+      updateDraftAt(idx, {
+        ls: '',
+        lc: '',
+        la: '',
+        qrLensLScanned: false,
+        qrLensLSheetId: undefined,
+      });
       setLensScannedMetaByIdx((prev) => ({
         ...prev,
         [idx]: { ...prev[idx], lLabel: undefined },
@@ -1065,11 +1019,15 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
         ? {
             rs: resolved.sph,
             rc: resolved.cyl,
+            qrLensRScanned: true,
+            qrLensRSheetId: resolved.sheetId || undefined,
             ...(resolved.axis ? { ra: resolved.axis } : {}),
           }
         : {
             ls: resolved.sph,
             lc: resolved.cyl,
+            qrLensLScanned: true,
+            qrLensLSheetId: resolved.sheetId || undefined,
             ...(resolved.axis ? { la: resolved.axis } : {}),
           };
 
@@ -1144,6 +1102,12 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
       ls: targetDraft.rs,
       lc: targetDraft.rc,
       la: targetDraft.ra,
+      ...(targetDraft.qrLensRScanned
+        ? {
+            qrLensLScanned: true,
+            qrLensLSheetId: targetDraft.qrLensRSheetId,
+          }
+        : {}),
     });
     const rLabel = lensScannedMetaByIdx[active.idx]?.rLabel || active.rLabel;
     setLensScannedMetaByIdx((prev) => ({
@@ -1214,12 +1178,16 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
       return;
     }
 
-    // Validate branch stock caps across all linked glasses cards before saving
+    // Validate branch stock caps strictly for QR-scanned frames before saving
     const qtyByVariant = new Map<string, number>();
+    const qrFlagByVariant = new Map<string, boolean>();
     for (const d of glassesDrafts) {
       if (!d.invVariantId) continue;
       const q = Math.max(1, Math.trunc(Number(d.invQty) || 1));
       qtyByVariant.set(d.invVariantId, (qtyByVariant.get(d.invVariantId) || 0) + q);
+      if (d.qrFrameScanned) {
+        qrFlagByVariant.set(d.invVariantId, true);
+      }
     }
 
     const selections: Array<{ variant: InvVariant; qty: number }> = [];
@@ -1228,15 +1196,20 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
         branchProjectedVariants.find((item) => item.id === vid) ||
         inventoryVariants.find((item) => item.id === vid);
       if (!v) {
-        onToast('أحد الشمبرات المرتبطة غير موجود في المخزون');
-        return;
+        if (qrFlagByVariant.get(vid)) {
+          onToast('أحد الشمبرات المسحوبة بـ QR غير موجود في المخزون');
+          return;
+        }
+        continue;
       }
-      const maxAllowed = getMaxAllowedQtyForVariant(vid);
-      if (reqQty > maxAllowed) {
-        onToast(
-          `الرصيد غير كافٍ للشمبر ${v.modelName} (${v.colorName}): المطلوب ${reqQty} والمتاح ${maxAllowed}`
-        );
-        return;
+      if (qrFlagByVariant.get(vid)) {
+        const maxAllowed = getMaxAllowedQtyForVariant(vid);
+        if (reqQty > maxAllowed) {
+          onToast(
+            `الرصيد غير كافٍ للشمبر ${v.modelName} (${v.colorName}): المطلوب ${reqQty} والمتاح ${maxAllowed}`
+          );
+          return;
+        }
       }
       selections.push({ variant: v, qty: reqQty });
     }
@@ -1279,8 +1252,13 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
           ? {
               invVariantId: d.invVariantId,
               invQty: Math.max(1, Math.trunc(Number(d.invQty) || 1)),
+              ...(d.qrFrameScanned ? { qrFrameScanned: true } : {}),
             }
           : {}),
+        ...(d.qrLensRScanned ? { qrLensRScanned: true } : {}),
+        ...(d.qrLensLScanned ? { qrLensLScanned: true } : {}),
+        ...(d.qrLensRSheetId ? { qrLensRSheetId: d.qrLensRSheetId } : {}),
+        ...(d.qrLensLSheetId ? { qrLensLSheetId: d.qrLensLSheetId } : {}),
       };
     });
 
@@ -1292,50 +1270,6 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
       selections.length > 0 || Boolean(existingSaleLink)
         ? buildSaleLinesFromVariantSelection(selections)
         : undefined;
-
-    const shouldValidateCompleteNow =
-      Boolean(completeImmediately && !editingCustomer?.delivered) ||
-      Boolean(editingCustomer?.delivered);
-
-    if (shouldValidateCompleteNow) {
-      const candidateForValidation: CustomerRecord = {
-        id: editingCustomer?.id || 'pending_new',
-        name: trimmedName,
-        phone: phone.trim(),
-        frame: summary.frame,
-        lens: summary.lens,
-        framePrice: summary.framePrice,
-        lensPrice: totalLensWithServices,
-        total: Math.max(0, Number(total) || 0),
-        paid: Math.max(0, Number(paid) || 0),
-        photo,
-        date: editingCustomer?.date || new Date().toISOString(),
-        status: editingCustomer?.status ?? 0,
-        hist: editingCustomer?.hist || [],
-        delivered: Boolean(editingCustomer?.delivered),
-        tok: editingCustomer?.tok || 'pending',
-        pickupDate: editingCustomer?.pickupDate || '',
-        r: summary.r,
-        l: summary.l,
-        readingR: summary.readingR,
-        readingL: summary.readingL,
-        glassesItems: builtItems,
-        usageType: summary.usageType,
-      };
-      const frameCheck = validateFrameLinesAvailability({
-        customer: candidateForValidation,
-        variants: inventoryVariants,
-        branchStock,
-        branchId: selectedBranchId,
-        branches,
-        explicitLines: saleLines,
-        existingSaleLink,
-      });
-      if (!frameCheck.ok) {
-        onToast(frameCheck.shortageMessage || 'رصيد الشمبر غير كافٍ لإتمام الفاتورة');
-        return;
-      }
-    }
 
     unlockOkSound();
     submittingRef.current = true;
@@ -2081,6 +2015,11 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                                   </span>
                                 )}
                                 <span>(الحد المتاح: {maxForCard})</span>
+                                {item.qrFrameScanned && (
+                                  <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                                    · سيُخصم عند الحفظ (QR)
+                                  </span>
+                                )}
                               </div>
                             </div>
                           </div>
@@ -2158,11 +2097,13 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                                 eye: 'R' as const,
                                 title: 'العين اليمين (الأولى)',
                                 value: rSummary,
+                                qrScanned: Boolean(item.qrLensRScanned),
                               },
                               {
                                 eye: 'L' as const,
                                 title: 'العين الشمال (الثانية)',
                                 value: lSummary,
+                                qrScanned: Boolean(item.qrLensLScanned),
                               },
                             ] as const
                           ).map((slot) => (
@@ -2176,7 +2117,11 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                                 title={`مسح QR لـ ${slot.title}`}
                                 className="flex items-center gap-1.5 min-w-0 flex-1 text-start cursor-pointer"
                               >
-                                <span className="w-4 h-4 rounded-full bg-[#c9a24b] text-white text-[10px] font-bold grid place-items-center shrink-0">
+                                <span
+                                  className={`w-4 h-4 rounded-full text-white text-[10px] font-bold grid place-items-center shrink-0 ${
+                                    slot.qrScanned ? 'bg-emerald-600' : 'bg-[#c9a24b]'
+                                  }`}
+                                >
                                   {slot.eye}
                                 </span>
                                 <span
@@ -2189,6 +2134,11 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                                 >
                                   {slot.value || slot.title}
                                 </span>
+                                {slot.qrScanned && (
+                                  <span className="text-[9px] font-extrabold text-emerald-700 dark:text-emerald-400 shrink-0">
+                                    QR
+                                  </span>
+                                )}
                               </button>
                               {slot.value ? (
                                 <button
@@ -2212,6 +2162,18 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                             </div>
                           ))}
                         </div>
+                        {(item.qrLensRScanned || item.qrLensLScanned) && (
+                          <p className="text-[10px] font-bold text-emerald-700 dark:text-emerald-400">
+                            سيُخصم من مخزن العدسات عند الحفظ للعين المسحوبة بالـ QR فقط (
+                            {[
+                              item.qrLensRScanned ? 'R يمين' : '',
+                              item.qrLensLScanned ? 'L شمال' : '',
+                            ]
+                              .filter(Boolean)
+                              .join(' + ')}
+                            ).
+                          </p>
+                        )}
                       </div>
                     );
                   })()}
@@ -2766,10 +2728,10 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                 />
                 <div className="space-y-0.5">
                   <span className="text-xs sm:text-sm font-extrabold text-[#8f6c1e] dark:text-[#e8cf8b] block">
-                    إتمام الفاتورة وتسليم النظارة الآن (خصم المخزون فوراً)
+                    إتمام الفاتورة وتسليم النظارة الآن
                   </span>
                   <span className="text-[11px] text-slate-600 dark:text-slate-300 block">
-                    عند التفعيل يتم إتمام الفاتورة وتسويتها وخصم النظارة (الشمبر) من المخزون مباشرة عند الحفظ بعد التحقق من الرصيد؛ وعند تركها غير مفعّلة تُحفظ قيد التجهيز ويتم الخصم عند الضغط على «استلام النظارة».
+                    عند التفعيل تُحفظ الفاتورة كمُسلَّمة ومكتملة مباشرة. الخصم من الاستوك يتم فقط للشمبر أو العدسة المسجلة بقارئ QR.
                   </span>
                 </div>
               </label>
@@ -2806,7 +2768,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
                   : editingCustomer
                     ? 'حفظ التعديلات'
                     : completeImmediately
-                      ? 'إتمام الفاتورة وخصم المخزون'
+                      ? 'إتمام الفاتورة وتسليمها'
                       : 'حفظ الفاتورة والعميل'}
               </span>
             </button>

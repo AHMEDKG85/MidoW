@@ -36,15 +36,12 @@ import { InvoiceModal } from './components/InvoiceModal';
 import { CustomerTrackView } from './components/CustomerTrackView';
 import { CustomerInput, RepairInput, useOpticsStore } from './hooks/useOpticsStore';
 import { useLensInventory } from './hooks/useLensInventory';
-import { LensEyeDeductionModal } from './components/LensEyeDeductionModal';
+import { hasActiveDeductedLenses } from './utils/lensOrders';
 import {
-  didCustomerLensInputsChange,
-  getLensEyeDeductionSummary,
-  hasActiveDeductedLenses,
-  LensDeductionEyeMode,
-  LensEyeDeductionSummary,
-  shouldSyncOrderLensDeductions,
-} from './utils/lensOrders';
+  filterQrScannedFrameLines,
+  hasAnyQrScannedFrame,
+  hasAnyQrScannedLens,
+} from './utils/qrDeduction';
 import { usePickupNotifications } from './hooks/usePickupNotifications';
 import { useInventoryStore } from './inventory/hooks/useInventoryStore';
 import { InvSaleLine, InvVariant } from './inventory/types';
@@ -198,86 +195,11 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
   const [qrDeliverOpen, setQrDeliverOpen] = useState(false);
   const [shortcutsGuideOpen, setShortcutsGuideOpen] = useState(false);
   const [shareCardInput, setShareCardInput] = useState<ProductShareCardInput | null>(null);
-  const [lensEyePrompt, setLensEyePrompt] = useState<{
-    customerName: string;
-    summary: LensEyeDeductionSummary;
-  } | null>(null);
-  const lensEyeResolverRef = useRef<((mode: LensDeductionEyeMode | null) => void) | null>(null);
   const { prefs: shortcutPrefs } = useShortcutPreferences();
-
-  useEffect(() => {
-    return () => {
-      if (lensEyeResolverRef.current) {
-        lensEyeResolverRef.current(null);
-        lensEyeResolverRef.current = null;
-      }
-    };
-  }, []);
-
-  const settleLensEyePrompt = useCallback((choice: LensDeductionEyeMode | null) => {
-    const resolver = lensEyeResolverRef.current;
-    lensEyeResolverRef.current = null;
-    setLensEyePrompt(null);
-    if (resolver) {
-      resolver(choice);
-    }
-  }, []);
-
-  const formatLensDeductionNote = (
-    deductedCount: number,
-    eyeMode: LensDeductionEyeMode,
-    missingCount: number
-  ): string => {
-    const eyeSuffix =
-      eyeMode === 'R'
-        ? ' (عين يمين فقط)'
-        : eyeMode === 'L'
-          ? ' (عين شمال فقط)'
-          : '';
-    if (missingCount > 0) {
-      return ` · تم خصم ${deductedCount} عدسة${eyeSuffix} من الاستوك وتسجيل ${missingCount} طلب ناقص`;
-    }
-    if (eyeMode === 'R') {
-      return ' · تم خصم عدسة العين اليمين فقط من الاستوك';
-    }
-    if (eyeMode === 'L') {
-      return ' · تم خصم عدسة العين الشمال فقط من الاستوك';
-    }
-    return ` · تم خصم ${deductedCount} عدسة من الاستوك`;
-  };
 
   const uiLanguage = resolveUiLanguage(store.settings.uiLanguage);
 
   const lensBridge = useLensInventory(store.user);
-  const requestLensEyeMode = useCallback(
-    (
-      customer: CustomerRecord,
-      options: { requirePreferredSheetMatch?: boolean; shouldAsk: boolean }
-    ): Promise<LensDeductionEyeMode | null> => {
-      if (!options.shouldAsk) {
-        return Promise.resolve('both');
-      }
-      const summary = getLensEyeDeductionSummary({
-        customer,
-        inventory: lensBridge.inventory,
-        requirePreferredSheetMatch: options.requirePreferredSheetMatch ?? true,
-      });
-      if (!summary.shouldPrompt) {
-        return Promise.resolve('both');
-      }
-      if (lensEyeResolverRef.current) {
-        lensEyeResolverRef.current(null);
-      }
-      return new Promise<LensDeductionEyeMode | null>((resolve) => {
-        lensEyeResolverRef.current = resolve;
-        setLensEyePrompt({
-          customerName: customer.name || '',
-          summary,
-        });
-      });
-    },
-    [lensBridge.inventory]
-  );
   const inventoryStore = useInventoryStore('mido_app', {
     loadHeavyHistory: routeState.page === 'inventory',
   });
@@ -504,8 +426,6 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
     inventoryLines?: InvSaleLine[],
     branchId?: string
   ) => {
-    const branch = inventoryStore.branches.find((b) => b.id === branchId);
-    const branchName = branch ? branch.nameAr || branch.name : undefined;
     const targetCustomerId = input.id
       ? sanitizeId(input.id, 'cust').slice(0, 64)
       : generateCustomerId();
@@ -515,147 +435,81 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
     const shouldCompleteNow = Boolean(
       input.completeImmediately && !existingCustomer?.delivered
     );
-    const isAlreadyDelivered = Boolean(existingCustomer?.delivered);
-    const existingSaleLink = existingCustomer
-      ? saleLinksByCustomerId.get(existingCustomer.id)
-      : undefined;
-
-    const candidateCustomer: CustomerRecord = {
-      id: targetCustomerId,
-      name: input.name,
-      phone: input.phone,
-      frame: input.frame,
-      lens: input.lens,
-      framePrice: input.framePrice,
-      lensPrice: input.lensPrice,
-      total: input.total,
-      paid: input.paid,
-      photo: input.photo || existingCustomer?.photo || '',
-      date: existingCustomer?.date || new Date().toISOString(),
-      status: existingCustomer?.status ?? 0,
-      hist: existingCustomer?.hist || [],
-      delivered: Boolean(existingCustomer?.delivered),
-      tok: existingCustomer?.tok || 'pending',
-      pickupDate: input.pickupDate || existingCustomer?.pickupDate || '',
-      r: input.r,
-      l: input.l,
-      readingR: input.readingR ?? null,
-      readingL: input.readingL ?? null,
-      glassesItems: input.glassesItems,
-      usageType: input.usageType || '',
-    };
-
-    if (shouldCompleteNow || isAlreadyDelivered) {
-      const validation = validateInvoiceStockForCompletion({
-        customer: candidateCustomer,
-        variants: inventoryStore.variants,
-        branchStock: inventoryStore.branchStock,
-        branchId,
-        branches: inventoryStore.branches,
-        explicitLines: inventoryLines,
-        existingSaleLink,
-        lensInventory: null,
-        previousLensLedger: null,
-        ownerId: store.user?.uid,
-        skipLenses: true,
-      });
-      if (!validation.ok) {
-        const msg = validation.errors[0] || 'رصيد المخزون غير كافٍ لإتمام الفاتورة';
-        showToast(msg);
-        throw new Error(msg);
-      }
-    }
-
-    if (inventoryLines !== undefined) {
-      try {
-        await inventoryStore.reconcileSaleForCustomer(
-          targetCustomerId,
-          inventoryLines,
-          branchId,
-          branchName
-        );
-      } catch (err) {
-        const msg =
-          err instanceof Error ? err.message : 'تعذر تحديث ربط الشمبر بالمخزون العام';
-        showToast(msg);
-        throw err;
-      }
-    }
-
-    if (shouldCompleteNow) {
-      if (inventoryLines && inventoryLines.length > 0) {
-        const frameRes = await inventoryStore.deductSaleForCustomer(targetCustomerId);
-        if (frameRes.status === 'shortfall') {
-          const msg = frameRes.message || 'رصيد الشمبر غير كافٍ لإتمام الفاتورة';
-          showToast(msg);
-          throw new Error(msg);
-        }
-      }
-    }
 
     const { record, isNew } = store.saveCustomer({
       ...input,
       id: targetCustomerId,
     });
 
-    const prevStage = existingCustomer
-      ? normalizeCustomerStageValue(existingCustomer.status)
-      : 0;
-    const hasExistingLensLedger = hasActiveDeductedLenses(
-      lensBridge.ledgerByCustomerId[record.id]
-    );
-    const stageJustBecameReady =
-      shouldCompleteNow && prevStage < ORDER_READY_STAGE;
-    const orderLensInputsChanged =
-      !isNew && didCustomerLensInputsChange(existingCustomer, record);
-    let lensSyncNote = '';
-    if (
-      shouldSyncOrderLensDeductions({
-        status: record.status,
-        delivered: record.delivered,
-        isNewCustomer: isNew,
-        stageJustBecameReady,
-        hasExistingLensLedger,
-        orderLensInputsChanged,
-      })
-    ) {
+    // Deduct from stock strictly in ONE case: when a frame or lens was registered via QR reader.
+    const qrNotes: string[] = [];
+
+    const qrFrameLines = filterQrScannedFrameLines(record.glassesItems, inventoryLines);
+    const hadPreviousQrFrames = hasAnyQrScannedFrame(existingCustomer);
+    if (qrFrameLines.length > 0 || hadPreviousQrFrames) {
+      const existingLink = saleLinksByCustomerId.get(record.id);
+      const resolvedBranchId =
+        branchId || existingLink?.branchId || inventoryStore.effectiveBranchId;
       try {
-        const shouldAsk =
-          isNew || stageJustBecameReady || orderLensInputsChanged || !hasExistingLensLedger;
-        const selectedEyeMode = await requestLensEyeMode(record, {
-          requirePreferredSheetMatch: true,
-          shouldAsk,
-        });
-        if (!selectedEyeMode) {
-          lensSyncNote = ' · تم تخطي خصم العدسات من الاستوك';
-        } else {
-          const lensSyncRes = await lensBridge.syncOrderLensDeductions(record, {
-            strictStockCheck: false,
-            requirePreferredSheetMatch: true,
-            eyeMode: selectedEyeMode,
-          });
-          if (lensSyncRes.netDeltasCount > 0 && lensSyncRes.deductedCount > 0) {
-            lensSyncNote = formatLensDeductionNote(
-              lensSyncRes.deductedCount,
-              selectedEyeMode,
-              lensSyncRes.missingOrders.length
+        const recRes = await inventoryStore.reconcileSaleForCustomer(
+          record.id,
+          qrFrameLines,
+          resolvedBranchId
+        );
+        if (qrFrameLines.length > 0) {
+          const frameRes = await inventoryStore.deductSaleForCustomer(record.id);
+          if (frameRes.status === 'deducted') {
+            const qty = qrFrameLines.reduce(
+              (sum, l) => sum + Math.max(1, Math.trunc(Number(l.qty) || 1)),
+              0
             );
-          } else if (lensSyncRes.netDeltasCount > 0 && lensSyncRes.restoredCount > 0) {
-            lensSyncNote = ` · تم استرجاع ${lensSyncRes.restoredCount} عدسة إلى المخزن`;
-          } else if (
-            lensSyncRes.missingOrders.length > 0 &&
-            (isNew || stageJustBecameReady || orderLensInputsChanged)
-          ) {
-            lensSyncNote = ' · مقاس العدسة غير متوفر بالمخزن (أُضيف لقائمة النواقص)';
+            qrNotes.push(`تم خصم ${qty} شمبر (QR) من المخزون`);
+          } else if (frameRes.status === 'shortfall') {
+            qrNotes.push(frameRes.message || 'رصيد الشمبر غير كافٍ للخصم');
+          } else if (frameRes.status === 'queued') {
+            qrNotes.push('تم جدولة خصم الشمبر (QR) لحين عودة الاتصال');
+          } else if (recRes.status === 'reconciled') {
+            qrNotes.push('تم تحديث خصم الشمبر (QR)');
+          }
+        } else if (recRes.status === 'cancelled' || recRes.status === 'reconciled') {
+          qrNotes.push('تم استرجاع الشمبر السابق للمخزون');
+        }
+      } catch (err) {
+        qrNotes.push(
+          err instanceof Error ? `تعذر خصم الشمبر: ${err.message}` : 'تعذر خصم الشمبر من المخزون'
+        );
+      }
+    }
+
+    const hasQrLens = hasAnyQrScannedLens(record);
+    const hadPreviousQrLens = hasAnyQrScannedLens(existingCustomer);
+    if (hasQrLens || hadPreviousQrLens) {
+      try {
+        const lensRes = await lensBridge.syncOrderLensDeductions(record, {
+          qrScannedOnly: true,
+          strictStockCheck: false,
+          requirePreferredSheetMatch: true,
+        });
+        if (lensRes.skippedReason !== 'no-inventory') {
+          if (lensRes.netDeltasCount > 0) {
+            if (hasQrLens && lensRes.deductedCount > 0) {
+              qrNotes.push(`تم خصم ${lensRes.deductedCount} عدسة (QR) من الاستوك`);
+            } else if (lensRes.restoredCount > 0) {
+              qrNotes.push(`تم استرجاع ${lensRes.restoredCount} عدسة إلى الاستوك`);
+            }
+          }
+          if (lensRes.missingOrders.length > 0) {
+            qrNotes.push(`نقص ${lensRes.missingOrders.length} عدسة غير متوفرة`);
           }
         }
       } catch (err) {
-        lensSyncNote =
-          err instanceof Error
-            ? ` · تعذر تحديث مخزن العدسات: ${err.message}`
-            : ' · تعذر تحديث مخزن العدسات';
+        qrNotes.push(
+          err instanceof Error ? `تعذر خصم العدسات: ${err.message}` : 'تعذر خصم العدسات من الاستوك'
+        );
       }
     }
+
+    const qrSuffix = qrNotes.length > 0 ? ` · ${qrNotes.join(' · ')}` : '';
 
     setFormOpen(false);
     setEditingCustomer(null);
@@ -663,7 +517,7 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
     setPreselectedVariantForNewCustomer(null);
 
     if (shouldCompleteNow) {
-      showToast(`تم إتمام فاتورة ${record.name} وخصم المخزون بنجاح${lensSyncNote}`);
+      showToast(`تم إتمام فاتورة ${record.name} بنجاح${qrSuffix}`);
       return;
     }
 
@@ -672,7 +526,7 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
         prepareWhatsAppDispatch(record, { autoDownloadImage: true, copyImage: true });
         navigate('orders');
         showToast(
-          `تم حفظ العميل وتنزيل صورة الوصل وتجهيزها للإرسال مع رابط المتابعة${lensSyncNote}`
+          `تم حفظ العميل وتنزيل صورة الوصل وتجهيزها للإرسال مع رابط المتابعة${qrSuffix}`
         );
       } else {
         const trackingUrl = resolveCustomerTrackingUrl({
@@ -694,10 +548,10 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
           })
           .catch(() => {});
         setOrderModalCustomerId(record.id);
-        showToast(`تم حفظ العميل وتنزيل صورة الفاتورة (PNG) على جهازك${lensSyncNote}`);
+        showToast(`تم حفظ العميل وتنزيل صورة الفاتورة (PNG) على جهازك${qrSuffix}`);
       }
     } else {
-      showToast(`تم حفظ التعديلات بنجاح${lensSyncNote}`);
+      showToast(`تم حفظ التعديلات بنجاح${qrSuffix}`);
     }
   };
 
@@ -708,11 +562,6 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
     const prevStage = previous ? normalizeCustomerStageValue(previous.status) : 0;
     const nextNormStage = normalizeCustomerStageValue(updated.status);
     const isMovingBack = previous ? nextNormStage < prevStage : false;
-    const stageJustBecameReady =
-      prevStage < ORDER_READY_STAGE && nextNormStage === ORDER_READY_STAGE;
-    const hasExistingLensLedger = hasActiveDeductedLenses(
-      lensBridge.ledgerByCustomerId[updated.id]
-    );
 
     if (nextNormStage === ORDER_READY_STAGE) {
       const dispatch = prepareWhatsAppDispatch(updated, {
@@ -723,49 +572,7 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
         void navigator.clipboard.writeText(dispatch.message).catch(() => {});
       }
 
-      let lensSyncNote = '';
-      if (
-        shouldSyncOrderLensDeductions({
-          status: updated.status,
-          delivered: updated.delivered,
-          stageJustBecameReady,
-          hasExistingLensLedger,
-        })
-      ) {
-        try {
-          const selectedEyeMode = await requestLensEyeMode(updated, {
-            requirePreferredSheetMatch: true,
-            shouldAsk: stageJustBecameReady || !hasExistingLensLedger,
-          });
-          if (!selectedEyeMode) {
-            lensSyncNote = ' · تم تخطي خصم العدسات من الاستوك';
-          } else {
-            const lensSyncRes = await lensBridge.syncOrderLensDeductions(updated, {
-              strictStockCheck: false,
-              requirePreferredSheetMatch: true,
-              eyeMode: selectedEyeMode,
-            });
-            if (lensSyncRes.deductedCount > 0) {
-              lensSyncNote = formatLensDeductionNote(
-                lensSyncRes.deductedCount,
-                selectedEyeMode,
-                lensSyncRes.missingOrders.length
-              );
-            } else if (lensSyncRes.missingOrders.length > 0) {
-              lensSyncNote = ' · مقاس العدسة غير متوفر بالاستوك (أُضيف لقائمة النواقص)';
-            }
-          }
-        } catch (err) {
-          lensSyncNote =
-            err instanceof Error
-              ? ` · تعذر خصم العدسات: ${err.message}`
-              : ' · تعذر خصم العدسات من الاستوك';
-        }
-      }
-
-      showToast(
-        `النظارة جاهزة للاستلام — تم تجهيز إشعار واتساب التلقائي للعميل${lensSyncNote}`
-      );
+      showToast('النظارة جاهزة للاستلام — تم تجهيز إشعار واتساب التلقائي للعميل');
       return;
     }
 
@@ -887,65 +694,8 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
     );
 
     try {
-      const deductionRes = await executeInventoryDeductionForCustomer(target);
-      if (!deductionRes.ok) {
-        showToast(deductionRes.message);
-        return false;
-      }
-
       const updated = store.markCustomerDelivered(customerId);
       if (!updated) return false;
-
-      const prevStage = normalizeCustomerStageValue(target.status);
-      const hadActiveLensLedger = hasActiveDeductedLenses(
-        lensBridge.ledgerByCustomerId[updated.id]
-      );
-      const hadPendingMissingOrder = lensBridge.missingOrders.some(
-        (o) => o.customerId === updated.id && o.status === 'pending'
-      );
-      let lensDeductedCount = 0;
-      let lensSyncNote = '';
-      if (
-        shouldSyncOrderLensDeductions({
-          status: updated.status,
-          delivered: updated.delivered,
-          stageJustBecameReady:
-            prevStage < ORDER_READY_STAGE || hadPendingMissingOrder,
-          hasExistingLensLedger: hadActiveLensLedger,
-        })
-      ) {
-        try {
-          const selectedEyeMode = await requestLensEyeMode(updated, {
-            requirePreferredSheetMatch: true,
-            shouldAsk:
-              prevStage < ORDER_READY_STAGE || hadPendingMissingOrder || !hadActiveLensLedger,
-          });
-          if (!selectedEyeMode) {
-            lensSyncNote = ' · تم تخطي خصم العدسات من الاستوك';
-          } else {
-            const lensSyncRes = await lensBridge.syncOrderLensDeductions(updated, {
-              strictStockCheck: false,
-              requirePreferredSheetMatch: true,
-              eyeMode: selectedEyeMode,
-            });
-            if (lensSyncRes.netDeltasCount > 0 && lensSyncRes.deductedCount > 0) {
-              lensDeductedCount = lensSyncRes.deductedCount;
-              lensSyncNote = formatLensDeductionNote(
-                lensSyncRes.deductedCount,
-                selectedEyeMode,
-                lensSyncRes.missingOrders.length
-              );
-            } else if (lensSyncRes.missingOrders.length > 0) {
-              lensSyncNote = ' · مقاس العدسة غير متوفر بالاستوك (أُضيف لقائمة النواقص)';
-            }
-          }
-        } catch (err) {
-          lensSyncNote =
-            err instanceof Error
-              ? ` · تعذر خصم العدسات: ${err.message}`
-              : ' · تعذر خصم العدسات من الاستوك';
-        }
-      }
 
       if (pendingDispatch?.customer.id === customerId) {
         setPendingDispatch(null);
@@ -971,17 +721,11 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
         smsUrl: feedbackDispatch.smsUrl,
       });
 
-      const deductedInfo =
-        deductionRes.frameDeductedCount > 0 || lensDeductedCount > 0
-          ? ` — ${deductionRes.frameDeductedCount > 0 ? deductionRes.message : ''}`
-          : '';
-      showToast(
-        `تم استلام نظارة ${updated.name} وتجهيز رسالة التقييم${deductedInfo}${lensSyncNote}`
-      );
+      showToast(`تم استلام نظارة ${updated.name} وتجهيز رسالة التقييم`);
       return true;
     } catch (err) {
       showToast(
-        err instanceof Error ? err.message : 'تعذر إتمام تسليم النظارة وخصم المخزون'
+        err instanceof Error ? err.message : 'تعذر إتمام تسليم النظارة'
       );
       return false;
     } finally {
@@ -2975,15 +2719,6 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
               ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
           }, 120);
         }}
-      />
-
-      <LensEyeDeductionModal
-        isOpen={Boolean(lensEyePrompt)}
-        customerName={lensEyePrompt?.customerName || ''}
-        summary={lensEyePrompt?.summary || null}
-        lang={uiLanguage}
-        onSelect={(mode) => settleLensEyePrompt(mode)}
-        onCancel={() => settleLensEyePrompt(null)}
       />
 
       {toastMsg && (

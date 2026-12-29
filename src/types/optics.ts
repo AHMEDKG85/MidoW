@@ -33,6 +33,11 @@ export interface InvoiceGlassesItem {
   ipd?: string;
   invVariantId?: string;
   invQty?: number;
+  qrFrameScanned?: boolean;
+  qrLensRScanned?: boolean;
+  qrLensLScanned?: boolean;
+  qrLensRSheetId?: string;
+  qrLensLSheetId?: string;
 }
 
 export interface CustomerProfileDefaultRx {

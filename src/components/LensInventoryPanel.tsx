@@ -101,10 +101,10 @@ export const LensInventoryPanel: React.FC<LensInventoryPanelProps> = ({
         <div className="space-y-1">
           <h2 className="text-base font-extrabold flex items-center gap-2">
             <Database className="w-5 h-5 text-[#c9a24b]" />
-            <span>الربط التلقائي مع مخزن العدسات (Lens Inventory)</span>
+            <span>مخزن العدسات (Lens Inventory)</span>
           </h2>
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-            يتحقق البرنامج تلقائياً من العين اليمين (R) والشمال (L) كلٍ على حدة — يخصم المتوفر فقط ويُنشئ طلب شركة للعدسة الناقصة فقط.
+            عرض ومزامنة مخزن العدسات وقائمة النواقص — يتم الخصم فقط عند تسجيل العدسة بقارئ QR أو يدوياً من المخزن.
           </p>
         </div>
 

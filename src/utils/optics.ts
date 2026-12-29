@@ -651,6 +651,12 @@ export function normalizeGlassesItem(
       ? Math.min(100, Math.trunc(invQtyRaw))
       : undefined;
 
+  const qrFrameScanned = obj.qrFrameScanned === true;
+  const qrLensRScanned = obj.qrLensRScanned === true;
+  const qrLensLScanned = obj.qrLensLScanned === true;
+  const qrLensRSheetId = String(obj.qrLensRSheetId ?? '').trim().slice(0, 128);
+  const qrLensLSheetId = String(obj.qrLensLSheetId ?? '').trim().slice(0, 128);
+
   return {
     id: sanitizeId(obj.id || `gl_${fallbackIndex}`, 'gl'),
     frame: String(obj.frame ?? '').trim().slice(0, 120),
@@ -666,6 +672,11 @@ export function normalizeGlassesItem(
     ...(ipd ? { ipd } : {}),
     ...(invVariantId ? { invVariantId } : {}),
     ...(invQty ? { invQty } : {}),
+    ...(qrFrameScanned ? { qrFrameScanned: true } : {}),
+    ...(qrLensRScanned ? { qrLensRScanned: true } : {}),
+    ...(qrLensLScanned ? { qrLensLScanned: true } : {}),
+    ...(qrLensRSheetId ? { qrLensRSheetId } : {}),
+    ...(qrLensLSheetId ? { qrLensLSheetId } : {}),
   };
 }
 

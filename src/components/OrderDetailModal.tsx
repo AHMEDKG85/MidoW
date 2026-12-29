@@ -865,7 +865,7 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
                 className="min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <CheckCircle2 className="w-4 h-4" />
-                <span>{isDelivering ? 'جاري خصم المخزون...' : 'استلام النظارة'}</span>
+                <span>{isDelivering ? 'جاري التسليم...' : 'استلام النظارة'}</span>
               </button>
             ) : (
               onRestoreOrder && (
