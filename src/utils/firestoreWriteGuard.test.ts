@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  AUTO_CONNECTION_CHECK_INTERVAL_MS,
   customerSyncRecordsMatch,
   deleteOwnedEntitySafely,
+  haveComparableJsonValues,
   InFlightUpsertEntry,
   isFirestorePermissionDeniedError,
   mergeSnapshotWithPendingAndInFlight,
@@ -16,6 +18,7 @@ import {
   SECONDARY_SYNC_TTL_MS,
   shouldDropForeignMigrationOp,
   shouldFetchSecondaryFromServer,
+  shouldRunAutoConnectionCheck,
   shouldRunEmptyServerMigration,
   shouldSkipInFlightDuringFlush,
   shouldSkipSupersededCommit,
@@ -479,10 +482,10 @@ test('deleteOwnedEntitySafely treats already-missing doc as resolved and falls b
 
 test('shouldFetchSecondaryFromServer respects TTL window unless forced', () => {
   const now = 1_000_000_000;
-  assert.equal(SECONDARY_SYNC_TTL_MS, 6 * 60 * 60 * 1000);
+  assert.equal(SECONDARY_SYNC_TTL_MS, 24 * 60 * 60 * 1000);
   assert.equal(shouldFetchSecondaryFromServer(null, { nowMs: now }), true);
   assert.equal(shouldFetchSecondaryFromServer(now - 60_000, { nowMs: now }), false);
-  assert.equal(shouldFetchSecondaryFromServer(now - 5 * 60 * 60 * 1000, { nowMs: now }), false);
+  assert.equal(shouldFetchSecondaryFromServer(now - 23 * 60 * 60 * 1000, { nowMs: now }), false);
   assert.equal(shouldFetchSecondaryFromServer(now - SECONDARY_SYNC_TTL_MS - 1, { nowMs: now }), true);
   assert.equal(shouldFetchSecondaryFromServer(now - 10_000, { nowMs: now, force: true }), true);
 });
@@ -553,3 +556,38 @@ test('toNonNegativeInt clamps floats, negatives, and invalid values to safe non-
   assert.equal(toNonNegativeInt('12.7'), 12);
 });
 
+test('shouldRunAutoConnectionCheck skips probes within 30 minutes unless forced', () => {
+  const now = 2_000_000_000;
+  assert.equal(AUTO_CONNECTION_CHECK_INTERVAL_MS, 30 * 60 * 1000);
+  assert.equal(shouldRunAutoConnectionCheck(null, { nowMs: now }), true);
+  assert.equal(shouldRunAutoConnectionCheck(undefined, { nowMs: now }), true);
+  assert.equal(shouldRunAutoConnectionCheck(0, { nowMs: now }), true);
+  assert.equal(shouldRunAutoConnectionCheck(now - 5 * 60 * 1000, { nowMs: now }), false);
+  assert.equal(
+    shouldRunAutoConnectionCheck(now - AUTO_CONNECTION_CHECK_INTERVAL_MS + 1, { nowMs: now }),
+    false
+  );
+  assert.equal(
+    shouldRunAutoConnectionCheck(now - AUTO_CONNECTION_CHECK_INTERVAL_MS, { nowMs: now }),
+    true
+  );
+  assert.equal(
+    shouldRunAutoConnectionCheck(now - 10_000, { nowMs: now, force: true }),
+    true
+  );
+});
+
+test('haveComparableJsonValues detects equal nested payloads and changes accurately', () => {
+  assert.equal(
+    haveComparableJsonValues(
+      { shop: 'Mido', flags: [true, false], nested: { a: 1, b: undefined } },
+      { nested: { a: 1 }, flags: [true, false], shop: 'Mido' }
+    ),
+    true
+  );
+  assert.equal(haveComparableJsonValues([1, 2, 3], [1, 2]), false);
+  assert.equal(haveComparableJsonValues({ a: 1 }, { a: 2 }), false);
+  assert.equal(haveComparableJsonValues({ a: 1 }, { a: 1, b: 2 }), false);
+  assert.equal(haveComparableJsonValues(null, {}), false);
+  assert.equal(haveComparableJsonValues('x', 'x'), true);
+});

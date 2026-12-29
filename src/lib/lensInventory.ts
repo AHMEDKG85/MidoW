@@ -2,7 +2,8 @@ import { User } from 'firebase/auth';
 import {
   collection,
   doc,
-  getDoc,
+  getDocs,
+  getDocsFromCache,
   limit,
   onSnapshot,
   query,
@@ -31,6 +32,7 @@ import {
 import { LensInventorySnapshot, LensSheet } from '../types/optics';
 import { normalizeLensInventorySnapshot } from '../utils/optics';
 import { LensCellDelta, MIDO_LENS_GITHUB_URL } from '../utils/lensOrders';
+import { shouldFetchSecondaryFromServer } from '../utils/firestoreWriteGuard';
 
 export const LENS_INVENTORY_SITE_URL = 'https://lens-inventory.vercel.app/';
 export { MIDO_LENS_GITHUB_URL, SHARED_LENS_INVENTORY_ID };
@@ -95,30 +97,27 @@ export function subscribeToLensInventoryCloud(
     onError(err instanceof Error ? err : new Error(String(err)));
   };
 
-  // If the shared inventory scope doesn't exist yet, migrate legacy per-UID cloud inventory seamlessly
-  if (options?.legacyUserUid && options.legacyUserUid !== scopeId) {
-    void (async () => {
-      try {
-        const rootSnap = await getDoc(doc(lensDb, 'inventories', scopeId));
-        if (!stopped && !rootSnap.exists()) {
-          await ensureSharedInventoryFromLegacy(
-            scopeId,
-            options.legacyUserUid,
-            createInitialInventory(),
-          );
-        }
-      } catch (err) {
-        if (!stopped && isFirestoreQuotaError(err)) {
-          reportError(err);
-        }
-      }
-    })();
+  // Trigger legacy migration only once if the live meta snapshot confirms the shared root doc is missing.
+  const legacyCheckedKey = `mido_lens_legacy_checked_v1_${scopeId}`;
+  let checkedLegacy = false;
+  try {
+    checkedLegacy = typeof window !== 'undefined' && window.localStorage.getItem(legacyCheckedKey) === '1';
+  } catch {
+    checkedLegacy = false;
   }
 
   unsubMeta = onSnapshot(
     doc(lensDb, 'inventories', scopeId),
     (snap) => {
       if (snap.exists()) {
+        if (!checkedLegacy) {
+          checkedLegacy = true;
+          try {
+            window.localStorage.setItem(legacyCheckedKey, '1');
+          } catch {
+            // ignore storage errors
+          }
+        }
         const d = snap.data();
         metaDoc = {
           sheetOrder: Array.isArray(d.sheetOrder)
@@ -129,6 +128,27 @@ export function subscribeToLensInventoryCloud(
               ? (d.lowThresholds as Record<string, number>)
               : undefined,
         };
+      } else if (
+        !snap.metadata.fromCache &&
+        !checkedLegacy &&
+        options?.legacyUserUid &&
+        options.legacyUserUid !== scopeId
+      ) {
+        checkedLegacy = true;
+        try {
+          window.localStorage.setItem(legacyCheckedKey, '1');
+        } catch {
+          // ignore storage errors
+        }
+        void ensureSharedInventoryFromLegacy(
+          scopeId,
+          options.legacyUserUid,
+          createInitialInventory(),
+        ).catch((err) => {
+          if (!stopped && isFirestoreQuotaError(err)) {
+            reportError(err);
+          }
+        });
       }
       emitCombined();
     },
@@ -176,12 +196,40 @@ export function subscribeToLensInventoryCloud(
   const barcodesQuery = query(
     collection(lensDb, 'inventories', scopeId, 'barcodes'),
     where('ownerId', '==', scopeId),
-    limit(500)
+    limit(250)
   );
-
-  unsubBarcodes = onSnapshot(
-    barcodesQuery,
-    (snap) => {
+  const barcodesSyncKey = `mido_lens_barcodes_sync_v1_${scopeId}`;
+  const loadBarcodesCacheFirst = async () => {
+    try {
+      const lastMs = (() => {
+        try {
+          const raw = window.localStorage.getItem(barcodesSyncKey);
+          return raw ? Number(raw) : null;
+        } catch {
+          return null;
+        }
+      })();
+      const needServer = shouldFetchSecondaryFromServer(lastMs);
+      let snap;
+      if (!needServer) {
+        try {
+          const cached = await getDocsFromCache(barcodesQuery);
+          if (!cached.empty) {
+            snap = cached;
+          }
+        } catch {
+          // fall back to server read
+        }
+      }
+      if (!snap) {
+        snap = await getDocs(barcodesQuery);
+        try {
+          window.localStorage.setItem(barcodesSyncKey, String(Date.now()));
+        } catch {
+          // ignore storage errors
+        }
+      }
+      if (stopped) return;
       const nextBarcodes: Record<
         string,
         { code: string; sheetId: string; sph: string; cyl: string }
@@ -198,15 +246,15 @@ export function subscribeToLensInventoryCloud(
       }
       barcodeDocs = nextBarcodes;
       emitCombined();
-    },
-    (err) => {
+    } catch (err) {
       if (isFirestoreQuotaError(err)) {
         reportError(err);
         return;
       }
-      console.warn('[lensInventory] barcodes listener warning:', err);
+      console.warn('[lensInventory] barcodes cache-first load warning:', err);
     }
-  );
+  };
+  void loadBarcodesCacheFirst();
 
   return stopAll;
 }

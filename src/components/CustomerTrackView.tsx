@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { doc, getDocFromServer, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
+import { doc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
 import {
   AlertTriangle,
   ArrowRight,
@@ -301,30 +301,9 @@ export const CustomerTrackView: React.FC<CustomerTrackViewProps> = ({
 
     const unsub = onSnapshot(
       trackRef,
-      { includeMetadataChanges: true },
-      async (snap) => {
+      (snap) => {
         if (!active) return;
         if (!snap.exists()) {
-          if (snap.metadata.fromCache) {
-            try {
-              const serverSnap = await getDocFromServer(trackRef);
-              if (!active) return;
-              if (serverSnap.exists()) {
-                applySnapshotData(serverSnap.data());
-                return;
-              }
-            } catch {
-              if (!active) return;
-              if (!hasLocalFallback) {
-                setLoading(false);
-                setErrorMsg(
-                  'تعذر الاتصال بالخادم، تأكد من الاتصال بالإنترنت وأعد المحاولة.'
-                );
-              }
-              return;
-            }
-          }
-
           setLoading(false);
           if (!hasLocalFallback) {
             setData(null);

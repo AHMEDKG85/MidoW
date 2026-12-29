@@ -3,6 +3,8 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
+  getDocsFromCache,
   limit,
   onSnapshot,
   query,
@@ -84,9 +86,9 @@ export function subscribeToLensOrdersFirestore(
       ? query(
           collection(db, LENS_LEDGERS_COLLECTION),
           where('ownerId', 'in', scopeOwners),
-          limit(400)
+          limit(200)
         )
-      : query(collection(db, LENS_LEDGERS_COLLECTION), limit(400));
+      : query(collection(db, LENS_LEDGERS_COLLECTION), limit(200));
     unsubLedgers = onSnapshot(
       ledgersQ,
       (snap) => {
@@ -121,55 +123,77 @@ export function subscribeToLensOrdersFirestore(
   };
   attachLedgersListener(false);
 
-  const attachMovementsListener = (useOwnedFilter: boolean) => {
+  const loadMovementsOnce = async (useOwnedFilter: boolean) => {
+    const syncKey = `mido_lens_movements_sync_v1_${scopeId}`;
     const movementsQ = useOwnedFilter
       ? query(
           collection(db, LENS_MOVEMENTS_COLLECTION),
           where('ownerId', 'in', scopeOwners),
-          limit(150)
+          limit(50)
         )
-      : query(collection(db, LENS_MOVEMENTS_COLLECTION), limit(150));
-    unsubMovements = onSnapshot(
-      movementsQ,
-      (snap) => {
-        const list: LensMovementRecord[] = [];
-        for (const d of snap.docs) {
-          const data = d.data() || {};
-          const id = String(data.id || d.id).trim();
-          const customerId = String(data.customerId || '').trim();
-          const sheetId = String(data.sheetId || '').trim();
-          const cellKey = String(data.cellKey || '').trim();
-          if (!id || !customerId || !sheetId || !cellKey) continue;
-          list.push({
-            id,
-            ownerId: typeof data.ownerId === 'string' ? data.ownerId : scopeId,
-            type: data.type === 'sale_restore' ? 'sale_restore' : 'sale_out',
-            customerId,
-            customerName: String(data.customerName || '').slice(0, 120),
-            sheetId,
-            sheetName: String(data.sheetName || sheetId).slice(0, 80),
-            cellKey,
-            qtyBefore: Math.max(0, Math.trunc(Number(data.qtyBefore) || 0)),
-            qtyAfter: Math.max(0, Math.trunc(Number(data.qtyAfter) || 0)),
-            delta: Math.trunc(Number(data.delta) || 0),
-            reason: String(data.reason || '').slice(0, 240),
-            createdAtMs: typeof data.createdAtMs === 'number' ? data.createdAtMs : 0,
-          });
+      : query(collection(db, LENS_MOVEMENTS_COLLECTION), limit(50));
+    try {
+      const lastMs = (() => {
+        try {
+          const raw = window.localStorage.getItem(syncKey);
+          return raw ? Number(raw) : null;
+        } catch {
+          return null;
         }
-        list.sort((a, b) => b.createdAtMs - a.createdAtMs);
-        onMovements(list);
-      },
-      (err) => {
-        if (!useOwnedFilter && isFirestorePermissionDeniedError(err) && !stopped) {
-          unsubMovements();
-          attachMovementsListener(true);
-          return;
+      })();
+      let snap;
+      if (lastMs && Date.now() - lastMs < 24 * 60 * 60 * 1000) {
+        try {
+          const cached = await getDocsFromCache(movementsQ);
+          if (!cached.empty) snap = cached;
+        } catch {
+          // fallback to server read
         }
-        reportError(err);
       }
-    );
+      if (!snap) {
+        snap = await getDocs(movementsQ);
+        try {
+          window.localStorage.setItem(syncKey, String(Date.now()));
+        } catch {
+          // ignore storage errors
+        }
+      }
+      if (stopped) return;
+      const list: LensMovementRecord[] = [];
+      for (const d of snap.docs) {
+        const data = d.data() || {};
+        const id = String(data.id || d.id).trim();
+        const customerId = String(data.customerId || '').trim();
+        const sheetId = String(data.sheetId || '').trim();
+        const cellKey = String(data.cellKey || '').trim();
+        if (!id || !customerId || !sheetId || !cellKey) continue;
+        list.push({
+          id,
+          ownerId: typeof data.ownerId === 'string' ? data.ownerId : scopeId,
+          type: data.type === 'sale_restore' ? 'sale_restore' : 'sale_out',
+          customerId,
+          customerName: String(data.customerName || '').slice(0, 120),
+          sheetId,
+          sheetName: String(data.sheetName || sheetId).slice(0, 80),
+          cellKey,
+          qtyBefore: Math.max(0, Math.trunc(Number(data.qtyBefore) || 0)),
+          qtyAfter: Math.max(0, Math.trunc(Number(data.qtyAfter) || 0)),
+          delta: Math.trunc(Number(data.delta) || 0),
+          reason: String(data.reason || '').slice(0, 240),
+          createdAtMs: typeof data.createdAtMs === 'number' ? data.createdAtMs : 0,
+        });
+      }
+      list.sort((a, b) => b.createdAtMs - a.createdAtMs);
+      onMovements(list);
+    } catch (err) {
+      if (!useOwnedFilter && isFirestorePermissionDeniedError(err) && !stopped) {
+        void loadMovementsOnce(true);
+        return;
+      }
+      reportError(err);
+    }
   };
-  attachMovementsListener(false);
+  void loadMovementsOnce(false);
 
   const parseSnapshotDoc = (rawData: Record<string, unknown> | undefined) => {
     const data = rawData || {};

@@ -328,19 +328,19 @@ export async function fetchCloudInventorySnapshot(uid: string): Promise<CloudSna
     const [sheetsSnap, finishedSnap, salesSnap, barcodesSnap, summariesSnap, auditsSnap] =
       await Promise.all([
         getDocs(query(collection(db, 'inventories', uid, 'sheets'), where('ownerId', '==', uid), limit(MAX_SHEETS))),
-        getDocs(query(collection(db, 'inventories', uid, 'finished'), where('ownerId', '==', uid), limit(500))),
+        getDocs(query(collection(db, 'inventories', uid, 'finished'), where('ownerId', '==', uid), limit(250))),
         getDocs(
           query(
             collection(db, 'inventories', uid, 'sales'),
             where('ownerId', '==', uid),
             where('recordedAtMs', '>=', cutoff90d),
             orderBy('recordedAtMs', 'desc'),
-            limit(1000),
+            limit(250),
           ),
         ),
-        getDocs(query(collection(db, 'inventories', uid, 'barcodes'), where('ownerId', '==', uid), limit(1000))),
+        getDocs(query(collection(db, 'inventories', uid, 'barcodes'), where('ownerId', '==', uid), limit(500))),
         getDocs(
-          query(collection(db, 'inventories', uid, 'monthlySummaries'), where('ownerId', '==', uid), limit(120)),
+          query(collection(db, 'inventories', uid, 'monthlySummaries'), where('ownerId', '==', uid), limit(24)),
         ),
         getDocs(query(collection(db, 'inventories', uid, 'audits'), where('ownerId', '==', uid), limit(MAX_AUDIT_SESSIONS))),
       ]);
@@ -782,8 +782,7 @@ export async function subscribeToCloudInventory(
 
   const finishedPath = `inventories/${uid}/finished`;
   unsubFinished = onSnapshot(
-    query(collection(db, 'inventories', uid, 'finished'), where('ownerId', '==', uid), limit(500)),
-    { includeMetadataChanges: true },
+    query(collection(db, 'inventories', uid, 'finished'), where('ownerId', '==', uid), limit(250)),
     (snap) => {
       pendingFlags.finished = snap.metadata.hasPendingWrites;
       cacheFlags.finished = snap.metadata.fromCache;
@@ -823,9 +822,8 @@ export async function subscribeToCloudInventory(
       where('ownerId', '==', uid),
       where('recordedAtMs', '>=', cutoff90d),
       orderBy('recordedAtMs', 'desc'),
-      limit(1000),
+      limit(250),
     ),
-    { includeMetadataChanges: true },
     (snap) => {
       pendingFlags.sales = snap.metadata.hasPendingWrites;
       cacheFlags.sales = snap.metadata.fromCache;
@@ -849,8 +847,7 @@ export async function subscribeToCloudInventory(
 
   const barcodesPath = `inventories/${uid}/barcodes`;
   unsubBarcodes = onSnapshot(
-    query(collection(db, 'inventories', uid, 'barcodes'), where('ownerId', '==', uid), limit(1000)),
-    { includeMetadataChanges: true },
+    query(collection(db, 'inventories', uid, 'barcodes'), where('ownerId', '==', uid), limit(500)),
     (snap) => {
       pendingFlags.barcodes = snap.metadata.hasPendingWrites;
       cacheFlags.barcodes = snap.metadata.fromCache;
@@ -885,8 +882,7 @@ export async function subscribeToCloudInventory(
   );
 
   unsubSummaries = onSnapshot(
-    query(collection(db, 'inventories', uid, 'monthlySummaries'), where('ownerId', '==', uid), limit(120)),
-    { includeMetadataChanges: true },
+    query(collection(db, 'inventories', uid, 'monthlySummaries'), where('ownerId', '==', uid), limit(24)),
     (snap) => {
       pendingFlags.summaries = snap.metadata.hasPendingWrites;
       cacheFlags.summaries = snap.metadata.fromCache;
@@ -918,7 +914,6 @@ export async function subscribeToCloudInventory(
 
   unsubAudits = onSnapshot(
     query(collection(db, 'inventories', uid, 'audits'), where('ownerId', '==', uid), limit(MAX_AUDIT_SESSIONS)),
-    { includeMetadataChanges: true },
     (snap) => {
       pendingFlags.audits = snap.metadata.hasPendingWrites;
       cacheFlags.audits = snap.metadata.fromCache;

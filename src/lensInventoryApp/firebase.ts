@@ -35,6 +35,15 @@ export async function testConnection(): Promise<boolean> {
   if (isFirestoreQuotaCooldownActive()) {
     return false;
   }
+  try {
+    const rawLastSync = typeof window !== 'undefined' ? window.localStorage.getItem('mido_last_sync_at_v1') : null;
+    const lastSyncMs = rawLastSync ? Number(rawLastSync) : 0;
+    if (lastSyncMs > 0 && Date.now() - lastSyncMs < 30 * 60 * 1000) {
+      return true;
+    }
+  } catch {
+    // ignore storage errors
+  }
   let timerId: ReturnType<typeof setTimeout> | undefined;
   try {
     await Promise.race([

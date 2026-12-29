@@ -161,6 +161,7 @@ import {
 import {
   customerSyncRecordsMatch,
   deleteOwnedEntitySafely,
+  haveComparableJsonValues,
   InFlightUpsertEntry,
   isFirestorePermissionDeniedError,
   mergeSnapshotWithPendingAndInFlight,
@@ -174,6 +175,7 @@ import {
   resolvePublicTrackOwnership,
   shouldDropForeignMigrationOp,
   shouldFetchSecondaryFromServer,
+  shouldRunAutoConnectionCheck,
   shouldRunEmptyServerMigration,
   shouldSkipInFlightDuringFlush,
   shouldSkipSupersededCommit,
@@ -836,6 +838,8 @@ export function useOpticsStore() {
   });
 
   const knownServerCustomerIds = useRef<Set<string>>(new Set());
+  const knownServerTrackTokens = useRef<Set<string>>(new Set());
+  const knownCustomPinTrackTokens = useRef<Set<string>>(new Set());
   const knownServerProfileIds = useRef<Set<string>>(new Set());
   const knownServerFamilyIds = useRef<Set<string>>(new Set());
   const knownServerPriceIds = useRef<Set<string>>(new Set());
@@ -1122,36 +1126,45 @@ export function useOpticsStore() {
       let trackProbeUnknown = false;
       let trackExists = existsOnServer;
       let probedTrackData: Record<string, unknown> | undefined;
-      const trackProbe = await resolvePublicTrackOwnership({
-        fetchSnap: async () => {
-          const s = await getDoc(trackRef);
-          probedTrackData = s.exists() ? (s.data() as Record<string, unknown>) : undefined;
-          return s;
-        },
-        uid,
-        expectedRefField: 'customerId',
-        expectedRefId: id,
-        allowSharedShopOwner: true,
-      });
+      const trackAlreadyKnown = existsOnServer && knownServerTrackTokens.current.has(tok);
+      if (!trackAlreadyKnown) {
+        const trackProbe = await resolvePublicTrackOwnership({
+          fetchSnap: async () => {
+            const s = await getDoc(trackRef);
+            probedTrackData = s.exists() ? (s.data() as Record<string, unknown>) : undefined;
+            return s;
+          },
+          uid,
+          expectedRefField: 'customerId',
+          expectedRefId: id,
+          allowSharedShopOwner: true,
+        });
 
-      if (trackProbe === 'foreign') {
-        if (!existsOnServer) {
-          const freshTok = generateToken(16);
-          effectiveRecord = { ...effectiveRecord, tok: freshTok };
-          tok = sanitizeToken(freshTok);
-          trackRef = doc(db, 'track', tok);
-          trackExists = false;
-          probedTrackData = undefined;
-        } else {
-          // Existing customer is owned by uid, but its track token collides with another customer/owner.
+        if (trackProbe === 'foreign') {
+          if (!existsOnServer) {
+            const freshTok = generateToken(16);
+            effectiveRecord = { ...effectiveRecord, tok: freshTok };
+            tok = sanitizeToken(freshTok);
+            trackRef = doc(db, 'track', tok);
+            trackExists = false;
+            probedTrackData = undefined;
+          } else {
+            // Existing customer is owned by uid, but its track token collides with another customer/owner.
+            skipTrackInBatch = true;
+          }
+        } else if (trackProbe === 'unknown') {
+          // Probe failed transiently; write customer in batch first, then probe/write track explicitly after.
           skipTrackInBatch = true;
+          trackProbeUnknown = true;
+        } else {
+          trackExists = trackProbe === 'owned';
+          if (trackExists) {
+            knownServerTrackTokens.current.add(tok);
+            if (probedTrackData?.pinCustomSet === true && isValidPinHashFormat(probedTrackData?.pinHash)) {
+              knownCustomPinTrackTokens.current.add(tok);
+            }
+          }
         }
-      } else if (trackProbe === 'unknown') {
-        // Probe failed transiently; write customer in batch first, then probe/write track explicitly after.
-        skipTrackInBatch = true;
-        trackProbeUnknown = true;
-      } else {
-        trackExists = trackProbe === 'owned';
       }
 
       const initialPinValue = sanitizeTrackingPin(effectiveRecord.trackingPin);
@@ -1159,7 +1172,8 @@ export function useOpticsStore() {
         ? await hashPinSha256Salted(initialPinValue).catch(() => '')
         : '';
       const hasCustomerCustomPin = Boolean(
-        probedTrackData?.pinCustomSet === true && isValidPinHashFormat(probedTrackData?.pinHash)
+        knownCustomPinTrackTokens.current.has(tok) ||
+          (probedTrackData?.pinCustomSet === true && isValidPinHashFormat(probedTrackData?.pinHash))
       );
       const effectiveLinktreeUrl = sanitizeLinktreeUrl(settingsRef.current.linktreeUrl);
 
@@ -1502,6 +1516,9 @@ export function useOpticsStore() {
       try {
         await batch.commit();
         knownServerCustomerIds.current.add(id);
+        if (!skipTrackInBatch) {
+          knownServerTrackTokens.current.add(tok);
+        }
         if (trackProbeUnknown) {
           await ensureTrackDocSynced(id, tok, effectiveRecord);
         }
@@ -1522,6 +1539,7 @@ export function useOpticsStore() {
           if (!skipTrackInBatch || trackProbeUnknown) {
             await ensureTrackDocSynced(id, tok, effectiveRecord);
           }
+          knownServerTrackTokens.current.add(tok);
           return { ...effectiveRecord, ownerId: uid };
         } catch (standaloneErr) {
           primaryErr = standaloneErr;
@@ -2828,7 +2846,7 @@ export function useOpticsStore() {
     async (
       uid: string,
       cancelledRef?: { current: boolean },
-      options?: { force?: boolean }
+      options?: { force?: boolean; skipSettings?: boolean }
     ) => {
       if (
         quotaPausedRef.current ||
@@ -2889,9 +2907,9 @@ export function useOpticsStore() {
         }
       };
 
-      // Read settings first so a quota/429 failure short-circuits remaining reads immediately.
+      // Read settings first (unless live settings listener is already running) so a quota/429 failure short-circuits remaining reads immediately.
       let activeSettingsPath = 'settings/mido_shop_shared';
-      try {
+      if (!options?.skipSettings) try {
         let snap;
         let usedSharedSettings = false;
         let fallbackToOwnerDoc = false;
@@ -3390,6 +3408,8 @@ export function useOpticsStore() {
   useEffect(() => {
     if (!authReady || !listenerUserUid || !listenerEmailVerified) {
       knownServerCustomerIds.current.clear();
+      knownServerTrackTokens.current.clear();
+      knownCustomPinTrackTokens.current.clear();
       knownServerProfileIds.current.clear();
       knownServerFamilyIds.current.clear();
       knownServerPriceIds.current.clear();
@@ -3413,11 +3433,6 @@ export function useOpticsStore() {
     let unsubRepairs = () => {};
     let unsubWebOrders = () => {};
     let unsubSettings = () => {};
-    let unsubPrices = () => {};
-    let unsubWebProducts = () => {};
-    let unsubOrderFeedback = () => {};
-    let unsubProfiles = () => {};
-    let unsubFamilies = () => {};
     const stopAllListenersOnQuota = (err: unknown) => {
       if (isFirestoreQuotaError(err)) {
         try {
@@ -3425,11 +3440,6 @@ export function useOpticsStore() {
           unsubRepairs();
           unsubWebOrders();
           unsubSettings();
-          unsubPrices();
-          unsubWebProducts();
-          unsubOrderFeedback();
-          unsubProfiles();
-          unsubFamilies();
         } catch {
           // ignore cleanup errors
         }
@@ -3867,343 +3877,8 @@ export function useOpticsStore() {
     };
     attachSettingsListener('mido_shop_shared');
 
-    const attachPricesListener = (useOwnedFilter: boolean) => {
-      const pricesQ = useOwnedFilter
-        ? query(collection(db, 'prices'), where('ownerId', '==', uid), limit(300))
-        : query(collection(db, 'prices'), limit(300));
-      let isFirstPrices = true;
-      unsubPrices = onSnapshot(
-        pricesQ,
-        (snapshot) => {
-          if (!snapshot.metadata.fromCache) markSyncSuccess();
-          const serverPrices: PriceItem[] = [];
-          const nextKnownPrices = new Set<string>();
-          for (const docSnap of snapshot.docs) {
-            const normalized = normalizePriceItem(docSnap.data());
-            if (normalized) {
-              serverPrices.push(normalized);
-              nextKnownPrices.add(normalized.id);
-            }
-          }
-          knownServerPriceIds.current = nextKnownPrices;
-          if (
-            shouldRunEmptyServerMigration({
-              isFirstSnapshot: isFirstPrices,
-              serverCount: serverPrices.length,
-              fromCache: snapshot.metadata.fromCache,
-            })
-          ) {
-            const localOnlyPrices = readLocalPriceItems().filter(
-              (item) => !item.ownerId || item.ownerId === 'local' || item.ownerId === uid
-            );
-            if (localOnlyPrices.length > 0) {
-              isFirstPrices = false;
-              setPendingPriceOps((prev) => {
-                const existingIds = new Set(prev.map((p) => p.priceId));
-                const additions: PendingPriceSyncOp[] = localOnlyPrices
-                  .filter((item) => !existingIds.has(item.id))
-                  .map((item) => ({
-                    id: `migrate_price_${item.id}_${Date.now()}`,
-                    type: 'upsert',
-                    priceId: item.id,
-                    item: { ...item, ownerId: uid },
-                    queuedAt: Date.now(),
-                  }));
-                return additions.length ? [...prev, ...additions] : prev;
-              });
-              return;
-            }
-          }
-          if (!snapshot.metadata.fromCache) {
-            isFirstPrices = false;
-          }
-          const pending = readPendingPriceOps();
-          const pendingDeletes = new Set(pending.filter((op) => op.type === 'delete').map((op) => op.priceId));
-          const merged = new Map<string, PriceItem>();
-          for (const item of serverPrices) {
-            if (!pendingDeletes.has(item.id)) merged.set(item.id, item);
-          }
-          for (const op of pending) {
-            if (op.type === 'upsert' && op.item) merged.set(op.priceId, op.item);
-          }
-          setPriceItems(Array.from(merged.values()).sort((a, b) => b.updatedAtMs - a.updatedAtMs));
-        },
-        (err) => {
-          if (!useOwnedFilter && isFirestorePermissionDeniedError(err) && !cancelledRef.current) {
-            unsubPrices();
-            attachPricesListener(true);
-            return;
-          }
-          handleListenerFailure(err, OperationType.LIST, 'prices');
-          stopAllListenersOnQuota(err);
-        }
-      );
-    };
-    attachPricesListener(false);
-
-    const attachWebProductsListener = (useOwnedFilter: boolean) => {
-      const wpQ = useOwnedFilter
-        ? query(collection(db, 'webProducts'), where('ownerId', '==', uid), limit(250))
-        : query(collection(db, 'webProducts'), limit(250));
-      let isFirstWp = true;
-      unsubWebProducts = onSnapshot(
-        wpQ,
-        (snapshot) => {
-          if (!snapshot.metadata.fromCache) markSyncSuccess();
-          const serverProducts: WebProduct[] = [];
-          const nextKnownProducts = new Set<string>();
-          for (const docSnap of snapshot.docs) {
-            const normalized = normalizeWebProduct(docSnap.data());
-            if (normalized) {
-              serverProducts.push(normalized);
-              nextKnownProducts.add(normalized.id);
-            }
-          }
-          knownServerWebProductIds.current = nextKnownProducts;
-          if (
-            shouldRunEmptyServerMigration({
-              isFirstSnapshot: isFirstWp,
-              serverCount: serverProducts.length,
-              fromCache: snapshot.metadata.fromCache,
-            })
-          ) {
-            const localOnlyProducts = readLocalWebProducts().filter(
-              (item) => !item.ownerId || item.ownerId === 'local' || item.ownerId === uid
-            );
-            if (localOnlyProducts.length > 0) {
-              isFirstWp = false;
-              setPendingWebProductOps((prev) => {
-                const existingIds = new Set(prev.map((p) => p.productId));
-                const additions: PendingWebProductSyncOp[] = localOnlyProducts
-                  .filter((item) => !existingIds.has(item.id))
-                  .map((item) => ({
-                    id: `migrate_wp_${item.id}_${Date.now()}`,
-                    type: 'upsert',
-                    productId: item.id,
-                    product: { ...item, ownerId: uid },
-                    queuedAt: Date.now(),
-                  }));
-                return additions.length ? [...prev, ...additions] : prev;
-              });
-              return;
-            }
-          }
-          if (!snapshot.metadata.fromCache) {
-            isFirstWp = false;
-          }
-          const pending = readPendingWebProductOps();
-          const pendingDeletes = new Set(pending.filter((op) => op.type === 'delete').map((op) => op.productId));
-          const merged = new Map<string, WebProduct>();
-          for (const item of serverProducts) {
-            if (!pendingDeletes.has(item.id)) merged.set(item.id, item);
-          }
-          for (const op of pending) {
-            if (op.type === 'upsert' && op.product) merged.set(op.productId, op.product);
-          }
-          setWebProducts(Array.from(merged.values()).sort((a, b) => b.updatedAtMs - a.updatedAtMs));
-        },
-        (err) => {
-          if (!useOwnedFilter && isFirestorePermissionDeniedError(err) && !cancelledRef.current) {
-            unsubWebProducts();
-            attachWebProductsListener(true);
-            return;
-          }
-          handleListenerFailure(err, OperationType.LIST, 'webProducts');
-          stopAllListenersOnQuota(err);
-        }
-      );
-    };
-    attachWebProductsListener(false);
-
-    const attachOrderFeedbackListener = (useOwnedFilter: boolean) => {
-      const fbQ = useOwnedFilter
-        ? query(collection(db, 'orderFeedback'), where('ownerId', '==', uid), limit(300))
-        : query(collection(db, 'orderFeedback'), limit(300));
-      unsubOrderFeedback = onSnapshot(
-        fbQ,
-        (snapshot) => {
-          const serverFeedbacks: OrderFeedbackRecord[] = [];
-          for (const docSnap of snapshot.docs) {
-            const normalized = normalizeOrderFeedbackRecord(docSnap.data());
-            if (normalized) serverFeedbacks.push(normalized);
-          }
-          const fromServer = !snapshot.metadata.fromCache;
-          setOrderFeedbacks((prev) => {
-            const merged = new Map<string, OrderFeedbackRecord>();
-            for (const localItem of prev) {
-              if (!fromServer || !localItem.ownerId) {
-                merged.set(localItem.tok, localItem);
-              }
-            }
-            for (const srv of serverFeedbacks) merged.set(srv.tok, srv);
-            return Array.from(merged.values()).sort((a, b) => b.submittedAtMs - a.submittedAtMs);
-          });
-        },
-        (err) => {
-          if (!useOwnedFilter && isFirestorePermissionDeniedError(err) && !cancelledRef.current) {
-            unsubOrderFeedback();
-            attachOrderFeedbackListener(true);
-            return;
-          }
-          appendSyncErrorLog({
-            source: 'listener',
-            operationType: OperationType.LIST,
-            path: 'orderFeedback',
-            error: err,
-          });
-          stopAllListenersOnQuota(err);
-        }
-      );
-    };
-    attachOrderFeedbackListener(false);
-
-    const attachProfilesListener = (useOwnedFilter: boolean) => {
-      const profQ = useOwnedFilter
-        ? query(collection(db, 'customerProfiles'), where('ownerId', '==', uid), limit(500))
-        : query(collection(db, 'customerProfiles'), limit(500));
-      let isFirstProfiles = true;
-      unsubProfiles = onSnapshot(
-        profQ,
-        (snapshot) => {
-          if (!snapshot.metadata.fromCache) markSyncSuccess();
-          const serverProfiles: CustomerProfile[] = [];
-          const nextKnown = new Set<string>();
-          for (const docSnap of snapshot.docs) {
-            const normalized = normalizeCustomerProfile(docSnap.data());
-            if (normalized) {
-              serverProfiles.push(normalized);
-              nextKnown.add(normalized.id);
-            }
-          }
-          knownServerProfileIds.current = nextKnown;
-          if (
-            shouldRunEmptyServerMigration({
-              isFirstSnapshot: isFirstProfiles,
-              serverCount: serverProfiles.length,
-              fromCache: snapshot.metadata.fromCache,
-            })
-          ) {
-            const localOnlyProfiles = readLocalCustomerProfiles().filter(
-              (p) => !p.ownerId || p.ownerId === 'local' || p.ownerId === uid
-            );
-            if (localOnlyProfiles.length > 0) {
-              isFirstProfiles = false;
-              setPendingProfileOps((prev) => {
-                const existingIds = new Set(prev.map((p) => p.profileId));
-                const additions: PendingCustomerProfileSyncOp[] = localOnlyProfiles
-                  .filter((p) => !existingIds.has(p.id))
-                  .map((p) => ({
-                    id: `migrate_cp_${p.id}_${Date.now()}`,
-                    type: 'upsert',
-                    profileId: p.id,
-                    profile: { ...p, ownerId: uid },
-                    queuedAt: Date.now(),
-                  }));
-                return additions.length ? [...prev, ...additions] : prev;
-              });
-              return;
-            }
-          }
-          if (!snapshot.metadata.fromCache) {
-            isFirstProfiles = false;
-          }
-          const pending = readPendingCustomerProfileOps();
-          const pendingDeletes = new Set(pending.filter((op) => op.type === 'delete').map((op) => op.profileId));
-          const merged = new Map<string, CustomerProfile>();
-          for (const item of serverProfiles) {
-            if (!pendingDeletes.has(item.id)) merged.set(item.id, item);
-          }
-          for (const op of pending) {
-            if (op.type === 'upsert' && op.profile) merged.set(op.profileId, op.profile);
-          }
-          setPersistedProfiles(Array.from(merged.values()).sort((a, b) => b.updatedAtMs - a.updatedAtMs));
-        },
-        (err) => {
-          if (!useOwnedFilter && isFirestorePermissionDeniedError(err) && !cancelledRef.current) {
-            unsubProfiles();
-            attachProfilesListener(true);
-            return;
-          }
-          handleListenerFailure(err, OperationType.LIST, 'customerProfiles');
-          stopAllListenersOnQuota(err);
-        }
-      );
-    };
-    attachProfilesListener(false);
-
-    const attachFamiliesListener = (useOwnedFilter: boolean) => {
-      const famQ = useOwnedFilter
-        ? query(collection(db, 'families'), where('ownerId', '==', uid), limit(300))
-        : query(collection(db, 'families'), limit(300));
-      let isFirstFamilies = true;
-      unsubFamilies = onSnapshot(
-        famQ,
-        (snapshot) => {
-          if (!snapshot.metadata.fromCache) markSyncSuccess();
-          const serverFamilies: FamilyGroup[] = [];
-          const nextKnown = new Set<string>();
-          for (const docSnap of snapshot.docs) {
-            const normalized = normalizeFamilyGroup(docSnap.data());
-            if (normalized) {
-              serverFamilies.push(normalized);
-              nextKnown.add(normalized.id);
-            }
-          }
-          knownServerFamilyIds.current = nextKnown;
-          if (
-            shouldRunEmptyServerMigration({
-              isFirstSnapshot: isFirstFamilies,
-              serverCount: serverFamilies.length,
-              fromCache: snapshot.metadata.fromCache,
-            })
-          ) {
-            const localOnlyFamilies = readLocalFamilies().filter(
-              (f) => !f.ownerId || f.ownerId === 'local' || f.ownerId === uid
-            );
-            if (localOnlyFamilies.length > 0) {
-              isFirstFamilies = false;
-              setPendingFamilyOps((prev) => {
-                const existingIds = new Set(prev.map((p) => p.familyId));
-                const additions: PendingFamilySyncOp[] = localOnlyFamilies
-                  .filter((f) => !existingIds.has(f.id))
-                  .map((f) => ({
-                    id: `migrate_fam_${f.id}_${Date.now()}`,
-                    type: 'upsert',
-                    familyId: f.id,
-                    family: { ...f, ownerId: uid },
-                    queuedAt: Date.now(),
-                  }));
-                return additions.length ? [...prev, ...additions] : prev;
-              });
-              return;
-            }
-          }
-          if (!snapshot.metadata.fromCache) {
-            isFirstFamilies = false;
-          }
-          const pending = readPendingFamilyOps();
-          const pendingDeletes = new Set(pending.filter((op) => op.type === 'delete').map((op) => op.familyId));
-          const merged = new Map<string, FamilyGroup>();
-          for (const item of serverFamilies) {
-            if (!pendingDeletes.has(item.id)) merged.set(item.id, item);
-          }
-          for (const op of pending) {
-            if (op.type === 'upsert' && op.family) merged.set(op.familyId, op.family);
-          }
-          setFamilies(Array.from(merged.values()).sort((a, b) => b.updatedAtMs - a.updatedAtMs));
-        },
-        (err) => {
-          if (!useOwnedFilter && isFirestorePermissionDeniedError(err) && !cancelledRef.current) {
-            unsubFamilies();
-            attachFamiliesListener(true);
-            return;
-          }
-          handleListenerFailure(err, OperationType.LIST, 'families');
-          stopAllListenersOnQuota(err);
-        }
-      );
-    };
-    attachFamiliesListener(false);
+    // Load low-churn collections cache-first (24h TTL) instead of holding 5 extra always-on listeners.
+    void loadSecondaryCollections(uid, cancelledRef, { skipSettings: true });
 
     return () => {
       cancelledRef.current = true;
@@ -4211,11 +3886,6 @@ export function useOpticsStore() {
       unsubRepairs();
       unsubWebOrders();
       unsubSettings();
-      unsubPrices();
-      unsubWebProducts();
-      unsubOrderFeedback();
-      unsubProfiles();
-      unsubFamilies();
     };
   }, [
     authReady,
@@ -4224,6 +3894,7 @@ export function useOpticsStore() {
     listenerReconnectTick,
     appendSyncErrorLog,
     handleListenerFailure,
+    loadSecondaryCollections,
     markSyncSuccess,
     applyCustomersUpdate,
     applyPendingOpsUpdate,
@@ -5533,6 +5204,9 @@ export function useOpticsStore() {
             ? patch.qrQuickDeliverEnabled
             : settings.qrQuickDeliverEnabled ?? true,
       };
+      if (haveComparableJsonValues(settingsRef.current, next)) {
+        return;
+      }
       settingsRef.current = next;
       setSettings(next);
 
@@ -6918,6 +6592,16 @@ export function useOpticsStore() {
         setConnectionCheck(offlineState);
         return offlineState;
       }
+      if (!shouldRunAutoConnectionCheck(readLastSyncAt(), options)) {
+        const recentState: FirestoreConnectionCheck = {
+          status: 'connected',
+          checkedAt: readLastSyncAt() ?? Date.now(),
+          latencyMs: 0,
+          message: 'تمت المزامنة مؤخراً — تم تخطي فحص الخادم لتوفير حصة القراءات.',
+        };
+        setConnectionCheck(recentState);
+        return recentState;
+      }
       setConnectionCheck((prev) => ({ ...prev, status: 'checking' }));
       const res = await testConnection(options);
       const next: FirestoreConnectionCheck = {
@@ -6960,9 +6644,12 @@ export function useOpticsStore() {
     unavailableWarnedRef.current = false;
     const res = await checkCloudConnection({ force: true });
     if (res.status === 'connected' || (res.status !== 'error' && user && user.emailVerified)) {
+      if (user && user.emailVerified) {
+        await loadSecondaryCollections(user.uid, undefined, { force: true, skipSettings: true });
+      }
       await flushPendingOps({ force: true });
     }
-  }, [checkCloudConnection, flushPendingOps, user]);
+  }, [checkCloudConnection, flushPendingOps, loadSecondaryCollections, user]);
 
   const clearSyncErrorLogs = useCallback(() => {
     setSyncErrorLogs([]);

@@ -465,7 +465,8 @@ export function prepareImportedCustomerForOwner(
   };
 }
 
-export const SECONDARY_SYNC_TTL_MS = 6 * 60 * 60 * 1000;
+export const SECONDARY_SYNC_TTL_MS = 24 * 60 * 60 * 1000;
+export const AUTO_CONNECTION_CHECK_INTERVAL_MS = 30 * 60 * 1000;
 
 export function shouldFetchSecondaryFromServer(
   lastSyncMs: number | null | undefined,
@@ -604,4 +605,47 @@ export function toNonNegativeInt(value: unknown): number {
   if (!Number.isFinite(num) || num <= 0) return 0;
   return Math.floor(num);
 }
+
+/**
+ * Skips automatic startup/online `getDocFromServer(test/connection)` probes when
+ * a verified Firestore sync already occurred recently.
+ */
+export function shouldRunAutoConnectionCheck(
+  lastSyncAtMs: number | null | undefined,
+  options?: { force?: boolean; nowMs?: number; minIntervalMs?: number }
+): boolean {
+  if (options?.force) return true;
+  if (typeof lastSyncAtMs !== 'number' || !Number.isFinite(lastSyncAtMs) || lastSyncAtMs <= 0) {
+    return true;
+  }
+  const nowMs = options?.nowMs ?? Date.now();
+  const minIntervalMs = options?.minIntervalMs ?? AUTO_CONNECTION_CHECK_INTERVAL_MS;
+  return nowMs - lastSyncAtMs >= minIntervalMs;
+}
+
+/**
+ * Deeply compares JSON-compatible payloads (such as shop settings or tracking docs)
+ * to eliminate redundant no-op Firestore writes.
+ */
+export function haveComparableJsonValues(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (a == null || b == null || typeof a !== 'object' || typeof b !== 'object') {
+    return false;
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+      if (!haveComparableJsonValues(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  const aRec = a as Record<string, unknown>;
+  const bRec = b as Record<string, unknown>;
+  const keys = Array.from(new Set([...Object.keys(aRec), ...Object.keys(bRec)]));
+  for (const k of keys) {
+    if (!haveComparableJsonValues(aRec[k], bRec[k])) return false;
+  }
+  return true;
+}
+
 
