@@ -489,6 +489,14 @@
           "type": "boolean",
           "description": "Enable live phone validation & duplicate detection warnings."
         },
+        "quickSearchEnabled": {
+          "type": "boolean",
+          "description": "Enable global quick search shortcut and launcher."
+        },
+        "qrQuickDeliverEnabled": {
+          "type": "boolean",
+          "description": "Enable QR quick delivery shortcut."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

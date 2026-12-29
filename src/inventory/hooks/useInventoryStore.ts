@@ -17,6 +17,7 @@ import {
 import {
   auth,
   db,
+  FIRESTORE_QUOTA_CLEARED_EVENT,
   handleFirestoreError,
   isFirestoreQuotaCooldownActive,
   isFirestoreQuotaError,
@@ -317,15 +318,30 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
     return () => unsub();
   }, []);
 
-  // Online/offline detection
+  const [listenerReconnectTick, setListenerReconnectTick] = useState(0);
+
+  // Online/offline detection & quota-recovery listener wake-up
   useEffect(() => {
-    const onOnline = () => setIsOnline(true);
+    const onOnline = () => {
+      setIsOnline(true);
+      if (quotaPausedRef.current) {
+        quotaPausedRef.current = false;
+        setListenerReconnectTick((t) => t + 1);
+      }
+    };
     const onOffline = () => setIsOnline(false);
+    const onQuotaCleared = () => {
+      quotaPausedRef.current = false;
+      setSyncError(null);
+      setListenerReconnectTick((t) => t + 1);
+    };
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
+    window.addEventListener(FIRESTORE_QUOTA_CLEARED_EVENT, onQuotaCleared);
     return () => {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
+      window.removeEventListener(FIRESTORE_QUOTA_CLEARED_EVENT, onQuotaCleared);
     };
   }, []);
 
@@ -731,7 +747,7 @@ export function useInventoryStore(source: InvSource, options?: UseInventoryStore
       cleanupListeners();
       activeCloudUnsubsRef.current = [];
     };
-  }, [commitLocalState, isCloudActive, userUid]);
+  }, [commitLocalState, isCloudActive, userUid, listenerReconnectTick]);
 
   // Targeted missing-image fetch: bypasses the 80-doc bootstrap cap and 6-hour secondary cache TTL
   // for any model or variant imageId that isn't currently loaded in memory (e.g. >80 total images,

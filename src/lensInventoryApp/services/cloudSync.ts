@@ -276,11 +276,11 @@ export async function bootstrapInventoryToCloud(uid: string, localData: Inventor
           chunkBatch.set(doc(db, 'inventories', uid, 'monthlySummaries', sum.yearMonth), {
             ownerId: uid,
             yearMonth: sum.yearMonth,
-            totalSoldUnits: sum.totalSoldUnits,
-            returnUnits: sum.returnUnits ?? 0,
-            distinctSoldCount: sum.distinctSoldCount,
+            totalSoldUnits: Math.max(0, Math.floor(Number(sum.totalSoldUnits) || 0)),
+            returnUnits: Math.max(0, Math.floor(Number(sum.returnUnits) || 0)),
+            distinctSoldCount: Math.max(0, Math.floor(Number(sum.distinctSoldCount) || 0)),
             bySheet: sum.bySheet,
-            updatedAtMs: sum.updatedAtMs || Date.now(),
+            updatedAtMs: Math.max(0, Math.floor(Number(sum.updatedAtMs) || Date.now())),
             updatedAt: serverTimestamp(),
           });
         } else {
@@ -1456,11 +1456,11 @@ export async function pushLocalInventoryToCloud(
         b.set(doc(db, 'inventories', uid, 'monthlySummaries', sum.yearMonth), {
           ownerId: uid,
           yearMonth: sum.yearMonth,
-          totalSoldUnits: sum.totalSoldUnits,
-          returnUnits: sum.returnUnits ?? 0,
-          distinctSoldCount: sum.distinctSoldCount,
+          totalSoldUnits: Math.max(0, Math.floor(Number(sum.totalSoldUnits) || 0)),
+          returnUnits: Math.max(0, Math.floor(Number(sum.returnUnits) || 0)),
+          distinctSoldCount: Math.max(0, Math.floor(Number(sum.distinctSoldCount) || 0)),
           bySheet: sum.bySheet,
-          updatedAtMs: sum.updatedAtMs || Date.now(),
+          updatedAtMs: Math.max(0, Math.floor(Number(sum.updatedAtMs) || Date.now())),
           updatedAt: serverTimestamp(),
         });
       });
@@ -1642,11 +1642,11 @@ export async function replaceCloudWithBackupToCloud(
           writeBatchOps.set(doc(db, 'inventories', uid, 'monthlySummaries', sum.yearMonth), {
             ownerId: uid,
             yearMonth: sum.yearMonth,
-            totalSoldUnits: sum.totalSoldUnits,
-            returnUnits: sum.returnUnits ?? 0,
-            distinctSoldCount: sum.distinctSoldCount,
+            totalSoldUnits: Math.max(0, Math.floor(Number(sum.totalSoldUnits) || 0)),
+            returnUnits: Math.max(0, Math.floor(Number(sum.returnUnits) || 0)),
+            distinctSoldCount: Math.max(0, Math.floor(Number(sum.distinctSoldCount) || 0)),
             bySheet: sum.bySheet,
-            updatedAtMs: sum.updatedAtMs || Date.now(),
+            updatedAtMs: Math.max(0, Math.floor(Number(sum.updatedAtMs) || Date.now())),
             updatedAt: serverTimestamp(),
           });
         } else {
@@ -1809,11 +1809,11 @@ export async function syncClearSales(
         sumBatch.set(doc(db, 'inventories', uid, 'monthlySummaries', sum.yearMonth), {
           ownerId: uid,
           yearMonth: sum.yearMonth,
-          totalSoldUnits: sum.totalSoldUnits,
-          returnUnits: sum.returnUnits ?? 0,
-          distinctSoldCount: sum.distinctSoldCount,
+          totalSoldUnits: Math.max(0, Math.floor(Number(sum.totalSoldUnits) || 0)),
+          returnUnits: Math.max(0, Math.floor(Number(sum.returnUnits) || 0)),
+          distinctSoldCount: Math.max(0, Math.floor(Number(sum.distinctSoldCount) || 0)),
           bySheet: sum.bySheet,
-          updatedAtMs: sum.updatedAtMs || Date.now(),
+          updatedAtMs: Math.max(0, Math.floor(Number(sum.updatedAtMs) || Date.now())),
           updatedAt: serverTimestamp(),
         });
       }

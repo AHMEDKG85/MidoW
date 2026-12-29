@@ -22,6 +22,7 @@ import {
   authenticatedOperationsFetch,
   clearFirestoreQuotaExceeded,
   db,
+  FIRESTORE_QUOTA_CLEARED_EVENT,
   handleFirestoreError,
   handleFirestoreWriteError,
   isFirestoreQuotaCooldownActive,
@@ -173,6 +174,8 @@ import {
   resolvePublicTrackOwnership,
   shouldDropForeignMigrationOp,
   shouldFetchSecondaryFromServer,
+  shouldRunEmptyServerMigration,
+  shouldSkipInFlightDuringFlush,
   shouldSkipSupersededCommit,
 } from '../utils/firestoreWriteGuard';
 import { useOnlineStatus } from './useOnlineStatus';
@@ -854,7 +857,13 @@ export function useOpticsStore() {
   const pendingOpsRef = useRef<PendingSyncOp[]>(pendingOps);
   const repairsRef = useRef<RepairRecord[]>(repairs);
   const pendingRepairOpsRef = useRef<PendingRepairSyncOp[]>(pendingRepairOps);
+  const pendingProfileOpsRef = useRef<PendingCustomerProfileSyncOp[]>(pendingProfileOps);
+  const pendingFamilyOpsRef = useRef<PendingFamilySyncOp[]>(pendingFamilyOps);
+  const pendingPriceOpsRef = useRef<PendingPriceSyncOp[]>(pendingPriceOps);
+  const pendingWebProductOpsRef = useRef<PendingWebProductSyncOp[]>(pendingWebProductOps);
+  const pendingWebOrderOpsRef = useRef<PendingWebOrderSyncOp[]>(pendingWebOrderOps);
   const settingsRef = useRef<ShopSettings>(settings);
+  const [listenerReconnectTick, setListenerReconnectTick] = useState(0);
 
   const inFlightCustomerUpsertsRef = useRef<Map<string, InFlightUpsertEntry<CustomerRecord>>>(
     new Map()
@@ -872,7 +881,25 @@ export function useOpticsStore() {
   pendingOpsRef.current = pendingOps;
   repairsRef.current = repairs;
   pendingRepairOpsRef.current = pendingRepairOps;
+  pendingProfileOpsRef.current = pendingProfileOps;
+  pendingFamilyOpsRef.current = pendingFamilyOps;
+  pendingPriceOpsRef.current = pendingPriceOps;
+  pendingWebProductOpsRef.current = pendingWebProductOps;
+  pendingWebOrderOpsRef.current = pendingWebOrderOps;
   settingsRef.current = settings;
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onQuotaCleared = () => {
+      quotaPausedRef.current = false;
+      permissionPausedRef.current = false;
+      quotaWarnedRef.current = false;
+      unavailableWarnedRef.current = false;
+      setListenerReconnectTick((t) => t + 1);
+    };
+    window.addEventListener(FIRESTORE_QUOTA_CLEARED_EVENT, onQuotaCleared);
+    return () => window.removeEventListener(FIRESTORE_QUOTA_CLEARED_EVENT, onQuotaCleared);
+  }, []);
 
   const applyCustomersUpdate = useCallback(
     (updater: CustomerRecord[] | ((prev: CustomerRecord[]) => CustomerRecord[])) => {
@@ -2273,13 +2300,13 @@ export function useOpticsStore() {
       recentFailedCustomerRetryAtRef.current.clear();
     }
     if (
-      pendingOps.length === 0 &&
-      pendingProfileOps.length === 0 &&
-      pendingFamilyOps.length === 0 &&
-      pendingPriceOps.length === 0 &&
-      pendingRepairOps.length === 0 &&
-      pendingWebProductOps.length === 0 &&
-      pendingWebOrderOps.length === 0
+      pendingOpsRef.current.length === 0 &&
+      pendingProfileOpsRef.current.length === 0 &&
+      pendingFamilyOpsRef.current.length === 0 &&
+      pendingPriceOpsRef.current.length === 0 &&
+      pendingRepairOpsRef.current.length === 0 &&
+      pendingWebProductOpsRef.current.length === 0 &&
+      pendingWebOrderOpsRef.current.length === 0
     ) {
       return;
     }
@@ -2373,7 +2400,12 @@ export function useOpticsStore() {
       const rekeyedCustomers = new Map<string, CustomerRecord>();
       for (const op of opsToRun) {
         if (haltFlush) break;
-        if (inFlightCustomerUpsertsRef.current.has(op.customerId)) {
+        if (
+          shouldSkipInFlightDuringFlush(inFlightCustomerUpsertsRef.current.get(op.customerId), {
+            force: options?.force,
+            nowMs,
+          })
+        ) {
           continue;
         }
         const lastFailedAt = recentFailedCustomerRetryAtRef.current.get(op.customerId);
@@ -2445,7 +2477,7 @@ export function useOpticsStore() {
         applyPendingOpsUpdate((prev) => prev.filter((op) => !doneCustomerIds.has(op.id)));
       }
 
-      const profileOpsToRun = haltFlush ? [] : [...pendingProfileOps];
+      const profileOpsToRun = haltFlush ? [] : [...pendingProfileOpsRef.current];
       const doneProfileIds = new Set<string>();
       for (const op of profileOpsToRun) {
         if (haltFlush) break;
@@ -2477,7 +2509,7 @@ export function useOpticsStore() {
         setPendingProfileOps((prev) => prev.filter((op) => !doneProfileIds.has(op.id)));
       }
 
-      const familyOpsToRun = haltFlush ? [] : [...pendingFamilyOps];
+      const familyOpsToRun = haltFlush ? [] : [...pendingFamilyOpsRef.current];
       const doneFamilyIds = new Set<string>();
       for (const op of familyOpsToRun) {
         if (haltFlush) break;
@@ -2509,7 +2541,7 @@ export function useOpticsStore() {
         setPendingFamilyOps((prev) => prev.filter((op) => !doneFamilyIds.has(op.id)));
       }
 
-      const priceOpsToRun = haltFlush ? [] : [...pendingPriceOps];
+      const priceOpsToRun = haltFlush ? [] : [...pendingPriceOpsRef.current];
       const donePriceOpIds = new Set<string>();
       for (const op of priceOpsToRun) {
         if (haltFlush) break;
@@ -2546,7 +2578,12 @@ export function useOpticsStore() {
       const rekeyedRepairs = new Map<string, RepairRecord>();
       for (const op of repairOpsToRun) {
         if (haltFlush) break;
-        if (inFlightRepairUpsertsRef.current.has(op.repairId)) {
+        if (
+          shouldSkipInFlightDuringFlush(inFlightRepairUpsertsRef.current.get(op.repairId), {
+            force: options?.force,
+            nowMs,
+          })
+        ) {
           continue;
         }
         if (shouldDropForeignMigrationOp(op.id, op.record?.ownerId, user.uid)) {
@@ -2614,7 +2651,7 @@ export function useOpticsStore() {
         );
       }
 
-      const webProductOpsToRun = haltFlush ? [] : [...pendingWebProductOps];
+      const webProductOpsToRun = haltFlush ? [] : [...pendingWebProductOpsRef.current];
       const doneWebProductOpIds = new Set<string>();
       for (const op of webProductOpsToRun) {
         if (haltFlush) break;
@@ -2648,7 +2685,7 @@ export function useOpticsStore() {
         );
       }
 
-      const webOrderOpsToRun = haltFlush ? [] : [...pendingWebOrderOps];
+      const webOrderOpsToRun = haltFlush ? [] : [...pendingWebOrderOpsRef.current];
       const doneWebOrderOpIds = new Set<string>();
       for (const op of webOrderOpsToRun) {
         if (haltFlush) break;
@@ -2962,6 +2999,14 @@ export function useOpticsStore() {
               typeof d.phoneValidationEnabled === 'boolean'
                 ? d.phoneValidationEnabled
                 : currentLocal.phoneValidationEnabled ?? true,
+            quickSearchEnabled:
+              typeof d.quickSearchEnabled === 'boolean'
+                ? d.quickSearchEnabled
+                : currentLocal.quickSearchEnabled ?? true,
+            qrQuickDeliverEnabled:
+              typeof d.qrQuickDeliverEnabled === 'boolean'
+                ? d.qrQuickDeliverEnabled
+                : currentLocal.qrQuickDeliverEnabled ?? true,
           });
         }
       } catch (err) {
@@ -2993,7 +3038,13 @@ export function useOpticsStore() {
           }
           knownServerPriceIds.current = nextKnownPrices;
 
-          if (serverPrices.length === 0) {
+          if (
+            shouldRunEmptyServerMigration({
+              isFirstSnapshot: true,
+              serverCount: serverPrices.length,
+              fromCache: snapshot.metadata.fromCache,
+            })
+          ) {
             const localOnlyPrices = readLocalPriceItems().filter(
               (item) => !item.ownerId || item.ownerId === 'local' || item.ownerId === uid
             );
@@ -3066,7 +3117,13 @@ export function useOpticsStore() {
           }
           knownServerWebProductIds.current = nextKnownProducts;
 
-          if (serverProducts.length === 0) {
+          if (
+            shouldRunEmptyServerMigration({
+              isFirstSnapshot: true,
+              serverCount: serverProducts.length,
+              fromCache: snapshot.metadata.fromCache,
+            })
+          ) {
             const localOnlyProducts = readLocalWebProducts().filter(
               (item) => !item.ownerId || item.ownerId === 'local' || item.ownerId === uid
             );
@@ -3175,7 +3232,13 @@ export function useOpticsStore() {
           }
           knownServerProfileIds.current = nextKnownProfiles;
 
-          if (serverProfiles.length === 0) {
+          if (
+            shouldRunEmptyServerMigration({
+              isFirstSnapshot: true,
+              serverCount: serverProfiles.length,
+              fromCache: snapshot.metadata.fromCache,
+            })
+          ) {
             const localOnlyProfiles = readLocalCustomerProfiles().filter(
               (p) => !p.ownerId || p.ownerId === 'local' || p.ownerId === uid
             );
@@ -3248,7 +3311,13 @@ export function useOpticsStore() {
           }
           knownServerFamilyIds.current = nextKnownFamilies;
 
-          if (serverFamilies.length === 0) {
+          if (
+            shouldRunEmptyServerMigration({
+              isFirstSnapshot: true,
+              serverCount: serverFamilies.length,
+              fromCache: snapshot.metadata.fromCache,
+            })
+          ) {
             const localOnlyFamilies = readLocalFamilies().filter(
               (f) => !f.ownerId || f.ownerId === 'local' || f.ownerId === uid
             );
@@ -3395,8 +3464,14 @@ export function useOpticsStore() {
 
           knownServerCustomerIds.current = nextKnown;
 
-          // If cloud is empty on first sign-in and device has local records, queue them for upload!
-          if (isFirstSnapshot && serverList.length === 0) {
+          // If cloud is genuinely empty on first server-confirmed snapshot and device has local records, queue them for upload!
+          if (
+            shouldRunEmptyServerMigration({
+              isFirstSnapshot,
+              serverCount: serverList.length,
+              fromCache: snapshot.metadata.fromCache,
+            })
+          ) {
             const localOnly = readLocalCustomers().filter(
               (c) => !c.ownerId || c.ownerId === 'local' || c.ownerId === uid
             );
@@ -3419,7 +3494,9 @@ export function useOpticsStore() {
               return;
             }
           }
-          isFirstSnapshot = false;
+          if (!snapshot.metadata.fromCache) {
+            isFirstSnapshot = false;
+          }
 
           releaseConfirmedInFlightEntries({
             inFlightUpserts: inFlightCustomerUpsertsRef.current,
@@ -3497,7 +3574,13 @@ export function useOpticsStore() {
 
           knownServerRepairIds.current = nextKnownRepairs;
 
-          if (isFirstRepairSnapshot && serverRepairs.length === 0) {
+          if (
+            shouldRunEmptyServerMigration({
+              isFirstSnapshot: isFirstRepairSnapshot,
+              serverCount: serverRepairs.length,
+              fromCache: snapshot.metadata.fromCache,
+            })
+          ) {
             const localOnlyRepairs = readLocalRepairs().filter(
               (r) => !r.ownerId || r.ownerId === 'local' || r.ownerId === uid
             );
@@ -3520,7 +3603,9 @@ export function useOpticsStore() {
               return;
             }
           }
-          isFirstRepairSnapshot = false;
+          if (!snapshot.metadata.fromCache) {
+            isFirstRepairSnapshot = false;
+          }
 
           releaseConfirmedInFlightEntries({
             inFlightUpserts: inFlightRepairUpsertsRef.current,
@@ -3595,7 +3680,13 @@ export function useOpticsStore() {
 
           knownServerWebOrderIds.current = nextKnownOrders;
 
-          if (isFirstWebOrderSnapshot && serverOrders.length === 0) {
+          if (
+            shouldRunEmptyServerMigration({
+              isFirstSnapshot: isFirstWebOrderSnapshot,
+              serverCount: serverOrders.length,
+              fromCache: snapshot.metadata.fromCache,
+            })
+          ) {
             const localOnlyOrders = readLocalWebOrders().filter(
               (item) => !item.ownerId || item.ownerId === 'local' || item.ownerId === uid
             );
@@ -3617,7 +3708,9 @@ export function useOpticsStore() {
               return;
             }
           }
-          isFirstWebOrderSnapshot = false;
+          if (!snapshot.metadata.fromCache) {
+            isFirstWebOrderSnapshot = false;
+          }
 
           const currentPendingOrders = readPendingWebOrderOps();
           const pendingDeletes = new Set(
@@ -3747,6 +3840,14 @@ export function useOpticsStore() {
               typeof d.phoneValidationEnabled === 'boolean'
                 ? d.phoneValidationEnabled
                 : currentLocal.phoneValidationEnabled ?? true,
+            quickSearchEnabled:
+              typeof d.quickSearchEnabled === 'boolean'
+                ? d.quickSearchEnabled
+                : currentLocal.quickSearchEnabled ?? true,
+            qrQuickDeliverEnabled:
+              typeof d.qrQuickDeliverEnabled === 'boolean'
+                ? d.qrQuickDeliverEnabled
+                : currentLocal.qrQuickDeliverEnabled ?? true,
           });
         },
         (err) => {
@@ -3785,7 +3886,13 @@ export function useOpticsStore() {
             }
           }
           knownServerPriceIds.current = nextKnownPrices;
-          if (isFirstPrices && serverPrices.length === 0) {
+          if (
+            shouldRunEmptyServerMigration({
+              isFirstSnapshot: isFirstPrices,
+              serverCount: serverPrices.length,
+              fromCache: snapshot.metadata.fromCache,
+            })
+          ) {
             const localOnlyPrices = readLocalPriceItems().filter(
               (item) => !item.ownerId || item.ownerId === 'local' || item.ownerId === uid
             );
@@ -3807,7 +3914,9 @@ export function useOpticsStore() {
               return;
             }
           }
-          isFirstPrices = false;
+          if (!snapshot.metadata.fromCache) {
+            isFirstPrices = false;
+          }
           const pending = readPendingPriceOps();
           const pendingDeletes = new Set(pending.filter((op) => op.type === 'delete').map((op) => op.priceId));
           const merged = new Map<string, PriceItem>();
@@ -3851,7 +3960,13 @@ export function useOpticsStore() {
             }
           }
           knownServerWebProductIds.current = nextKnownProducts;
-          if (isFirstWp && serverProducts.length === 0) {
+          if (
+            shouldRunEmptyServerMigration({
+              isFirstSnapshot: isFirstWp,
+              serverCount: serverProducts.length,
+              fromCache: snapshot.metadata.fromCache,
+            })
+          ) {
             const localOnlyProducts = readLocalWebProducts().filter(
               (item) => !item.ownerId || item.ownerId === 'local' || item.ownerId === uid
             );
@@ -3873,7 +3988,9 @@ export function useOpticsStore() {
               return;
             }
           }
-          isFirstWp = false;
+          if (!snapshot.metadata.fromCache) {
+            isFirstWp = false;
+          }
           const pending = readPendingWebProductOps();
           const pendingDeletes = new Set(pending.filter((op) => op.type === 'delete').map((op) => op.productId));
           const merged = new Map<string, WebProduct>();
@@ -3959,7 +4076,13 @@ export function useOpticsStore() {
             }
           }
           knownServerProfileIds.current = nextKnown;
-          if (isFirstProfiles && serverProfiles.length === 0) {
+          if (
+            shouldRunEmptyServerMigration({
+              isFirstSnapshot: isFirstProfiles,
+              serverCount: serverProfiles.length,
+              fromCache: snapshot.metadata.fromCache,
+            })
+          ) {
             const localOnlyProfiles = readLocalCustomerProfiles().filter(
               (p) => !p.ownerId || p.ownerId === 'local' || p.ownerId === uid
             );
@@ -3981,7 +4104,9 @@ export function useOpticsStore() {
               return;
             }
           }
-          isFirstProfiles = false;
+          if (!snapshot.metadata.fromCache) {
+            isFirstProfiles = false;
+          }
           const pending = readPendingCustomerProfileOps();
           const pendingDeletes = new Set(pending.filter((op) => op.type === 'delete').map((op) => op.profileId));
           const merged = new Map<string, CustomerProfile>();
@@ -4025,7 +4150,13 @@ export function useOpticsStore() {
             }
           }
           knownServerFamilyIds.current = nextKnown;
-          if (isFirstFamilies && serverFamilies.length === 0) {
+          if (
+            shouldRunEmptyServerMigration({
+              isFirstSnapshot: isFirstFamilies,
+              serverCount: serverFamilies.length,
+              fromCache: snapshot.metadata.fromCache,
+            })
+          ) {
             const localOnlyFamilies = readLocalFamilies().filter(
               (f) => !f.ownerId || f.ownerId === 'local' || f.ownerId === uid
             );
@@ -4047,7 +4178,9 @@ export function useOpticsStore() {
               return;
             }
           }
-          isFirstFamilies = false;
+          if (!snapshot.metadata.fromCache) {
+            isFirstFamilies = false;
+          }
           const pending = readPendingFamilyOps();
           const pendingDeletes = new Set(pending.filter((op) => op.type === 'delete').map((op) => op.familyId));
           const merged = new Map<string, FamilyGroup>();
@@ -4088,6 +4221,7 @@ export function useOpticsStore() {
     authReady,
     listenerUserUid,
     listenerEmailVerified,
+    listenerReconnectTick,
     appendSyncErrorLog,
     handleListenerFailure,
     markSyncSuccess,
@@ -4253,52 +4387,92 @@ export function useOpticsStore() {
   const queueOrSyncProfileUpsert = useCallback(
     (profile: CustomerProfile) => {
       const cleanProfile: CustomerProfile = { ...profile, isVirtual: false };
+      const enqueue = () => {
+        setPendingProfileOps((prev) => [
+          ...prev.filter((op) => op.profileId !== cleanProfile.id),
+          {
+            id: `op_cp_${cleanProfile.id}_${Date.now()}`,
+            type: 'upsert',
+            profileId: cleanProfile.id,
+            profile: cleanProfile,
+            queuedAt: Date.now(),
+          },
+        ]);
+      };
+
       if (user && user.emailVerified) {
-        void commitCustomerProfileUpsertToFirestore(cleanProfile, user.uid).catch((err) => {
-          if (isOnline) {
+        if (!isOnline || quotaPausedRef.current || permissionPausedRef.current) {
+          enqueue();
+          return;
+        }
+        void commitCustomerProfileUpsertToFirestore(cleanProfile, user.uid)
+          .then(() => {
+            setPendingProfileOps((prev) => prev.filter((op) => op.profileId !== cleanProfile.id));
+            markSyncSuccess();
+          })
+          .catch((err) => {
+            if (isFirestorePermissionDeniedError(err)) permissionPausedRef.current = true;
+            if (isFirestoreQuotaError(err)) quotaPausedRef.current = true;
             setSyncError(err instanceof Error ? err.message : 'تعذر مزامنة ملف العميل');
-          }
-        });
+            appendSyncErrorLog({
+              source: 'firestore',
+              operationType: OperationType.WRITE,
+              path: `customerProfiles/${cleanProfile.id}`,
+              error: err,
+            });
+            enqueue();
+          });
         return;
       }
 
-      setPendingProfileOps((prev) => [
-        ...prev.filter((op) => op.profileId !== cleanProfile.id),
-        {
-          id: `op_cp_${cleanProfile.id}_${Date.now()}`,
-          type: 'upsert',
-          profileId: cleanProfile.id,
-          profile: cleanProfile,
-          queuedAt: Date.now(),
-        },
-      ]);
+      enqueue();
     },
-    [user, isOnline, commitCustomerProfileUpsertToFirestore]
+    [user, isOnline, commitCustomerProfileUpsertToFirestore, appendSyncErrorLog, markSyncSuccess]
   );
 
   const queueOrSyncFamilyUpsert = useCallback(
     (family: FamilyGroup) => {
+      const enqueue = () => {
+        setPendingFamilyOps((prev) => [
+          ...prev.filter((op) => op.familyId !== family.id),
+          {
+            id: `op_fam_${family.id}_${Date.now()}`,
+            type: 'upsert',
+            familyId: family.id,
+            family,
+            queuedAt: Date.now(),
+          },
+        ]);
+      };
+
       if (user && user.emailVerified) {
-        void commitFamilyUpsertToFirestore(family, user.uid).catch((err) => {
-          if (isOnline) {
+        if (!isOnline || quotaPausedRef.current || permissionPausedRef.current) {
+          enqueue();
+          return;
+        }
+        void commitFamilyUpsertToFirestore(family, user.uid)
+          .then(() => {
+            setPendingFamilyOps((prev) => prev.filter((op) => op.familyId !== family.id));
+            markSyncSuccess();
+          })
+          .catch((err) => {
+            if (isFirestorePermissionDeniedError(err)) permissionPausedRef.current = true;
+            if (isFirestoreQuotaError(err)) quotaPausedRef.current = true;
             setSyncError(err instanceof Error ? err.message : 'تعذر مزامنة مجموعة العائلة');
-          }
-        });
+            appendSyncErrorLog({
+              source: 'firestore',
+              operationType: OperationType.WRITE,
+              path: `families/${family.id}`,
+              error: err,
+            });
+            enqueue();
+          });
         return;
       }
 
-      setPendingFamilyOps((prev) => [
-        ...prev.filter((op) => op.familyId !== family.id),
-        {
-          id: `op_fam_${family.id}_${Date.now()}`,
-          type: 'upsert',
-          familyId: family.id,
-          family,
-          queuedAt: Date.now(),
-        },
-      ]);
+      enqueue();
     },
-    [user, isOnline, commitFamilyUpsertToFirestore]
+    [user, isOnline, commitFamilyUpsertToFirestore, appendSyncErrorLog, markSyncSuccess]
   );
 
   const syncCustomersToTrackingPortal = useCallback(
@@ -5350,6 +5524,14 @@ export function useOpticsStore() {
           typeof patch.phoneValidationEnabled === 'boolean'
             ? patch.phoneValidationEnabled
             : settings.phoneValidationEnabled ?? true,
+        quickSearchEnabled:
+          typeof patch.quickSearchEnabled === 'boolean'
+            ? patch.quickSearchEnabled
+            : settings.quickSearchEnabled ?? true,
+        qrQuickDeliverEnabled:
+          typeof patch.qrQuickDeliverEnabled === 'boolean'
+            ? patch.qrQuickDeliverEnabled
+            : settings.qrQuickDeliverEnabled ?? true,
       };
       settingsRef.current = next;
       setSettings(next);
@@ -5396,21 +5578,14 @@ export function useOpticsStore() {
           referralWaTemplate: next.referralWaTemplate || DEFAULT_REFERRAL_WA_TEMPLATE,
           lensSuggestionEnabled: Boolean(next.lensSuggestionEnabled ?? true),
           phoneValidationEnabled: Boolean(next.phoneValidationEnabled ?? true),
+          quickSearchEnabled: Boolean(next.quickSearchEnabled ?? true),
+          qrQuickDeliverEnabled: Boolean(next.qrQuickDeliverEnabled ?? true),
         });
         const writeSettingsPayload = async (
           targetRef: typeof activeSettingsRefDoc,
           payloadToWrite: Record<string, unknown>
         ) => {
-          if (settingsExistsOnServerRef.current === true && settingsCreatedAtRef.current != null) {
-            await setDoc(
-              targetRef,
-              {
-                ...payloadToWrite,
-                createdAt: settingsCreatedAtRef.current,
-              },
-              { merge: false }
-            );
-          } else if (settingsExistsOnServerRef.current === true) {
+          if (settingsExistsOnServerRef.current === true) {
             await updateDoc(targetRef, payloadToWrite);
           } else if (settingsExistsOnServerRef.current === false) {
             await setDoc(targetRef, {
@@ -5423,14 +5598,7 @@ export function useOpticsStore() {
             settingsExistsOnServerRef.current = snap.exists();
             if (snap.exists()) {
               settingsCreatedAtRef.current = snap.data().createdAt ?? null;
-              await setDoc(
-                targetRef,
-                {
-                  ...payloadToWrite,
-                  createdAt: snap.data().createdAt,
-                },
-                { merge: false }
-              );
+              await updateDoc(targetRef, payloadToWrite);
             } else {
               await setDoc(targetRef, {
                 ...payloadToWrite,
@@ -5507,36 +5675,47 @@ export function useOpticsStore() {
 
   const queueOrSyncPriceUpsert = useCallback(
     (item: PriceItem) => {
+      const enqueue = () => {
+        setPendingPriceOps((prev) => [
+          ...prev.filter((op) => op.priceId !== item.id),
+          {
+            id: `price_op_${item.id}_${Date.now()}`,
+            type: 'upsert',
+            priceId: item.id,
+            item,
+            queuedAt: Date.now(),
+          },
+        ]);
+      };
+
       if (user && user.emailVerified) {
-        if (isOnline) {
-          void commitPriceUpsertToFirestore(item, user.uid).catch((err) => {
+        if (!isOnline || quotaPausedRef.current || permissionPausedRef.current) {
+          enqueue();
+          return;
+        }
+        void commitPriceUpsertToFirestore(item, user.uid)
+          .then(() => {
+            setPendingPriceOps((prev) => prev.filter((op) => op.priceId !== item.id));
+            markSyncSuccess();
+          })
+          .catch((err) => {
+            if (isFirestorePermissionDeniedError(err)) permissionPausedRef.current = true;
+            if (isFirestoreQuotaError(err)) quotaPausedRef.current = true;
             setSyncError(err instanceof Error ? err.message : 'تعذر المزامنة');
-          });
-        } else {
-          void commitPriceUpsertToFirestore(item, user.uid).catch((err) => {
             appendSyncErrorLog({
               source: 'firestore',
               operationType: OperationType.WRITE,
               path: `prices/${item.id}`,
               error: err,
             });
+            enqueue();
           });
-        }
         return;
       }
 
-      setPendingPriceOps((prev) => [
-        ...prev.filter((op) => op.priceId !== item.id),
-        {
-          id: `price_op_${item.id}_${Date.now()}`,
-          type: 'upsert',
-          priceId: item.id,
-          item,
-          queuedAt: Date.now(),
-        },
-      ]);
+      enqueue();
     },
-    [user, isOnline, commitPriceUpsertToFirestore]
+    [user, isOnline, commitPriceUpsertToFirestore, appendSyncErrorLog, markSyncSuccess]
   );
 
   const savePriceItem = useCallback(
@@ -5589,11 +5768,7 @@ export function useOpticsStore() {
     (priceId: string) => {
       setPriceItems((prev) => prev.filter((p) => p.id !== priceId));
 
-      if (user && user.emailVerified) {
-        void commitPriceDeleteToFirestore(priceId).catch((err) => {
-          setSyncError(err instanceof Error ? err.message : 'تعذر الحذف من السحابة');
-        });
-      } else {
+      const enqueueDelete = () => {
         setPendingPriceOps((prev) => [
           ...prev.filter((op) => op.priceId !== priceId),
           {
@@ -5603,9 +5778,35 @@ export function useOpticsStore() {
             queuedAt: Date.now(),
           },
         ]);
+      };
+
+      if (user && user.emailVerified) {
+        if (!isOnline || quotaPausedRef.current || permissionPausedRef.current) {
+          enqueueDelete();
+          return;
+        }
+        void commitPriceDeleteToFirestore(priceId)
+          .then(() => {
+            setPendingPriceOps((prev) => prev.filter((op) => op.priceId !== priceId));
+            markSyncSuccess();
+          })
+          .catch((err) => {
+            if (isFirestorePermissionDeniedError(err)) permissionPausedRef.current = true;
+            if (isFirestoreQuotaError(err)) quotaPausedRef.current = true;
+            setSyncError(err instanceof Error ? err.message : 'تعذر الحذف من السحابة');
+            appendSyncErrorLog({
+              source: 'firestore',
+              operationType: OperationType.DELETE,
+              path: `prices/${priceId}`,
+              error: err,
+            });
+            enqueueDelete();
+          });
+      } else {
+        enqueueDelete();
       }
     },
-    [user, commitPriceDeleteToFirestore]
+    [user, isOnline, commitPriceDeleteToFirestore, appendSyncErrorLog, markSyncSuccess]
   );
 
   const loadStarterPriceItems = useCallback((): number => {
@@ -5997,36 +6198,47 @@ export function useOpticsStore() {
 
   const queueOrSyncWebProductUpsert = useCallback(
     (product: WebProduct) => {
+      const enqueue = () => {
+        setPendingWebProductOps((prev) => [
+          ...prev.filter((op) => op.productId !== product.id),
+          {
+            id: `wp_op_${product.id}_${Date.now()}`,
+            type: 'upsert',
+            productId: product.id,
+            product,
+            queuedAt: Date.now(),
+          },
+        ]);
+      };
+
       if (user && user.emailVerified) {
-        if (isOnline) {
-          void commitWebProductUpsertToFirestore(product, user.uid).catch((err) => {
+        if (!isOnline || quotaPausedRef.current || permissionPausedRef.current) {
+          enqueue();
+          return;
+        }
+        void commitWebProductUpsertToFirestore(product, user.uid)
+          .then(() => {
+            setPendingWebProductOps((prev) => prev.filter((op) => op.productId !== product.id));
+            markSyncSuccess();
+          })
+          .catch((err) => {
+            if (isFirestorePermissionDeniedError(err)) permissionPausedRef.current = true;
+            if (isFirestoreQuotaError(err)) quotaPausedRef.current = true;
             setSyncError(err instanceof Error ? err.message : 'تعذر المزامنة');
-          });
-        } else {
-          void commitWebProductUpsertToFirestore(product, user.uid).catch((err) => {
             appendSyncErrorLog({
               source: 'firestore',
               operationType: OperationType.WRITE,
               path: `webProducts/${product.id}`,
               error: err,
             });
+            enqueue();
           });
-        }
         return;
       }
 
-      setPendingWebProductOps((prev) => [
-        ...prev.filter((op) => op.productId !== product.id),
-        {
-          id: `wp_op_${product.id}_${Date.now()}`,
-          type: 'upsert',
-          productId: product.id,
-          product,
-          queuedAt: Date.now(),
-        },
-      ]);
+      enqueue();
     },
-    [user, isOnline, commitWebProductUpsertToFirestore]
+    [user, isOnline, commitWebProductUpsertToFirestore, appendSyncErrorLog, markSyncSuccess]
   );
 
   const pushSingleProductToStorefront = useCallback(
@@ -6210,11 +6422,7 @@ export function useOpticsStore() {
       const target = webProducts.find((p) => p.id === productId);
       setWebProducts((prev) => prev.filter((p) => p.id !== productId));
 
-      if (user && user.emailVerified) {
-        void commitWebProductDeleteToFirestore(productId).catch((err) => {
-          setSyncError(err instanceof Error ? err.message : 'تعذر الحذف من السحابة');
-        });
-      } else {
+      const enqueueDelete = () => {
         setPendingWebProductOps((prev) => [
           ...prev.filter((op) => op.productId !== productId),
           {
@@ -6224,13 +6432,47 @@ export function useOpticsStore() {
             queuedAt: Date.now(),
           },
         ]);
+      };
+
+      if (user && user.emailVerified) {
+        if (!isOnline || quotaPausedRef.current || permissionPausedRef.current) {
+          enqueueDelete();
+        } else {
+          void commitWebProductDeleteToFirestore(productId)
+            .then(() => {
+              setPendingWebProductOps((prev) => prev.filter((op) => op.productId !== productId));
+              markSyncSuccess();
+            })
+            .catch((err) => {
+              if (isFirestorePermissionDeniedError(err)) permissionPausedRef.current = true;
+              if (isFirestoreQuotaError(err)) quotaPausedRef.current = true;
+              setSyncError(err instanceof Error ? err.message : 'تعذر الحذف من السحابة');
+              appendSyncErrorLog({
+                source: 'firestore',
+                operationType: OperationType.DELETE,
+                path: `webProducts/${productId}`,
+                error: err,
+              });
+              enqueueDelete();
+            });
+        }
+      } else {
+        enqueueDelete();
       }
 
       if (target && storefrontUser) {
         void deleteStorefrontCatalogItem(target).catch(() => {});
       }
     },
-    [webProducts, user, storefrontUser, commitWebProductDeleteToFirestore]
+    [
+      webProducts,
+      user,
+      isOnline,
+      storefrontUser,
+      commitWebProductDeleteToFirestore,
+      appendSyncErrorLog,
+      markSyncSuccess,
+    ]
   );
 
   const syncAllProductsToStorefront = useCallback(async (): Promise<{
@@ -6274,36 +6516,47 @@ export function useOpticsStore() {
   // WebOrders CRUD + Auto-ingestion from Storefront Firebase & Webhook server + Transfer to WhatsApp Follow-Up
   const queueOrSyncWebOrderUpsert = useCallback(
     (order: WebOrder) => {
+      const enqueue = () => {
+        setPendingWebOrderOps((prev) => [
+          ...prev.filter((op) => op.orderId !== order.id),
+          {
+            id: `wo_op_${order.id}_${Date.now()}`,
+            type: 'upsert',
+            orderId: order.id,
+            order,
+            queuedAt: Date.now(),
+          },
+        ]);
+      };
+
       if (user && user.emailVerified) {
-        if (isOnline) {
-          void commitWebOrderUpsertToFirestore(order, user.uid).catch((err) => {
+        if (!isOnline || quotaPausedRef.current || permissionPausedRef.current) {
+          enqueue();
+          return;
+        }
+        void commitWebOrderUpsertToFirestore(order, user.uid)
+          .then(() => {
+            setPendingWebOrderOps((prev) => prev.filter((op) => op.orderId !== order.id));
+            markSyncSuccess();
+          })
+          .catch((err) => {
+            if (isFirestorePermissionDeniedError(err)) permissionPausedRef.current = true;
+            if (isFirestoreQuotaError(err)) quotaPausedRef.current = true;
             setSyncError(err instanceof Error ? err.message : 'تعذر مزامنة طلبات الموقع');
-          });
-        } else {
-          void commitWebOrderUpsertToFirestore(order, user.uid).catch((err) => {
             appendSyncErrorLog({
               source: 'firestore',
               operationType: OperationType.WRITE,
               path: `webOrders/${order.id}`,
               error: err,
             });
+            enqueue();
           });
-        }
         return;
       }
 
-      setPendingWebOrderOps((prev) => [
-        ...prev.filter((op) => op.orderId !== order.id),
-        {
-          id: `wo_op_${order.id}_${Date.now()}`,
-          type: 'upsert',
-          orderId: order.id,
-          order,
-          queuedAt: Date.now(),
-        },
-      ]);
+      enqueue();
     },
-    [user, isOnline, commitWebOrderUpsertToFirestore]
+    [user, isOnline, commitWebOrderUpsertToFirestore, appendSyncErrorLog, markSyncSuccess]
   );
 
   const upsertIncomingWebOrders = useCallback(
@@ -6456,11 +6709,7 @@ export function useOpticsStore() {
     (orderId: string) => {
       setWebOrders((prev) => prev.filter((o) => o.id !== orderId));
 
-      if (user && user.emailVerified) {
-        void commitWebOrderDeleteToFirestore(orderId).catch((err) => {
-          setSyncError(err instanceof Error ? err.message : 'تعذر حذف طلب الموقع');
-        });
-      } else {
+      const enqueueDelete = () => {
         setPendingWebOrderOps((prev) => [
           ...prev.filter((op) => op.orderId !== orderId),
           {
@@ -6470,12 +6719,38 @@ export function useOpticsStore() {
             queuedAt: Date.now(),
           },
         ]);
+      };
+
+      if (user && user.emailVerified) {
+        if (!isOnline || quotaPausedRef.current || permissionPausedRef.current) {
+          enqueueDelete();
+        } else {
+          void commitWebOrderDeleteToFirestore(orderId)
+            .then(() => {
+              setPendingWebOrderOps((prev) => prev.filter((op) => op.orderId !== orderId));
+              markSyncSuccess();
+            })
+            .catch((err) => {
+              if (isFirestorePermissionDeniedError(err)) permissionPausedRef.current = true;
+              if (isFirestoreQuotaError(err)) quotaPausedRef.current = true;
+              setSyncError(err instanceof Error ? err.message : 'تعذر حذف طلب الموقع');
+              appendSyncErrorLog({
+                source: 'firestore',
+                operationType: OperationType.DELETE,
+                path: `webOrders/${orderId}`,
+                error: err,
+              });
+              enqueueDelete();
+            });
+        }
+      } else {
+        enqueueDelete();
       }
       void authenticatedOperationsFetch(`/api/storefront/webhook-orders/${encodeURIComponent(orderId)}`, {
         method: 'DELETE',
       }).catch(() => {});
     },
-    [user, commitWebOrderDeleteToFirestore]
+    [user, isOnline, commitWebOrderDeleteToFirestore, appendSyncErrorLog, markSyncSuccess]
   );
 
   const pullOrdersFromStorefrontNow = useCallback(async (): Promise<{
@@ -6631,41 +6906,44 @@ export function useOpticsStore() {
     setStorefrontUser(null);
   }, []);
 
-  const checkCloudConnection = useCallback(async (): Promise<FirestoreConnectionCheck> => {
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      const offlineState: FirestoreConnectionCheck = {
-        status: 'offline',
-        checkedAt: Date.now(),
-        latencyMs: 0,
-        message: 'الجهاز غير متصل بالإنترنت حالياً؛ العمل مستمر في الوضع المحلي.',
-      };
-      setConnectionCheck(offlineState);
-      return offlineState;
-    }
-    setConnectionCheck((prev) => ({ ...prev, status: 'checking' }));
-    const res = await testConnection();
-    const next: FirestoreConnectionCheck = {
-      status: res.status,
-      checkedAt: res.checkedAt,
-      latencyMs: res.latencyMs,
-      message: res.message,
-    };
-    setConnectionCheck(next);
-    if (res.status === 'connected') {
-      markSyncSuccess();
-    } else if (res.status === 'error') {
-      if (isFirestoreQuotaError(res.message) || res.message.includes('الحصة اليومية')) {
-        quotaPausedRef.current = true;
+  const checkCloudConnection = useCallback(
+    async (options?: { force?: boolean }): Promise<FirestoreConnectionCheck> => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        const offlineState: FirestoreConnectionCheck = {
+          status: 'offline',
+          checkedAt: Date.now(),
+          latencyMs: 0,
+          message: 'الجهاز غير متصل بالإنترنت حالياً؛ العمل مستمر في الوضع المحلي.',
+        };
+        setConnectionCheck(offlineState);
+        return offlineState;
       }
-      appendSyncErrorLog({
-        source: 'connection',
-        operationType: OperationType.GET,
-        path: 'test/connection',
-        error: new Error(res.message),
-      });
-    }
-    return next;
-  }, [appendSyncErrorLog, markSyncSuccess]);
+      setConnectionCheck((prev) => ({ ...prev, status: 'checking' }));
+      const res = await testConnection(options);
+      const next: FirestoreConnectionCheck = {
+        status: res.status,
+        checkedAt: res.checkedAt,
+        latencyMs: res.latencyMs,
+        message: res.message,
+      };
+      setConnectionCheck(next);
+      if (res.status === 'connected') {
+        markSyncSuccess();
+      } else if (res.status === 'error') {
+        if (isFirestoreQuotaError(res.message) || res.message.includes('الحصة اليومية')) {
+          quotaPausedRef.current = true;
+        }
+        appendSyncErrorLog({
+          source: 'connection',
+          operationType: OperationType.GET,
+          path: 'test/connection',
+          error: new Error(res.message),
+        });
+      }
+      return next;
+    },
+    [appendSyncErrorLog, markSyncSuccess]
+  );
 
   useEffect(() => {
     if (isOnline && !isFirestoreQuotaCooldownActive()) {
@@ -6675,17 +6953,16 @@ export function useOpticsStore() {
   }, [isOnline, checkCloudConnection]);
 
   const manualSync = useCallback(async () => {
-    clearFirestoreQuotaExceeded();
+    clearFirestoreQuotaExceeded({ notify: true });
     quotaPausedRef.current = false;
     permissionPausedRef.current = false;
     quotaWarnedRef.current = false;
     unavailableWarnedRef.current = false;
-    await checkCloudConnection();
-    if (user && user.emailVerified && !quotaPausedRef.current) {
-      await loadSecondaryCollections(user.uid, undefined, { force: true });
+    const res = await checkCloudConnection({ force: true });
+    if (res.status === 'connected' || (res.status !== 'error' && user && user.emailVerified)) {
+      await flushPendingOps({ force: true });
     }
-    await flushPendingOps({ force: true });
-  }, [checkCloudConnection, flushPendingOps, loadSecondaryCollections, user]);
+  }, [checkCloudConnection, flushPendingOps, user]);
 
   const clearSyncErrorLogs = useCallback(() => {
     setSyncErrorLogs([]);

@@ -16,7 +16,10 @@ import {
   SECONDARY_SYNC_TTL_MS,
   shouldDropForeignMigrationOp,
   shouldFetchSecondaryFromServer,
+  shouldRunEmptyServerMigration,
+  shouldSkipInFlightDuringFlush,
   shouldSkipSupersededCommit,
+  toNonNegativeInt,
 } from './firestoreWriteGuard';
 import { CustomerRecord } from '../types/optics';
 
@@ -507,3 +510,46 @@ test('reconcileRekeyedEntityList replaces collided IDs/tokens cleanly without cr
     ]
   );
 });
+
+test('shouldRunEmptyServerMigration blocks cached empty snapshots and triggers only on verified empty server snapshots', () => {
+  assert.equal(
+    shouldRunEmptyServerMigration({ isFirstSnapshot: true, serverCount: 0, fromCache: true }),
+    false
+  );
+  assert.equal(
+    shouldRunEmptyServerMigration({ isFirstSnapshot: true, serverCount: 0, fromCache: false }),
+    true
+  );
+  assert.equal(
+    shouldRunEmptyServerMigration({ isFirstSnapshot: true, serverCount: 3, fromCache: false }),
+    false
+  );
+  assert.equal(
+    shouldRunEmptyServerMigration({ isFirstSnapshot: false, serverCount: 0, fromCache: false }),
+    false
+  );
+});
+
+test('shouldSkipInFlightDuringFlush allows forced manual sync to recover stuck entries while respecting fresh commits', () => {
+  const now = 1_700_000_000_000;
+  const freshCommitted = { seq: 1, record: makeCustomer(), committedAtMs: now - 3_000 };
+  const expiredCommitted = { seq: 1, record: makeCustomer(), committedAtMs: now - 15_000 };
+  const stuckUncommitted = { seq: 1, record: makeCustomer() };
+
+  assert.equal(shouldSkipInFlightDuringFlush(undefined, { force: false, nowMs: now }), false);
+  assert.equal(shouldSkipInFlightDuringFlush(freshCommitted, { force: false, nowMs: now }), true);
+  assert.equal(shouldSkipInFlightDuringFlush(expiredCommitted, { force: false, nowMs: now }), true);
+  assert.equal(shouldSkipInFlightDuringFlush(freshCommitted, { force: true, nowMs: now }), true);
+  assert.equal(shouldSkipInFlightDuringFlush(expiredCommitted, { force: true, nowMs: now }), false);
+  assert.equal(shouldSkipInFlightDuringFlush(stuckUncommitted, { force: true, nowMs: now }), false);
+});
+
+test('toNonNegativeInt clamps floats, negatives, and invalid values to safe non-negative integers', () => {
+  assert.equal(toNonNegativeInt(5), 5);
+  assert.equal(toNonNegativeInt(3.9), 3);
+  assert.equal(toNonNegativeInt(-4), 0);
+  assert.equal(toNonNegativeInt(NaN), 0);
+  assert.equal(toNonNegativeInt(undefined), 0);
+  assert.equal(toNonNegativeInt('12.7'), 12);
+});
+

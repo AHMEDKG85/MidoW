@@ -198,6 +198,7 @@ service cloud.firestore {
             'referralEnabled', 'referralDiscountAmount', 'referralDiscountPercent',
             'referralPointsReward', 'referralWaTemplate',
             'lensSuggestionEnabled', 'phoneValidationEnabled',
+            'quickSearchEnabled', 'qrQuickDeliverEnabled',
             'createdAt', 'updatedAt'
           ])
         && request.resource.data.ownerId == userId
@@ -217,6 +218,8 @@ service cloud.firestore {
         && (!('referralWaTemplate' in request.resource.data) || (request.resource.data.referralWaTemplate is string && request.resource.data.referralWaTemplate.size() <= 600))
         && (!('lensSuggestionEnabled' in request.resource.data) || request.resource.data.lensSuggestionEnabled is bool)
         && (!('phoneValidationEnabled' in request.resource.data) || request.resource.data.phoneValidationEnabled is bool)
+        && (!('quickSearchEnabled' in request.resource.data) || request.resource.data.quickSearchEnabled is bool)
+        && (!('qrQuickDeliverEnabled' in request.resource.data) || request.resource.data.qrQuickDeliverEnabled is bool)
         && request.resource.data.updatedAt == request.time
         && ((resource == null && request.resource.data.createdAt == request.time)
           || (resource != null && (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt)));

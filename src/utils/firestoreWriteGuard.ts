@@ -562,3 +562,46 @@ export function reconcileRekeyedEntityList<T extends { id: string }>(
   }
   return Array.from(map.values()).sort(sortFn);
 }
+
+/**
+ * Only run one-time empty-server auto-migration when a verified server snapshot
+ * (`!fromCache`) confirms the remote collection is genuinely empty. Cached empty
+ * snapshots on cold start/offline must never trigger `migrate_*` uploads.
+ */
+export function shouldRunEmptyServerMigration(params: {
+  isFirstSnapshot: boolean;
+  serverCount: number;
+  fromCache: boolean;
+}): boolean {
+  return params.isFirstSnapshot && !params.fromCache && params.serverCount === 0;
+}
+
+/**
+ * Determines whether a queued pending op should yield to an existing in-flight entry.
+ * Normal flushes always skip active in-flight entries. Forced manual flushes only skip
+ * genuinely fresh uncommitted entries (< ttlMs old) so dead/stuck locks can recover.
+ */
+export function shouldSkipInFlightDuringFlush<T>(
+  entry: InFlightUpsertEntry<T> | undefined,
+  options?: { force?: boolean; nowMs?: number; ttlMs?: number }
+): boolean {
+  if (!entry) return false;
+  if (!options?.force) return true;
+  if (typeof entry.committedAtMs === 'number') {
+    const nowMs = options.nowMs ?? Date.now();
+    const ttlMs = options.ttlMs ?? 12_000;
+    return nowMs - entry.committedAtMs < ttlMs;
+  }
+  return false;
+}
+
+/**
+ * Clamps numeric Firestore counter/summary fields to non-negative integers so
+ * strict `is int` security rules never reject floats or NaN.
+ */
+export function toNonNegativeInt(value: unknown): number {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  return Math.floor(num);
+}
+

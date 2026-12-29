@@ -144,12 +144,23 @@ export function markFirestoreQuotaExceeded(nowMs = Date.now()): void {
   }
 }
 
-export function clearFirestoreQuotaExceeded(): void {
+export const FIRESTORE_QUOTA_CLEARED_EVENT = 'mido-firestore-quota-cleared';
+
+export function clearFirestoreQuotaExceeded(options?: { notify?: boolean }): void {
   if (typeof window === 'undefined') return;
+  let hadCooldown = false;
   try {
+    hadCooldown = window.localStorage.getItem(QUOTA_COOLDOWN_STORAGE_KEY) !== null;
     window.localStorage.removeItem(QUOTA_COOLDOWN_STORAGE_KEY);
   } catch {
     // ignore storage errors
+  }
+  if (hadCooldown || options?.notify) {
+    try {
+      window.dispatchEvent(new CustomEvent(FIRESTORE_QUOTA_CLEARED_EVENT));
+    } catch {
+      // ignore event dispatch errors
+    }
   }
 }
 
@@ -262,7 +273,7 @@ export interface ConnectionTestResult {
   message: string;
 }
 
-export async function testConnection(): Promise<ConnectionTestResult> {
+export async function testConnection(options?: { force?: boolean }): Promise<ConnectionTestResult> {
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     return {
       status: 'offline',
@@ -271,7 +282,7 @@ export async function testConnection(): Promise<ConnectionTestResult> {
       message: 'العميل يعمل بالوضع المحلي حتى يعود الاتصال بخادم Firestore.',
     };
   }
-  if (isFirestoreQuotaCooldownActive()) {
+  if (!options?.force && isFirestoreQuotaCooldownActive()) {
     return {
       status: 'error',
       checkedAt: Date.now(),

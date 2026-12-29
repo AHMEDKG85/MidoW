@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import {
+  FIRESTORE_QUOTA_CLEARED_EVENT,
   isFirestoreQuotaCooldownActive,
   isFirestoreQuotaError,
   isFirestoreUnavailableError,
@@ -360,8 +361,16 @@ export function useLensInventory(shopUser: User | null = null) {
         setReconnectTick((t) => t + 1);
       }
     };
+    const handleQuotaCleared = () => {
+      setSyncError(null);
+      setReconnectTick((t) => t + 1);
+    };
     window.addEventListener('online', handleOnline);
-    return () => window.removeEventListener('online', handleOnline);
+    window.addEventListener(FIRESTORE_QUOTA_CLEARED_EVENT, handleQuotaCleared);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener(FIRESTORE_QUOTA_CLEARED_EVENT, handleQuotaCleared);
+    };
   }, []);
 
   const lensUserUid = lensUser?.uid || null;

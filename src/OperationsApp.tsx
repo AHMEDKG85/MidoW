@@ -1883,7 +1883,7 @@ function MidoOpticsApp({ theme, onToggleTheme }: MidoOpticsAppProps) {
                 pendingSyncBreakdown={store.pendingSyncBreakdown}
                 syncErrorLogs={store.syncErrorLogs}
                 onManualSync={store.manualSync}
-                onCheckConnection={store.checkCloudConnection}
+                onCheckConnection={() => store.checkCloudConnection({ force: true })}
                 onClearErrorLogs={store.clearSyncErrorLogs}
                 onRemovePendingOp={store.removePendingSyncOp}
                 onSignIn={handleSignIn}
