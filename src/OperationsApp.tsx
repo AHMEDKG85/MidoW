@@ -2824,9 +2824,11 @@ export function OperationsApp() {
     return (
       <div className="min-h-screen flex items-center justify-center p-4 bg-[#f3f9fd] dark:bg-[#0d1722] text-[#1d2733] dark:text-[#eef3f8]">
         <div className="w-full max-w-sm rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#15232f] p-6 text-center space-y-3 shadow-sm">
-          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#e8cf8b] to-[#a8832f] text-white grid place-items-center mx-auto">
-            <Glasses className="w-6 h-6" />
-          </div>
+          <img
+            src="/pwa-192x192.png"
+            alt="Mido Optics"
+            className="w-16 h-16 rounded-2xl object-cover mx-auto shadow-md ring-1 ring-[#c9a24b]/40"
+          />
           <p className="text-sm font-bold">Mido Optics</p>
           <p className="text-xs text-slate-500 dark:text-slate-400">
             جاري التحقق من صلاحية الدخول...
@@ -2870,13 +2872,17 @@ export function OperationsApp() {
           </button>
         </div>
 
-        <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-[#e8cf8b] via-[#c9a24b] to-[#a8832f] text-white grid place-items-center mx-auto shadow-sm">
-          {isWrongOrUnverifiedAccount ? (
+        {isWrongOrUnverifiedAccount ? (
+          <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-[#e8cf8b] via-[#c9a24b] to-[#a8832f] text-white grid place-items-center mx-auto shadow-sm">
             <ShieldAlert className="w-7 h-7" />
-          ) : (
-            <Lock className="w-7 h-7" />
-          )}
-        </div>
+          </div>
+        ) : (
+          <img
+            src="/pwa-192x192.png"
+            alt="Mido Optics"
+            className="w-20 h-20 rounded-2xl object-cover mx-auto shadow-md ring-1 ring-[#c9a24b]/40"
+          />
+        )}
 
         <div className="space-y-2">
           <h1 className="text-lg sm:text-xl font-extrabold">

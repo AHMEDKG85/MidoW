@@ -31,7 +31,7 @@
       ]
     },
     {
-      "source": "/(index\\.html|sw\\.js|registerSW\\.js|manifest\\.webmanifest)?",
+      "source": "/(index\\.html|sw\\.js|registerSW\\.js|manifest\\.webmanifest|icon\\.svg|favicon-32x32\\.png|apple-touch-icon\\.png|pwa-192x192\\.png|pwa-512x512\\.png|pwa-maskable-512x512\\.png)?",
       "headers": [
         {
           "key": "Cache-Control",

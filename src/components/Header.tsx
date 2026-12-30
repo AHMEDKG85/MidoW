@@ -521,8 +521,12 @@ export const Header: React.FC<HeaderProps> = ({
             }}
             className="flex items-center gap-2 text-base sm:text-lg lg:text-xl font-extrabold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0 will-change-transform"
           >
-            <span className="lg-gold-glass w-9 h-9 rounded-full bg-gradient-to-br from-[#e8cf8b] via-[#c9a24b] to-[#a8832f] text-white grid place-items-center shadow-sm">
-              <Glasses className="w-5 h-5" />
+            <span className="lg-gold-glass w-9 h-9 rounded-full overflow-hidden ring-1 ring-[#c9a24b]/60 shrink-0 shadow-sm bg-[#14243d]">
+              <img
+                src="/pwa-192x192.png"
+                alt=""
+                className="w-full h-full object-cover"
+              />
             </span>
             <span>{shopName || 'Mido Optics'}</span>
           </a>
