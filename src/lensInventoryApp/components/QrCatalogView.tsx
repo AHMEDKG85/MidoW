@@ -1,1032 +1,1273 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { BrowserQRCodeSvgWriter } from '@zxing/browser';
-import { jsPDF } from 'jspdf';
-import QRCode from 'qrcode';
-import { ExternalLink, Download, Eye, FileDown, Printer, QrCode, Search, Share2, X } from 'lucide-react';
-import { renderQrCodeToCanvas } from '../../inventory/lib/barcode';
-import type { InventoryData, SheetId } from '../types/inventory';
+import { useEffect, useMemo, useState } from 'react';
 import {
-  buildLensQRPayload,
-  canvasToPngBlobSync,
-  computeLensQrA4GridPlacements,
-  expandLensQrItemsByQty,
-  getLensQrCatalogItems,
-  getOrderedSheetIds,
-  triggerBlobDownload,
-} from '../utils/inventoryLogic';
+  CheckCircle2,
+  Download,
+  Eye,
+  FileText,
+  Printer,
+  RotateCcw,
+  Ruler,
+  Search,
+} from 'lucide-react';
+import {
+  computeA4GridLayout,
+  downloadBarcodeLabelsPdf,
+  expandPrintableLabels,
+  getLabelPresetDimensions,
+  getMaxDrawableLabelQrMm,
+  normalizeQrLabelConfig,
+  openBarcodeLabelsPrintWindow,
+  QR_LABEL_SIZE_PRESETS,
+  type PrintableLabelItem,
+  type QrLabelCustomConfig,
+  type QrLabelSizePresetSpec,
+  type QrLabelThemeId,
+} from '../../inventory/lib/labelPdf';
+import { resolvePresetAfterDimensionChange } from '../../inventory/lib/settings';
+import type { InvLabelPreset } from '../../inventory/types';
+import { QrLabelA4SheetPreview, QrLabelPreview } from '../../inventory/components/QrLabelPreview';
+import type { InventoryData, SheetId } from '../types/inventory';
+import { getLensQrCatalogItems, getOrderedSheetIds } from '../utils/inventoryLogic';
+import {
+  computeLensQrStatusCounts,
+  DEFAULT_LENS_QR_LABEL_SETTINGS,
+  formatLensBadgeText,
+  getLensDisplaySheetName,
+  getLensQrStatusInfo,
+  getSignedLensPowers,
+  lensItemToPrintableLabel,
+  loadLensQrLabelSettings,
+  loadLensQrRegistry,
+  markLensQrItemsGenerated,
+  SAMPLE_LENS_PREVIEW_ITEM,
+  saveLensQrLabelSettings,
+  saveLensQrRegistry,
+  sortLensQrItemsByCyl,
+  type LensQrCatalogItem,
+  type LensQrLabelSettings,
+  type LensQrRegistry,
+  type LensQrStatusFilter,
+} from '../utils/lensQrLabels';
 
-interface QrCatalogViewProps { data: InventoryData }
-type QrItem = ReturnType<typeof getLensQrCatalogItems>[number];
-
-type StickerTemplate = 'a4-16' | 'label-40x60' | 'standard' | 'label-50x30' | 'label-38x25';
-type PdfExportLayout = 'a4-16' | 'label-40x60';
-
-// Physical label size: 4cm width x 6cm height (40mm x 60mm)
-const QR_CARD_WIDTH_MM = 40;
-const QR_CARD_HEIGHT_MM = 60;
-const QR_CARD_PX_PER_MM = 15; // 600x900px (~381 DPI), exact 4:6 portrait aspect ratio
-const QR_CARD_PIXELS_PER_METER = QR_CARD_PX_PER_MM * 1000;
-const MAX_SINGLE_PAGES_PER_PDF = 250;
-const MAX_A4_STICKERS_PER_PDF = 3200; // 200 full A4 pages (16 stickers/page)
-
-interface ReadyDownloadFile {
-  key: string;
-  filename: string;
-  url: string;
-  dataUrl?: string;
-  blob: Blob;
-  mimeType: 'application/pdf' | 'image/png';
-  sizeLabel: string;
-  isPdf: boolean;
-  printItems: QrItem[];
-  printLayout: PdfExportLayout;
+interface QrCatalogViewProps {
+  data: InventoryData;
 }
 
-interface PrintJobState {
-  items: QrItem[];
-  layout: PdfExportLayout;
-}
+const QR_LABEL_DIM_LIMITS = {
+  widthMm: { min: 20, max: 200 },
+  heightMm: { min: 12, max: 150 },
+  qrSizeMm: { min: 6, max: 120 },
+  borderInsetMm: { min: 0, max: 8 },
+  textScalePct: { min: 70, max: 140 },
+} as const;
 
-function buildQrSvgPathData(payload: string): { size: number; path: string } {
-  const ecl = payload.length <= 16 ? 'M' : 'L';
-  const qr = QRCode.create(payload, { errorCorrectionLevel: ecl });
-  const modules = qr.modules.size;
-  const quiet = 4;
-  const total = modules + quiet * 2;
-  const parts: string[] = [];
+type QrDimField = keyof typeof QR_LABEL_DIM_LIMITS;
 
-  for (let r = 0; r < modules; r += 1) {
-    let runStart = -1;
-    for (let c = 0; c <= modules; c += 1) {
-      const dark = c < modules && Boolean(qr.modules.get(r, c));
-      if (dark && runStart === -1) {
-        runStart = c;
-      } else if (!dark && runStart !== -1) {
-        const w = c - runStart;
-        parts.push(`M${runStart + quiet} ${r + quiet}h${w}v1h-${w}z`);
-        runStart = -1;
-      }
-    }
-  }
-  return { size: total, path: parts.join('') };
-}
-
-function LensQrSvg({ payload, label, className }: { payload: string; label: string; className?: string }) {
-  const { size, path } = useMemo(() => buildQrSvgPathData(payload), [payload]);
-  return (
-    <svg
-      viewBox={`0 0 ${size} ${size}`}
-      role="img"
-      aria-label={label}
-      shapeRendering="crispEdges"
-      className={className}
-    >
-      <rect width={size} height={size} fill="#ffffff" />
-      <path d={path} fill="#000000" />
-    </svg>
-  );
-}
-
-function formatBytesLabel(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function applyPowerSign(power: string, sign: '+' | '-'): string {
-  const clean = power.trim();
-  if (!clean) return '';
-  if (clean.toLowerCase() === 'plano') return 'plano';
-  if (clean.startsWith('+') || clean.startsWith('-')) return clean;
-  const num = Number.parseFloat(clean);
-  if (Number.isFinite(num) && num === 0) return clean;
-  return `${sign}${clean}`;
-}
-
-function getSignedLensPowers(item: Pick<QrItem, 'sheetId' | 'sheetName' | 'sph' | 'cyl'>): {
-  sph: string;
-  cyl: string;
-} {
-  const name = item.sheetName.trim();
-  if (item.sheetId === 'minus' || /\(\s*-\s*\)|-\s*b[.-]?n|\bminus\b|سالب/i.test(name)) {
-    return {
-      sph: applyPowerSign(item.sph, '-'),
-      cyl: applyPowerSign(item.cyl, '-'),
-    };
-  }
-  if (item.sheetId === 'plus' || /\(\s*\+\s*\)|\+\s*b[.-]?n|\bplus\b|موجب/i.test(name)) {
-    return {
-      sph: applyPowerSign(item.sph, '+'),
-      cyl: applyPowerSign(item.cyl, '+'),
-    };
-  }
-  if (item.sheetId === 'mix' || /\bmix\b|مختلط/i.test(name)) {
-    return {
-      sph: applyPowerSign(item.sph, '+'),
-      cyl: applyPowerSign(item.cyl, '-'),
-    };
-  }
-  return {
-    sph: item.sph.trim(),
-    cyl: item.cyl.trim(),
-  };
-}
-
-function getSheetTypeLabel(sheetId: SheetId): string {
-  if (sheetId === 'minus') return 'سالب';
-  if (sheetId === 'plus') return 'موجب';
-  if (sheetId === 'mix') return 'Mix / مختلط';
-  return 'صفحة إضافية';
-}
-
-function drawRoundedRectPath(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number,
-): void {
-  const radius = Math.min(r, w / 2, h / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + radius, y);
-  ctx.lineTo(x + w - radius, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
-  ctx.lineTo(x + w, y + h - radius);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
-  ctx.lineTo(x + radius, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
-  ctx.lineTo(x, y + radius);
-  ctx.quadraticCurveTo(x, y, x + radius, y);
-  ctx.closePath();
-}
-
-function renderLensQrCardToCanvas(
-  item: QrItem,
-  options?: { includeQr?: boolean; scale?: number },
-): HTMLCanvasElement {
-  const signed = getSignedLensPowers(item);
-  const typeLabel = getSheetTypeLabel(item.sheetId);
-  const payload = buildLensQRPayload(item.sheetId, item.sph, item.cyl, item.sheetName);
-  const scale = options?.scale ?? 1;
-  const includeQr = options?.includeQr ?? true;
-
-  const width = QR_CARD_WIDTH_MM * QR_CARD_PX_PER_MM; // 600px (4 cm logical)
-  const height = QR_CARD_HEIGHT_MM * QR_CARD_PX_PER_MM; // 900px (6 cm logical)
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.round(width * scale);
-  canvas.height = Math.round(height * scale);
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Unable to render QR card canvas');
-
-  ctx.save();
-  if (scale !== 1) {
-    ctx.scale(scale, scale);
-  }
-
-  // Crisp white background matching card view and 4x6 cm thermal stickers
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, width, height);
-
-  const cardX = 14;
-  const cardY = 14;
-  const cardW = width - 28;
-  const cardH = height - 28;
-  const centerX = width / 2;
-
-  drawRoundedRectPath(ctx, cardX, cardY, cardW, cardH, 22);
-  ctx.fillStyle = '#ffffff';
-  ctx.fill();
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = '#e2e8f0';
-  ctx.stroke();
-
-  // 1) Sheet Name Title
-  ctx.direction = 'ltr';
-  ctx.textBaseline = 'top';
-  ctx.textAlign = 'center';
-  ctx.fillStyle = '#0f172a';
-  let titleSize = 36;
-  const maxTitleW = cardW - 44;
-  while (titleSize > 20) {
-    ctx.font = `700 ${titleSize}px "Cairo", "Segoe UI", Arial, sans-serif`;
-    if (ctx.measureText(item.sheetName).width <= maxTitleW) break;
-    titleSize -= 2;
-  }
-  ctx.fillText(item.sheetName, centerX, 46, maxTitleW);
-
-  // 2) Type Subtitle (سالب / موجب / Mix / مختلط / صفحة إضافية)
-  ctx.fillStyle = '#1d4ed8';
-  ctx.font = '600 25px "Cairo", "Segoe UI", Arial, sans-serif';
-  ctx.fillText(typeLabel, centerX, 98, maxTitleW);
-
-  // 3) Side-by-side SPH & CYL boxes (matching dir="ltr" grid)
-  const boxTop = 150;
-  const boxH = 78;
-  const boxGap = 14;
-  const innerPadX = 24;
-  const boxW = (cardW - innerPadX * 2 - boxGap) / 2;
-  const leftBoxX = cardX + innerPadX;
-  const rightBoxX = leftBoxX + boxW + boxGap;
-
-  const drawPowerBox = (x: number, label: string, val: string) => {
-    drawRoundedRectPath(ctx, x, boxTop, boxW, boxH, 14);
-    ctx.fillStyle = '#f8fafc';
-    ctx.fill();
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = '#e2e8f0';
-    ctx.stroke();
-
-    const maxInner = boxW - 20;
-    let fontSize = 26;
-    let labelFont = `700 ${fontSize}px "Cairo", "Segoe UI", Arial, sans-serif`;
-    let valFont = `700 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`;
-    ctx.font = labelFont;
-    let labelW = ctx.measureText(`${label} `).width;
-    ctx.font = valFont;
-    let valW = ctx.measureText(val).width;
-
-    while (fontSize > 15 && labelW + valW > maxInner) {
-      fontSize -= 2;
-      labelFont = `700 ${fontSize}px "Cairo", "Segoe UI", Arial, sans-serif`;
-      valFont = `700 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`;
-      ctx.font = labelFont;
-      labelW = ctx.measureText(`${label} `).width;
-      ctx.font = valFont;
-      valW = ctx.measureText(val).width;
-    }
-
-    const totalW = labelW + valW;
-    const startX = x + (boxW - totalW) / 2;
-    const midY = boxTop + boxH / 2 + 1;
-
-    ctx.textBaseline = 'middle';
-    ctx.textAlign = 'left';
-    ctx.font = labelFont;
-    ctx.fillStyle = '#475569';
-    ctx.fillText(`${label} `, startX, midY);
-
-    ctx.font = valFont;
-    ctx.fillStyle = '#0f172a';
-    ctx.fillText(val, startX + labelW, midY);
-  };
-
-  drawPowerBox(leftBoxX, 'SPH:', signed.sph);
-  drawPowerBox(rightBoxX, 'CYL:', signed.cyl);
-
-  // 4) Large crisp QR code centered cleanly in lower portion (no stock quantity shown)
-  if (includeQr) {
-    const qrSize = 480;
-    const qrX = Math.round((width - qrSize) / 2);
-    const qrY = 292;
-    const qrCanvas = document.createElement('canvas');
-    renderQrCodeToCanvas(qrCanvas, payload, { size: qrSize, margin: 4 });
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(qrCanvas, qrX, qrY, qrSize, qrSize);
-  }
-
-  ctx.restore();
-  return canvas;
-}
-
-function drawVectorQrToPdf(
-  pdf: jsPDF,
-  payload: string,
-  xMm: number,
-  yMm: number,
-  sizeMm: number,
-): void {
-  const ecl = payload.length <= 16 ? 'M' : 'L';
-  const qr = QRCode.create(payload, { errorCorrectionLevel: ecl });
-  const modules = qr.modules.size;
-  const quiet = 4;
-  const cellMm = sizeMm / (modules + quiet * 2);
-  const ox = xMm + quiet * cellMm;
-  const oy = yMm + quiet * cellMm;
-
-  pdf.setFillColor(255, 255, 255);
-  pdf.rect(xMm, yMm, sizeMm, sizeMm, 'F');
-  pdf.setFillColor(0, 0, 0);
-
-  for (let r = 0; r < modules; r += 1) {
-    let runStart = -1;
-    for (let c = 0; c <= modules; c += 1) {
-      const dark = c < modules && Boolean(qr.modules.get(r, c));
-      if (dark && runStart === -1) {
-        runStart = c;
-      } else if (!dark && runStart !== -1) {
-        pdf.rect(
-          ox + runStart * cellMm,
-          oy + r * cellMm,
-          (c - runStart) * cellMm + 0.01,
-          cellMm + 0.01,
-          'F',
-        );
-        runStart = -1;
-      }
-    }
-  }
-}
-
-function buildLensQrPdfBlobSync(
-  batchItems: QrItem[],
-  layoutMode: PdfExportLayout,
-): Blob {
-  const qrSizeMm = 480 / QR_CARD_PX_PER_MM;
-  const qrXMm = ((QR_CARD_WIDTH_MM * QR_CARD_PX_PER_MM - 480) / 2) / QR_CARD_PX_PER_MM;
-  const qrYMm = 292 / QR_CARD_PX_PER_MM;
-
-  // Cache each unique lens card background so repeated copies (e.g. 6 pieces) reuse one PDF XObject
-  const cardImageCache = new Map<string, { dataUrl: string; alias: string; payload: string }>();
-  const getCachedCardAsset = (item: QrItem) => {
-    const cached = cardImageCache.get(item.key);
-    if (cached) return cached;
-    const cardCanvas = renderLensQrCardToCanvas(item, { includeQr: false, scale: 0.75 });
-    const asset = {
-      dataUrl: cardCanvas.toDataURL('image/jpeg', 0.9),
-      alias: `qr_card_${cardImageCache.size}`,
-      payload: buildLensQRPayload(item.sheetId, item.sph, item.cyl, item.sheetName),
-    };
-    cardImageCache.set(item.key, asset);
-    return asset;
-  };
-
-  if (layoutMode === 'a4-16') {
-    const pdf = new jsPDF({
-      compress: true,
-      orientation: 'portrait',
-      unit: 'mm',
-      format: 'a4',
-    });
-    const grid = computeLensQrA4GridPlacements(batchItems.length);
-    const totalPages = Math.max(1, Math.ceil(batchItems.length / grid.perPage));
-    for (let p = 1; p < totalPages; p += 1) {
-      pdf.addPage('a4', 'portrait');
-    }
-
-    for (let i = 0; i < batchItems.length; i += 1) {
-      const item = batchItems[i];
-      const place = grid.placements[i];
-      pdf.setPage(place.pageIndex + 1);
-
-      const asset = getCachedCardAsset(item);
-      pdf.addImage(
-        asset.dataUrl,
-        'JPEG',
-        place.xMm,
-        place.yMm,
-        place.widthMm,
-        place.heightMm,
-        asset.alias,
-      );
-      drawVectorQrToPdf(pdf, asset.payload, place.xMm + qrXMm, place.yMm + qrYMm, qrSizeMm);
-
-      // Subtle cut guide outline for scissors/cutter separation
-      pdf.setDrawColor(203, 213, 225);
-      pdf.setLineWidth(0.15);
-      pdf.rect(place.xMm, place.yMm, place.widthMm, place.heightMm);
-    }
-
-    const blob = pdf.output('blob');
-    if (!(blob instanceof Blob)) {
-      throw new Error('تعذر إنشاء ملف PDF بمقاس A4.');
-    }
-    return blob;
-  }
-
-  const pdf = new jsPDF({
-    compress: true,
-    orientation: 'portrait',
-    unit: 'mm',
-    format: [QR_CARD_WIDTH_MM, QR_CARD_HEIGHT_MM],
-  });
-
-  for (let i = 0; i < batchItems.length; i += 1) {
-    const item = batchItems[i];
-    if (i > 0) {
-      pdf.addPage([QR_CARD_WIDTH_MM, QR_CARD_HEIGHT_MM], 'portrait');
-    }
-    const asset = getCachedCardAsset(item);
-    pdf.addImage(
-      asset.dataUrl,
-      'JPEG',
-      0,
-      0,
-      QR_CARD_WIDTH_MM,
-      QR_CARD_HEIGHT_MM,
-      asset.alias,
-    );
-    drawVectorQrToPdf(pdf, asset.payload, qrXMm, qrYMm, qrSizeMm);
-  }
-
-  const blob = pdf.output('blob');
-  if (!(blob instanceof Blob)) {
-    throw new Error('تعذر إنشاء ملف PDF لهذا الدفعة.');
-  }
-  return blob;
-}
-
-function buildSafeQrFilename(item: QrItem): string {
-  return `QR-${item.sheetName}-SPH-${item.sph}-CYL-${item.cyl}`.replace(
-    /[^\w\-.\u0600-\u06FF]/g,
-    '_',
-  );
-}
+const INITIAL_VISIBLE_CARDS = 48;
+const LOAD_MORE_STEP = 48;
+const LENS_PDF_HEADER = 'MIDO OPTICS — Lens QR Labels';
+const LENS_PDF_PREFIX = 'mido-optics-lens-qr-labels';
 
 export function QrCatalogView({ data }: QrCatalogViewProps) {
-  const [query, setQuery] = useState('');
+  const [labelSettings, setLabelSettings] = useState<LensQrLabelSettings>(() =>
+    loadLensQrLabelSettings()
+  );
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [copiesById, setCopiesById] = useState<Record<string, number>>({});
+  const [searchQuery, setSearchQuery] = useState('');
   const [sheetFilter, setSheetFilter] = useState<SheetId | 'all'>('all');
-  const [printTemplate, setPrintTemplate] = useState<StickerTemplate>('a4-16');
-  const [downloadError, setDownloadError] = useState('');
-  const [readyDownloads, setReadyDownloads] = useState<ReadyDownloadFile[]>([]);
-  const [previewFile, setPreviewFile] = useState<ReadyDownloadFile | null>(null);
-  const [printJob, setPrintJob] = useState<PrintJobState | null>(null);
-  const qrRefs = useRef(new Map<string, HTMLDivElement>());
-  const activeBlobUrlsRef = useRef(new Set<string>());
-  const readyBannerRef = useRef<HTMLDivElement | null>(null);
-  const exportBatchSeqRef = useRef(0);
-  const sheets = useMemo(() => getOrderedSheetIds(data), [data]);
-  const canNativeShareFiles =
-    typeof navigator !== 'undefined' && typeof navigator.share === 'function';
-  const isEmbeddedIframe = useMemo(() => {
-    try {
-      return typeof window !== 'undefined' && window.self !== window.top;
-    } catch {
-      return true;
-    }
-  }, []);
-  const standaloneHref = typeof window !== 'undefined' ? window.location.href : '#';
+  const [registry, setRegistry] = useState<LensQrRegistry>(() => loadLensQrRegistry());
+  const [statusFilter, setStatusFilter] = useState<LensQrStatusFilter>('all');
+  const [confirmResetRegistry, setConfirmResetRegistry] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_CARDS);
+  const [dimDrafts, setDimDrafts] = useState<Record<QrDimField, string>>(() => {
+    const initial = loadLensQrLabelSettings();
+    return {
+      widthMm: String(initial.labelWidthMm || 40),
+      heightMm: String(initial.labelHeightMm || 26),
+      qrSizeMm: String(initial.qrConfig.qrSizeMm),
+      borderInsetMm: String(initial.qrConfig.borderInsetMm),
+      textScalePct: String(initial.qrConfig.textScalePct),
+    };
+  });
+  const [previewMode, setPreviewMode] = useState<'single' | 'a4'>('single');
+  const [a4Scope, setA4Scope] = useState<'selection' | 'all_stock'>('selection');
+  const [showDimensions, setShowDimensions] = useState(true);
+  const [focusedKey, setFocusedKey] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string>('');
 
-  // One QR per stocked measurement, across minus, plus, mix, and custom sheets.
-  // Matrix convention is fixed: each row is SPH and each column is CYL.
-  const items = useMemo<QrItem[]>(
+  const {
+    labelPreset,
+    labelWidthMm,
+    labelHeightMm,
+    footerStyle,
+    qrConfig,
+  } = labelSettings;
+  const themeId: QrLabelThemeId = 'minimal_black';
+
+  const updateSettings = (patch: Partial<LensQrLabelSettings>) => {
+    setLabelSettings((prev) => {
+      const next: LensQrLabelSettings = { ...prev, ...patch };
+      saveLensQrLabelSettings(next);
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    setDimDrafts((prev) => ({
+      ...prev,
+      widthMm: String(labelWidthMm || 40),
+      heightMm: String(labelHeightMm || 26),
+    }));
+  }, [labelWidthMm, labelHeightMm]);
+
+  useEffect(() => {
+    if (!statusMessage) return;
+    const timer = window.setTimeout(() => setStatusMessage(''), 4200);
+    return () => window.clearTimeout(timer);
+  }, [statusMessage]);
+
+  const sheetIds = useMemo(() => getOrderedSheetIds(data), [data]);
+
+  const items = useMemo<LensQrCatalogItem[]>(
     () => getLensQrCatalogItems({ sheets: data.sheets, sheetOrder: data.sheetOrder }),
-    [data.sheets, data.sheetOrder],
+    [data.sheets, data.sheetOrder]
   );
 
-  const filtered = useMemo(() => {
-    const needle = query.trim().toLocaleLowerCase();
-    return items.filter((item) => {
-      if (sheetFilter !== 'all' && item.sheetId !== sheetFilter) return false;
-      if (!needle) return true;
+  useEffect(() => {
+    if (sheetFilter !== 'all' && !sheetIds.includes(sheetFilter)) {
+      setSheetFilter('all');
+    }
+  }, [sheetFilter, sheetIds]);
+
+  const sheetCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const item of items) {
+      map.set(item.sheetId, (map.get(item.sheetId) ?? 0) + 1);
+    }
+    return map;
+  }, [items]);
+
+  const itemsInActiveSheet = useMemo(
+    () =>
+      sheetFilter === 'all'
+        ? items
+        : items.filter((item) => item.sheetId === sheetFilter),
+    [items, sheetFilter]
+  );
+
+  const statusCounts = useMemo(
+    () => computeLensQrStatusCounts(itemsInActiveSheet, registry),
+    [itemsInActiveSheet, registry]
+  );
+
+  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+
+  const filteredItems = useMemo(() => {
+    const q = searchQuery.trim().toLocaleLowerCase();
+    const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
+    return itemsInActiveSheet.filter((item) => {
+      if (statusFilter === 'selected') {
+        if (!selectedIdSet.has(item.key)) return false;
+      } else if (statusFilter !== 'all') {
+        const info = getLensQrStatusInfo(item, registry);
+        if (statusFilter === 'needs_qr' && info.status === 'generated') return false;
+        if (statusFilter === 'pending' && info.status !== 'pending') return false;
+        if (statusFilter === 'outdated' && info.status !== 'outdated') return false;
+        if (statusFilter === 'generated' && info.status !== 'generated') return false;
+      }
+      if (tokens.length === 0) return true;
       const signed = getSignedLensPowers(item);
-      return `${item.sheetName} ${item.sph} ${item.cyl} ${signed.sph} ${signed.cyl}`
-        .toLocaleLowerCase()
-        .includes(needle);
+      const displaySheet = getLensDisplaySheetName(item.sheetId, item.sheetName);
+      const hay = `${displaySheet} ${item.sheetName} ${item.sph} ${item.cyl} ${signed.sph} ${signed.cyl}`.toLocaleLowerCase();
+      return tokens.every((t) => hay.includes(t));
     });
-  }, [items, query, sheetFilter]);
+  }, [itemsInActiveSheet, searchQuery, statusFilter, registry, selectedIdSet]);
 
   useEffect(() => {
-    const writer = new BrowserQRCodeSvgWriter();
-    for (const item of filtered) {
-      const target = qrRefs.current.get(item.key);
-      if (!target) continue;
-      const payload = buildLensQRPayload(item.sheetId, item.sph, item.cyl, item.sheetName);
-      if (target.dataset.generated === payload) continue;
-      try {
-        const svg = writer.write(payload, 144, 144);
-        svg.setAttribute('role', 'img');
-        svg.setAttribute('aria-label', `QR ${item.sheetName} — row SPH ${item.sph} — column CYL ${item.cyl}`);
-        svg.style.width = '100%';
-        svg.style.height = 'auto';
-        target.replaceChildren(svg);
-        target.dataset.generated = payload;
-      } catch {
-        target.textContent = 'تعذر إنشاء QR';
+    setVisibleCount(INITIAL_VISIBLE_CARDS);
+  }, [searchQuery, sheetFilter, statusFilter]);
+
+  const visibleItems = useMemo(
+    () => filteredItems.slice(0, visibleCount),
+    [filteredItems, visibleCount]
+  );
+
+  const updateQrConfig = (patch: Partial<QrLabelCustomConfig>) => {
+    setLabelSettings((prev) => {
+      const nextConfig = normalizeQrLabelConfig({ ...prev.qrConfig, ...patch });
+      const next: LensQrLabelSettings = { ...prev, qrConfig: nextConfig };
+      saveLensQrLabelSettings(next);
+      return next;
+    });
+  };
+
+  const parseLiveDim = (field: 'widthMm' | 'heightMm', fallback: number): number => {
+    const raw = dimDrafts[field].trim();
+    if (!raw || raw.endsWith('.')) return fallback;
+    const num = Number(raw);
+    if (!Number.isFinite(num) || num <= 0) return fallback;
+    const { min, max } = QR_LABEL_DIM_LIMITS[field];
+    return Math.round(Math.min(max, Math.max(min, num)) * 100) / 100;
+  };
+
+  const baseDims = useMemo(
+    () => getLabelPresetDimensions(labelPreset, labelWidthMm, labelHeightMm),
+    [labelPreset, labelWidthMm, labelHeightMm]
+  );
+
+  const effectiveDims = useMemo(
+    () => ({
+      widthMm: parseLiveDim('widthMm', baseDims.widthMm),
+      heightMm: parseLiveDim('heightMm', baseDims.heightMm),
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [dimDrafts.widthMm, dimDrafts.heightMm, baseDims.widthMm, baseDims.heightMm]
+  );
+
+  const maxDrawableQrMm = useMemo(
+    () =>
+      getMaxDrawableLabelQrMm(
+        effectiveDims.widthMm,
+        effectiveDims.heightMm,
+        qrConfig.borderInsetMm
+      ),
+    [effectiveDims.widthMm, effectiveDims.heightMm, qrConfig.borderInsetMm]
+  );
+
+  const applySizePreset = (preset: QrLabelSizePresetSpec) => {
+    const nextConfig = normalizeQrLabelConfig({
+      ...qrConfig,
+      qrSizeMm: preset.qrSizeMm,
+      borderInsetMm: preset.borderInsetMm,
+    });
+    setDimDrafts((prev) => ({
+      ...prev,
+      widthMm: String(preset.widthMm),
+      heightMm: String(preset.heightMm),
+      qrSizeMm: String(preset.qrSizeMm),
+      borderInsetMm: String(preset.borderInsetMm),
+    }));
+    updateSettings({
+      labelPreset: preset.presetKey,
+      labelWidthMm: preset.widthMm,
+      labelHeightMm: preset.heightMm,
+      qrConfig: nextConfig,
+    });
+  };
+
+  const resetLabelConfig = () => {
+    const defaults = { ...DEFAULT_LENS_QR_LABEL_SETTINGS.qrConfig };
+    setDimDrafts({
+      widthMm: String(DEFAULT_LENS_QR_LABEL_SETTINGS.labelWidthMm),
+      heightMm: String(DEFAULT_LENS_QR_LABEL_SETTINGS.labelHeightMm),
+      qrSizeMm: String(defaults.qrSizeMm),
+      borderInsetMm: String(defaults.borderInsetMm),
+      textScalePct: String(defaults.textScalePct),
+    });
+    updateSettings({
+      ...DEFAULT_LENS_QR_LABEL_SETTINGS,
+      qrConfig: defaults,
+    });
+    setStatusMessage('تم إرجاع إعدادات ومقاسات الملصق إلى الافتراضي (40×60 مم)');
+  };
+
+  const toggleItem = (key: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(key) ? prev.filter((id) => id !== key) : [...prev, key]
+    );
+  };
+
+  const selectAllVisible = () => {
+    setSelectedIds(filteredItems.map((item) => item.key));
+  };
+
+  const selectByQty = () => {
+    const map: Record<string, number> = {};
+    const ids: string[] = [];
+    for (const item of filteredItems) {
+      if (item.qty > 0) {
+        ids.push(item.key);
+        map[item.key] = Math.min(200, item.qty);
       }
     }
-  }, [filtered]);
-
-  const setQrRef = (key: string) => (node: HTMLDivElement | null) => {
-    if (node) qrRefs.current.set(key, node);
-    else qrRefs.current.delete(key);
+    setSelectedIds(ids);
+    setCopiesById((prev) => ({ ...prev, ...map }));
   };
 
-  useEffect(() => {
-    const urls = activeBlobUrlsRef.current;
-    return () => {
-      for (const url of urls) {
-        URL.revokeObjectURL(url);
+  const selectAllInventory = () => {
+    setSelectedIds(itemsInActiveSheet.map((item) => item.key));
+  };
+
+  const selectAllNeedsQr = () => {
+    const ids: string[] = [];
+    const nextCopies: Record<string, number> = {};
+    for (const item of itemsInActiveSheet) {
+      const info = getLensQrStatusInfo(item, registry);
+      if (info.status !== 'generated') {
+        ids.push(item.key);
+        const suggestedQty =
+          info.status === 'outdated' && info.addedQty > 0 ? info.addedQty : item.qty;
+        nextCopies[item.key] = Math.min(200, Math.max(1, suggestedQty));
       }
-      urls.clear();
-    };
-  }, []);
+    }
+    if (ids.length === 0) {
+      setStatusMessage('كل العدسات في هذه الصفحة تم إنشاء كود QR محدّث لها بالفعل');
+      return;
+    }
+    setSelectedIds(ids);
+    setCopiesById((prev) => ({ ...prev, ...nextCopies }));
+    setStatusFilter('needs_qr');
+    setStatusMessage(`تم تحديد ${ids.length} مقاس يحتاج QR جديد أو محدّث`);
+  };
 
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const clearPrintJob = () => setPrintJob(null);
-    window.addEventListener('afterprint', clearPrintJob);
-    return () => window.removeEventListener('afterprint', clearPrintJob);
-  }, []);
-
-  const triggerBatchPrint = (printItems: QrItem[], layout: PdfExportLayout) => {
-    setPrintJob({ items: printItems, layout });
-    window.requestAnimationFrame(() => {
-      window.requestAnimationFrame(() => {
-        window.print();
-      });
+  const markItemsAsGenerated = (exportedItems: readonly LensQrCatalogItem[]) => {
+    if (exportedItems.length === 0) return;
+    setRegistry((prev) => {
+      const next = markLensQrItemsGenerated(prev, exportedItems);
+      saveLensQrRegistry(next);
+      return next;
     });
   };
 
-  const presentReadyBatch = (
-    drafts: Array<{
-      blob: Blob;
-      filename: string;
-      isPdf: boolean;
-      dataUrl?: string;
-      printItems: QrItem[];
-      printLayout: PdfExportLayout;
-    }>,
+  const handleResetRegistry = () => {
+    setRegistry({});
+    saveLensQrRegistry({});
+    setConfirmResetRegistry(false);
+    setStatusMessage('تم تصفير سجل QR؛ أصبحت جميع العدسات بانتظار إنشاء جديد');
+  };
+
+  const selectedItems = useMemo(
+    () => items.filter((item) => selectedIdSet.has(item.key)),
+    [items, selectedIdSet]
+  );
+
+  const focusedItem = useMemo(() => {
+    if (focusedKey) {
+      const found = items.find((item) => item.key === focusedKey);
+      if (found) return found;
+    }
+    if (selectedItems.length > 0) return selectedItems[0];
+    return filteredItems[0] || items[0] || null;
+  }, [focusedKey, items, selectedItems, filteredItems]);
+
+  const focusedLabelItem: PrintableLabelItem = useMemo(
+    () =>
+      focusedItem
+        ? lensItemToPrintableLabel(focusedItem, 1)
+        : SAMPLE_LENS_PREVIEW_ITEM,
+    [focusedItem]
+  );
+
+  const targetItemsForBatch = useMemo(() => {
+    const raw = selectedItems.length > 0 ? selectedItems : focusedItem ? [focusedItem] : [];
+    return sortLensQrItemsByCyl(raw, sheetIds);
+  }, [selectedItems, focusedItem, sheetIds]);
+
+  const expandedPreviewItems = useMemo(() => {
+    if (targetItemsForBatch.length === 0) return [SAMPLE_LENS_PREVIEW_ITEM];
+    return expandPrintableLabels(
+      targetItemsForBatch.map((item) =>
+        lensItemToPrintableLabel(item, copiesById[item.key] ?? 1)
+      )
+    );
+  }, [targetItemsForBatch, copiesById]);
+
+  const a4StockItems = useMemo(
+    () =>
+      sortLensQrItemsByCyl(
+        filteredItems.filter((item) => item.qty > 0),
+        sheetIds
+      ),
+    [filteredItems, sheetIds]
+  );
+
+  const expandedAllStockItems = useMemo(() => {
+    if (a4StockItems.length === 0) return expandedPreviewItems;
+    return expandPrintableLabels(
+      a4StockItems.map((item) =>
+        lensItemToPrintableLabel(item, Math.min(200, Math.max(1, item.qty)))
+      )
+    );
+  }, [a4StockItems, expandedPreviewItems]);
+
+  const activeA4PreviewItems =
+    a4Scope === 'all_stock' ? expandedAllStockItems : expandedPreviewItems;
+
+  const a4GridMeta = useMemo(
+    () =>
+      computeA4GridLayout(
+        activeA4PreviewItems.length,
+        effectiveDims.widthMm,
+        effectiveDims.heightMm
+      ),
+    [activeA4PreviewItems.length, effectiveDims.widthMm, effectiveDims.heightMm]
+  );
+
+  const handleDownloadPdf = (
+    overridePreset?: InvLabelPreset,
+    overrideItems?: PrintableLabelItem[],
+    exportedLensItems?: readonly LensQrCatalogItem[]
   ) => {
-    exportBatchSeqRef.current += 1;
-    const batchId = exportBatchSeqRef.current;
-    const nextUrls = new Set<string>();
-    const nextFiles: ReadyDownloadFile[] = drafts.map((draft, idx) => {
-      const url = URL.createObjectURL(draft.blob);
-      nextUrls.add(url);
-      return {
-        key: `${batchId}-${idx}-${draft.filename}`,
-        filename: draft.filename,
-        url,
-        dataUrl: draft.dataUrl,
-        blob: draft.blob,
-        mimeType: draft.isPdf ? 'application/pdf' : 'image/png',
-        sizeLabel: formatBytesLabel(draft.blob.size),
-        isPdf: draft.isPdf,
-        printItems: draft.printItems,
-        printLayout: draft.printLayout,
-      };
+    const isAllStockA4 =
+      overridePreset === 'a4_grid' && previewMode === 'a4' && a4Scope === 'all_stock';
+    const sourceItems =
+      overrideItems ??
+      (isAllStockA4
+        ? activeA4PreviewItems
+        : targetItemsForBatch.map((item) =>
+            lensItemToPrintableLabel(item, copiesById[item.key] ?? 1)
+          ));
+    if (sourceItems.length === 0) {
+      setStatusMessage('اختر عدسة واحدة على الأقل');
+      return;
+    }
+    const chosenPreset = overridePreset ?? labelPreset;
+    const res = downloadBarcodeLabelsPdf({
+      items: sourceItems,
+      preset: chosenPreset,
+      labelWidthMm: effectiveDims.widthMm,
+      labelHeightMm: effectiveDims.heightMm,
+      showPrice: true,
+      footerStyle,
+      themeId,
+      qrSizeMm: qrConfig.qrSizeMm,
+      borderInsetMm: qrConfig.borderInsetMm,
+      textScalePct: qrConfig.textScalePct,
+      headerTitle: LENS_PDF_HEADER,
+      filenamePrefix: LENS_PDF_PREFIX,
     });
+    const itemsToMark =
+      exportedLensItems ?? (isAllStockA4 ? a4StockItems : targetItemsForBatch);
+    markItemsAsGenerated(itemsToMark);
+    setStatusMessage(
+      `تم تحميل ${res.labelCount} ملصق في ${res.pageCount} صفحة PDF (${effectiveDims.widthMm}×${effectiveDims.heightMm} مم)`
+    );
+  };
 
-    for (const prevUrl of activeBlobUrlsRef.current) {
-      if (!nextUrls.has(prevUrl)) {
-        URL.revokeObjectURL(prevUrl);
-      }
+  const handleOpenPrintPreview = (overridePreset?: InvLabelPreset) => {
+    if (targetItemsForBatch.length === 0) {
+      setStatusMessage('اختر عدسة واحدة على الأقل');
+      return;
     }
-    activeBlobUrlsRef.current = nextUrls;
-    setPreviewFile(null);
-    setReadyDownloads(nextFiles);
-
-    window.requestAnimationFrame(() => {
-      readyBannerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    const batch = targetItemsForBatch.map((item) =>
+      lensItemToPrintableLabel(item, copiesById[item.key] ?? 1)
+    );
+    openBarcodeLabelsPrintWindow({
+      items: batch,
+      preset: overridePreset ?? labelPreset,
+      labelWidthMm: effectiveDims.widthMm,
+      labelHeightMm: effectiveDims.heightMm,
+      showPrice: true,
+      footerStyle,
+      themeId,
+      qrSizeMm: qrConfig.qrSizeMm,
+      borderInsetMm: qrConfig.borderInsetMm,
+      textScalePct: qrConfig.textScalePct,
+      headerTitle: LENS_PDF_HEADER,
+      filenamePrefix: LENS_PDF_PREFIX,
     });
+    markItemsAsGenerated(targetItemsForBatch);
   };
 
-  const shareReadyFile = async (file: ReadyDownloadFile) => {
-    setDownloadError('');
-    try {
-      const shareFile = new File([file.blob], file.filename, { type: file.mimeType });
-      if (
-        typeof navigator !== 'undefined' &&
-        typeof navigator.share === 'function' &&
-        (!navigator.canShare || navigator.canShare({ files: [shareFile] }))
-      ) {
-        await navigator.share({
-          files: [shareFile],
-          title: file.filename,
-        });
-        return;
-      }
-      setPreviewFile(file);
-    } catch (err) {
-      if ((err as { name?: string })?.name === 'AbortError') return;
-      setPreviewFile(file);
-    }
-  };
-
-  const downloadQr = (item: QrItem) => {
-    setDownloadError('');
-    try {
-      const canvas = renderLensQrCardToCanvas(item);
-      const filename = `${buildSafeQrFilename(item)}-4x6cm.png`;
-      const dataUrl = canvas.toDataURL('image/png');
-      const blob = canvasToPngBlobSync(canvas, QR_CARD_PIXELS_PER_METER);
-      triggerBlobDownload(blob, filename);
-      presentReadyBatch([
-        {
-          blob,
-          dataUrl,
-          filename,
-          isPdf: false,
-          printItems: [item],
-          printLayout: 'label-40x60',
-        },
-      ]);
-    } catch (err) {
-      setDownloadError(err instanceof Error ? err.message : 'تعذر تنزيل صورة QR');
-    }
-  };
-
-  const expandedFiltered = useMemo(() => expandLensQrItemsByQty(filtered), [filtered]);
-  const totalStickersCount = expandedFiltered.length;
-  const activePdfLayout: PdfExportLayout =
-    printTemplate === 'label-40x60' ? 'label-40x60' : 'a4-16';
-
-  const downloadSingleQrPdf = (item: QrItem, copies = 1) => {
-    setDownloadError('');
-    try {
-      const safeCopies = Math.max(1, Math.min(500, Math.trunc(copies)));
-      const itemsToExport = Array.from({ length: safeCopies }, () => item);
-      const layout: PdfExportLayout = safeCopies > 1 ? activePdfLayout : 'label-40x60';
-      const blob = buildLensQrPdfBlobSync(itemsToExport, layout);
-      const suffix =
-        safeCopies > 1
-          ? layout === 'a4-16'
-            ? `x${safeCopies}-A4-16up`
-            : `x${safeCopies}-4x6cm`
-          : '4x6cm';
-      const filename = `${buildSafeQrFilename(item)}-${suffix}.pdf`;
-      triggerBlobDownload(blob, filename);
-      presentReadyBatch([
-        {
-          blob,
-          filename,
-          isPdf: true,
-          printItems: itemsToExport,
-          printLayout: layout,
-        },
-      ]);
-    } catch (err) {
-      setDownloadError(err instanceof Error ? err.message : 'تعذر تنزيل ملف PDF');
-    }
-  };
-
-  const downloadAllQrPdf = () => {
-    if (expandedFiltered.length === 0) return;
-    setDownloadError('');
-    try {
-      const dateStr = new Date().toISOString().slice(0, 10);
-      const chunkSize =
-        activePdfLayout === 'a4-16' ? MAX_A4_STICKERS_PER_PDF : MAX_SINGLE_PAGES_PER_PDF;
-      const totalParts = Math.ceil(expandedFiltered.length / chunkSize);
-      const drafts: Array<{
-        blob: Blob;
-        filename: string;
-        isPdf: boolean;
-        printItems: QrItem[];
-        printLayout: PdfExportLayout;
-      }> = [];
-
-      for (let part = 0; part < totalParts; part += 1) {
-        const start = part * chunkSize;
-        const batch = expandedFiltered.slice(start, start + chunkSize);
-        const blob = buildLensQrPdfBlobSync(batch, activePdfLayout);
-        const baseName =
-          activePdfLayout === 'a4-16'
-            ? `lens-qr-all-A4-16up-${dateStr}`
-            : `lens-qr-all-4x6cm-${dateStr}`;
-        const filename =
-          totalParts === 1
-            ? `${baseName}.pdf`
-            : `${baseName}-part${part + 1}-of-${totalParts}.pdf`;
-        if (part === 0) {
-          triggerBlobDownload(blob, filename);
-        }
-        drafts.push({
-          blob,
-          filename,
-          isPdf: true,
-          printItems: batch,
-          printLayout: activePdfLayout,
-        });
-      }
-      presentReadyBatch(drafts);
-    } catch (err) {
-      setDownloadError(
-        err instanceof Error
-          ? err.message
-          : 'حدث خطأ أثناء تجهيز ملف PDF لجميع الأكواد. جرّب تصفية صفحة عدسات واحدة.',
-      );
-    }
-  };
-
-  const isCompactLabel = printTemplate !== 'standard';
-  const printGridClass =
-    printTemplate === 'a4-16'
-      ? 'qr-print-a4-16'
-      : printTemplate === 'label-40x60'
-        ? 'print:grid print:grid-cols-4 print:gap-1.5'
-        : printTemplate === 'label-50x30'
-          ? 'print:grid print:grid-cols-3 print:gap-1.5'
-          : printTemplate === 'label-38x25'
-            ? 'print:grid print:grid-cols-4 print:gap-1'
-            : 'print:grid-cols-4 print:gap-2';
-  const printCardSizeClass =
-    printTemplate === 'a4-16' || printTemplate === 'label-40x60'
-      ? 'qr-print-label-40x60'
-      : printTemplate === 'label-50x30'
-        ? 'qr-print-label-50x30'
-        : printTemplate === 'label-38x25'
-          ? 'qr-print-label-38x25'
-          : '';
+  const totalSelectedCount = selectedItems.reduce(
+    (sum, item) => sum + Math.max(1, Math.min(200, Math.trunc(copiesById[item.key] ?? 1))),
+    0
+  );
 
   return (
-    <section className="space-y-4" dir="rtl">
-      <div className="flex flex-wrap items-center justify-between gap-3 print:hidden">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-bold flex items-center gap-2"><QrCode className="w-6 h-6 text-blue-600" /> دليل QR للعدسات</h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">كود مستقل لكل فردة عدسة (مقاس 4×6 سم، مع ترتيب 16 ملصقًا في كل صفحة A4 أو ملصق منفرد للطباعة الحرارية).</p>
+    <div className="space-y-4">
+      {statusMessage && (
+        <div
+          role="status"
+          className="rounded-xl border border-[#c9a24b]/50 bg-[#fbf6ea] dark:bg-[#1a2936] px-4 py-2.5 text-xs font-bold text-[#6f5213] dark:text-[#e8cf8b] flex items-center gap-2"
+        >
+          <CheckCircle2 className="w-4 h-4 shrink-0 text-[#c9a24b]" />
+          <span>{statusMessage}</span>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            aria-label="حجم ملصق الطباعة"
-            value={printTemplate}
-            onChange={(e) => setPrintTemplate(e.target.value as StickerTemplate)}
-            className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs sm:text-sm"
-          >
-            <option value="a4-16">صفحة A4 · 16 QR (مقاس 4×6 سم)</option>
-            <option value="label-40x60">ملصق حراري 4×6 سم (ملصق/صفحة)</option>
-            <option value="standard">بطاقات قياسية (A4)</option>
-            <option value="label-50x30">ملصق حراري 50×30 مم</option>
-            <option value="label-38x25">ملصق حراري 38×25 مم</option>
-          </select>
+      )}
+
+      {/* Studio Controls Header */}
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#15232f] p-4 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-base font-extrabold text-slate-900 dark:text-white">
+              ملصقات QR
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+              تصميم حراري فاخر بسيط · {effectiveDims.widthMm}×{effectiveDims.heightMm} مم · سعة A4:{' '}
+              {a4GridMeta.cols}×{a4GridMeta.rows} ({a4GridMeta.perPage} ملصق/صفحة)
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="text-slate-500 dark:text-slate-400 font-semibold tabular-nums">
+              المحدد: {selectedItems.length} ({totalSelectedCount || 0} ملصق)
+            </span>
+          </div>
+        </div>
+
+        {/* Size Controls */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+          <div>
+            <label
+              htmlFor="lens-qr-preset"
+              className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1"
+            >
+              قالب المقاس والطباعة
+            </label>
+            <select
+              id="lens-qr-preset"
+              value={labelPreset}
+              onChange={(e) => {
+                const nextPreset = e.target.value as InvLabelPreset;
+                const dims =
+                  nextPreset === 'thermal_40x26'
+                    ? { labelWidthMm: 40, labelHeightMm: 26 }
+                    : nextPreset === 'thermal_40x60'
+                    ? { labelWidthMm: 40, labelHeightMm: 60 }
+                    : nextPreset === 'thermal_50x30'
+                    ? { labelWidthMm: 50, labelHeightMm: 30 }
+                    : nextPreset === 'thermal_40x20'
+                    ? { labelWidthMm: 40, labelHeightMm: 20 }
+                    : nextPreset === 'a4_grid'
+                    ? { labelWidthMm: effectiveDims.widthMm, labelHeightMm: effectiveDims.heightMm }
+                    : {};
+                updateSettings({ labelPreset: nextPreset, ...dims });
+                if (nextPreset === 'a4_grid') setPreviewMode('a4');
+              }}
+              className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-xs font-semibold"
+            >
+              <option value="thermal_40x60">Thermal 40 × 60 mm (4×6 سم — افتراضي)</option>
+              <option value="a4_grid">
+                صفحة A4 متعددة ({effectiveDims.widthMm}×{effectiveDims.heightMm} مم)
+              </option>
+              <option value="thermal_50x30">Thermal 50 × 30 mm</option>
+              <option value="thermal_40x26">Thermal 40 × 26 mm</option>
+              <option value="thermal_40x20">Thermal 40 × 20 mm</option>
+              <option value="custom">مقاس مخصص (مم)</option>
+            </select>
+          </div>
+
+          <div>
+            <label
+              htmlFor="lens-qr-width"
+              className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1"
+            >
+              العرض (مم)
+            </label>
+            <input
+              id="lens-qr-width"
+              type="number"
+              min="20"
+              max="200"
+              value={labelWidthMm}
+              onChange={(e) =>
+                updateSettings({
+                  labelWidthMm: Math.max(20, Math.min(200, Number(e.target.value) || 40)),
+                })
+              }
+              className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-xs font-mono tabular-nums"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="lens-qr-height"
+              className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1"
+            >
+              الارتفاع (مم)
+            </label>
+            <input
+              id="lens-qr-height"
+              type="number"
+              min="12"
+              max="150"
+              value={labelHeightMm}
+              onChange={(e) =>
+                updateSettings({
+                  labelHeightMm: Math.max(12, Math.min(150, Number(e.target.value) || 60)),
+                })
+              }
+              className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-xs font-mono tabular-nums"
+            />
+          </div>
+        </div>
+
+        {/* Export & Print Buttons */}
+        <div className="flex flex-wrap items-center gap-2 pt-1">
           <button
             type="button"
-            disabled={totalStickersCount === 0}
-            onClick={downloadAllQrPdf}
-            className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-white text-xs sm:text-sm font-semibold hover:bg-emerald-700 disabled:opacity-50"
+            disabled={targetItemsForBatch.length === 0}
+            onClick={() =>
+              handleDownloadPdf(
+                labelPreset === 'thermal_40x26'
+                  ? 'thermal_40x26'
+                  : labelPreset === 'a4_grid'
+                  ? 'custom'
+                  : labelPreset
+              )
+            }
+            className="min-h-[40px] px-4 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-bold inline-flex items-center gap-2 cursor-pointer disabled:opacity-50 whitespace-nowrap"
           >
-            <FileDown className="w-4 h-4" />
+            <Download className="w-4 h-4" />
             <span>
-              {activePdfLayout === 'a4-16'
-                ? `تنزيل جميع QR (A4 16/صفحة · ${totalStickersCount} ملصق)`
-                : `تنزيل جميع QR (4×6 سم · ${totalStickersCount} ملصق)`}
+              PDF حراري {effectiveDims.widthMm}×{effectiveDims.heightMm} مم (
+              {expandedPreviewItems.length})
             </span>
           </button>
+
           <button
             type="button"
-            disabled={totalStickersCount === 0}
-            onClick={() => triggerBatchPrint(expandedFiltered, activePdfLayout)}
-            className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-white text-xs sm:text-sm font-semibold hover:bg-blue-700 disabled:opacity-50"
+            disabled={targetItemsForBatch.length === 0}
+            onClick={() => handleDownloadPdf('a4_grid')}
+            className="min-h-[40px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-slate-900 dark:text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer disabled:opacity-50 hover:border-slate-900 dark:hover:border-slate-400 whitespace-nowrap"
           >
-            <Printer className="w-4 h-4" /> طباعة / حفظ PDF
+            <FileText className="w-4 h-4" />
+            <span>PDF صفحة A4 ({a4GridMeta.pageCount} ص)</span>
           </button>
+
+          <button
+            type="button"
+            disabled={targetItemsForBatch.length === 0}
+            onClick={() => handleOpenPrintPreview()}
+            className="min-h-[40px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-50 hover:border-slate-400 whitespace-nowrap"
+          >
+            <Printer className="w-4 h-4" />
+            <span>فتح معاينة الطباعة</span>
+          </button>
+
+          {labelWidthMm !== 40 || labelHeightMm !== 60 ? (
+            <button
+              type="button"
+              onClick={resetLabelConfig}
+              className="min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer hover:border-slate-400 whitespace-nowrap"
+            >
+              إرجاع 40×60 مم
+            </button>
+          ) : null}
+
+          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+            الترتيب في PDF: حسب CYL ثم SPH
+          </span>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-[1fr_220px] gap-3 print:hidden">
-        <label className="relative block"><Search className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="ابحث باسم الصفحة أو SPH أو CYL..." className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 py-3 pr-10 pl-3 outline-none focus:ring-2 focus:ring-blue-500" /></label>
-        <select value={sheetFilter} onChange={(e) => setSheetFilter(e.target.value as SheetId | 'all')} className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-3"><option value="all">كل صفحات العدسات</option>{sheets.map((id) => <option key={id} value={id}>{data.sheets[id]?.name || id}</option>)}</select>
+      {/* Custom Label Dimensions & Presets (single unified label style) */}
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#15232f] p-4 sm:p-5 space-y-3">
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-extrabold flex items-center gap-2 text-slate-900 dark:text-white">
+              <Ruler className="w-4 h-4 text-[#c9a24b]" />
+              <span>التحكم في مقاسات الملصق (بالمليمتر)</span>
+            </h3>
+
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              {QR_LABEL_SIZE_PRESETS.map((preset) => {
+                const isMatch =
+                  Math.abs(effectiveDims.widthMm - preset.widthMm) < 0.05 &&
+                  Math.abs(effectiveDims.heightMm - preset.heightMm) < 0.05 &&
+                  Math.abs(qrConfig.qrSizeMm - preset.qrSizeMm) < 0.05 &&
+                  Math.abs(qrConfig.borderInsetMm - preset.borderInsetMm) < 0.05;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => applySizePreset(preset)}
+                    className={`px-2.5 py-1 rounded-lg border font-bold cursor-pointer transition-colors ${
+                      isMatch
+                        ? 'bg-[#c9a24b] border-[#a8832f] text-white'
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-slate-600 dark:text-slate-300 hover:border-[#c9a24b]'
+                    }`}
+                  >
+                    {preset.labelAr}
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                onClick={resetLabelConfig}
+                className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-slate-800 dark:hover:text-white inline-flex items-center gap-1 cursor-pointer"
+                title="إرجاع الافتراضي"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>افتراضي</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
+            {(
+              [
+                ['widthMm', 'عرض الملصق (مم)'],
+                ['heightMm', 'ارتفاع الملصق (مم)'],
+                ['qrSizeMm', 'حجم QR (مم)'],
+                ['borderInsetMm', 'هامش الإطار (مم)'],
+                ['textScalePct', 'حجم الخط (%)'],
+              ] as const
+            ).map(([field, label]) => {
+              const limits = QR_LABEL_DIM_LIMITS[field];
+              return (
+                <label key={field} className="block space-y-1">
+                  <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                    {label}
+                  </span>
+                  <input
+                    type="number"
+                    step="any"
+                    inputMode="decimal"
+                    dir="ltr"
+                    value={dimDrafts[field]}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setDimDrafts((prev) => ({ ...prev, [field]: raw }));
+                      const trimmed = raw.trim();
+                      if (!trimmed || trimmed.endsWith('.')) return;
+                      const num = Number(trimmed);
+                      if (!Number.isFinite(num)) return;
+                      if (field === 'borderInsetMm' ? num < 0 : num <= 0) return;
+                      if (
+                        field === 'qrSizeMm' ||
+                        field === 'borderInsetMm' ||
+                        field === 'textScalePct'
+                      ) {
+                        updateQrConfig({ [field]: num });
+                      }
+                    }}
+                    onBlur={() => {
+                      const raw = dimDrafts[field].trim();
+                      const num = Number(raw);
+                      const invalid =
+                        raw === '' ||
+                        !Number.isFinite(num) ||
+                        (field === 'borderInsetMm' ? num < 0 : num <= 0);
+                      if (invalid) {
+                        const fallbackVal =
+                          field === 'widthMm'
+                            ? effectiveDims.widthMm
+                            : field === 'heightMm'
+                            ? effectiveDims.heightMm
+                            : qrConfig[field];
+                        setDimDrafts((prev) => ({ ...prev, [field]: String(fallbackVal) }));
+                        return;
+                      }
+                      const clamped = Math.min(limits.max, Math.max(limits.min, num));
+                      const rounded =
+                        field === 'textScalePct'
+                          ? Math.round(clamped)
+                          : Math.round(clamped * 100) / 100;
+                      setDimDrafts((prev) => ({ ...prev, [field]: String(rounded) }));
+                      if (field === 'widthMm' || field === 'heightMm') {
+                        const nextW = field === 'widthMm' ? rounded : effectiveDims.widthMm;
+                        const nextH = field === 'heightMm' ? rounded : effectiveDims.heightMm;
+                        const nextPreset = resolvePresetAfterDimensionChange(
+                          labelPreset,
+                          nextW,
+                          nextH
+                        );
+                        updateSettings({
+                          labelPreset: nextPreset,
+                          labelWidthMm: nextW,
+                          labelHeightMm: nextH,
+                        });
+                      } else {
+                        updateQrConfig({ [field]: rounded });
+                      }
+                    }}
+                    className="w-full min-h-[36px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#f8fafc] dark:bg-[#0d1722] font-mono-num font-bold text-xs focus:outline-none focus:border-[#c9a24b]"
+                  />
+                  {field === 'qrSizeMm' && qrConfig.qrSizeMm > maxDrawableQrMm && (
+                    <span className="block text-[10px] text-amber-600 dark:text-amber-400 leading-tight">
+                      يتناسب داخل الملصق حتى {maxDrawableQrMm} مم
+                    </span>
+                  )}
+                </label>
+              );
+            })}
+
+            <div className="rounded-xl border border-[#c9a24b]/40 bg-[#fbf6ea] dark:bg-[#1a2936] px-3 py-2 flex flex-col justify-center">
+              <span className="text-[10px] font-bold text-[#8f6c1e] dark:text-[#e8cf8b]">
+                السعة التلقائية A4
+              </span>
+              <span
+                className="text-sm font-extrabold font-mono-num text-slate-900 dark:text-white"
+                dir="ltr"
+              >
+                {a4GridMeta.cols}×{a4GridMeta.rows} = {a4GridMeta.perPage}
+              </span>
+              <span
+                className="text-[10px] text-slate-500 dark:text-slate-400 font-mono-num"
+                dir="ltr"
+              >
+                {effectiveDims.widthMm}×{effectiveDims.heightMm} mm
+              </span>
+            </div>
+          </div>
+        </div>
       </div>
 
-      <div className="flex flex-wrap gap-3 text-sm text-slate-600 dark:text-slate-300 print:hidden">
-        <span className="rounded-lg bg-slate-100 dark:bg-slate-800 px-3 py-2">المقاسات المتاحة: <b className="tabular-nums">{filtered.length}</b></span>
-        <span className="rounded-lg bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 px-3 py-2">إجمالي الملصقات (بعد تكرار كل فردة): <b className="tabular-nums">{totalStickersCount}</b></span>
-        {activePdfLayout === 'a4-16' && totalStickersCount > 0 && (
-          <span className="rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 px-3 py-2">صفحات A4 (16/صفحة): <b className="tabular-nums">{Math.ceil(totalStickersCount / 16)}</b></span>
+      {/* Live Actual-Proportion Preview Panel */}
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#15232f] p-4 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <Eye className="w-4 h-4 text-[#c9a24b] shrink-0" />
+            <div className="min-w-0">
+              <h3 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                {previewMode === 'a4'
+                  ? 'معاينة صفحة A4 قبل التحميل'
+                  : 'المعاينة الفعلية للملصق قبل الطباعة'}
+              </h3>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate tabular-nums">
+                {focusedLabelItem.brand || 'عدسات'} ·{' '}
+                <span dir="ltr" className="font-mono">
+                  {focusedLabelItem.badgeText || focusedLabelItem.barcode}
+                </span>
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {previewMode === 'single' && (
+              <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={showDimensions}
+                  onChange={(e) => setShowDimensions(e.target.checked)}
+                />
+                <span>إظهار المقاسات</span>
+              </label>
+            )}
+            <div className="inline-flex flex-wrap rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0d1722] p-0.5 text-xs font-bold">
+              <button
+                type="button"
+                onClick={() => setPreviewMode('single')}
+                className={`px-3 py-1.5 rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                  previewMode === 'single'
+                    ? 'bg-[#c9a24b] text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                ملصق {effectiveDims.widthMm}×{effectiveDims.heightMm}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreviewMode('a4')}
+                className={`px-3 py-1.5 rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                  previewMode === 'a4'
+                    ? 'bg-[#c9a24b] text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                صفحة A4 كاملة
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {previewMode === 'a4' ? (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 overflow-hidden bg-slate-50 dark:bg-[#0d1722]">
+                <button
+                  type="button"
+                  onClick={() => setA4Scope('selection')}
+                  className={`px-3 py-1 font-bold cursor-pointer ${
+                    a4Scope === 'selection'
+                      ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  المحدد ({expandedPreviewItems.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setA4Scope('all_stock')}
+                  className={`px-3 py-1 font-bold cursor-pointer ${
+                    a4Scope === 'all_stock'
+                      ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  كل المتاح حسب الكمية ({expandedAllStockItems.length})
+                </button>
+              </div>
+
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                تأكد عند الطباعة من اختيار A4 بنسبة 100% Actual Size ومراجعة مسطرة الـ 50 مم.
+              </span>
+            </div>
+
+            <QrLabelA4SheetPreview
+              items={activeA4PreviewItems}
+              widthMm={effectiveDims.widthMm}
+              heightMm={effectiveDims.heightMm}
+              footerStyle={footerStyle}
+              themeId={themeId}
+              qrSizeMm={qrConfig.qrSizeMm}
+              borderInsetMm={qrConfig.borderInsetMm}
+              textScalePct={qrConfig.textScalePct}
+              lang="ar"
+              headerTitle={LENS_PDF_HEADER}
+              onDownloadA4Pdf={() =>
+                handleDownloadPdf(
+                  'a4_grid',
+                  activeA4PreviewItems,
+                  a4Scope === 'all_stock' ? a4StockItems : targetItemsForBatch
+                )
+              }
+            />
+          </div>
+        ) : (
+          <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0a131c] py-6 px-3 flex flex-col items-center justify-center gap-3 overflow-x-auto">
+            <div
+              className={`w-full ${
+                effectiveDims.heightMm >= effectiveDims.widthMm ? 'max-w-[320px]' : 'max-w-[460px]'
+              }`}
+            >
+              <QrLabelPreview
+                item={focusedLabelItem}
+                widthMm={effectiveDims.widthMm}
+                heightMm={effectiveDims.heightMm}
+                footerStyle={footerStyle}
+                themeId={themeId}
+                qrSizeMm={qrConfig.qrSizeMm}
+                borderInsetMm={qrConfig.borderInsetMm}
+                textScalePct={qrConfig.textScalePct}
+                showPrice
+                showDimensions={showDimensions}
+                pxPerMm={24}
+              />
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 text-center tabular-nums">
+              يتم التصدير بصيغة PNG عالية الدقة (610 DPI) وبالمقاس الحقيقي بالمليمتر. يُنصح بالطباعة
+              على 100% Actual Size.
+            </p>
+          </div>
         )}
       </div>
 
-      {readyDownloads.length > 0 && (
-        <div
-          ref={readyBannerRef}
-          className="rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50/80 dark:bg-emerald-950/30 px-4 py-3 flex flex-col gap-2 text-xs sm:text-sm print:hidden"
-        >
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-semibold text-emerald-800 dark:text-emerald-200">الملف جاهز للتنزيل المباشر:</span>
-            {readyDownloads.map((file) => (
-              <div key={file.key} className="inline-flex flex-wrap items-center gap-1.5">
-                <a
-                  href={file.dataUrl || file.url}
-                  download={file.filename}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 font-semibold"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>{file.filename} ({file.sizeLabel})</span>
-                </a>
-                <button
-                  type="button"
-                  onClick={() => triggerBatchPrint(file.printItems, file.printLayout)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-600 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100/60 dark:hover:bg-emerald-900/40 px-2.5 py-1.5 font-semibold"
-                >
-                  <Printer className="w-3.5 h-3.5" />
-                  <span>حفظ كـ PDF / طباعة</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPreviewFile(file)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 px-2.5 py-1.5 font-semibold"
-                >
-                  <Eye className="w-3.5 h-3.5" />
-                  <span>معاينة</span>
-                </button>
-                {canNativeShareFiles && (
+      {/* Lens Filter, Status Bar & Dynamic Pages Tabs */}
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#15232f] p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="relative flex-1 min-w-[200px] max-w-md">
+            <Search className="w-4 h-4 text-slate-400 absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="ابحث بالمقاس أو نوع العدسة..."
+              className="w-full min-h-[38px] ps-9 pe-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#f8fafc] dark:bg-[#0d1722] text-xs"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            <button
+              type="button"
+              onClick={selectAllVisible}
+              className="min-h-[36px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] font-semibold cursor-pointer hover:border-[#c9a24b] whitespace-nowrap"
+            >
+              تحديد الظاهر
+            </button>
+            <button
+              type="button"
+              onClick={selectAllInventory}
+              className="min-h-[36px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] font-semibold cursor-pointer hover:border-[#c9a24b] whitespace-nowrap"
+            >
+              كل المخزون ({itemsInActiveSheet.length})
+            </button>
+            <button
+              type="button"
+              onClick={selectAllNeedsQr}
+              className="min-h-[36px] px-3 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 font-bold cursor-pointer whitespace-nowrap"
+            >
+              بدون QR ({statusCounts.needsQr})
+            </button>
+            <button
+              type="button"
+              onClick={selectByQty}
+              className="min-h-[36px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] font-semibold cursor-pointer hover:border-slate-400 whitespace-nowrap"
+            >
+              حسب الكمية
+            </button>
+            {selectedIds.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setSelectedIds([])}
+                className="min-h-[36px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-500 cursor-pointer whitespace-nowrap"
+              >
+                مسح ({selectedIds.length})
+              </button>
+            )}
+            {statusCounts.generated > 0 &&
+              (confirmResetRegistry ? (
+                <span className="inline-flex items-center gap-1">
                   <button
                     type="button"
-                    onClick={() => void shareReadyFile(file)}
-                    className="inline-flex items-center gap-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white px-2.5 py-1.5 font-semibold"
+                    onClick={handleResetRegistry}
+                    className="min-h-[36px] px-2.5 rounded-xl bg-rose-600 text-white font-bold cursor-pointer whitespace-nowrap"
                   >
-                    <Share2 className="w-3.5 h-3.5" />
-                    <span>حفظ / مشاركة</span>
+                    تأكيد التصفير
                   </button>
-                )}
-              </div>
-            ))}
+                  <button
+                    type="button"
+                    onClick={() => setConfirmResetRegistry(false)}
+                    className="min-h-[36px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-500 cursor-pointer whitespace-nowrap"
+                  >
+                    إلغاء
+                  </button>
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmResetRegistry(true)}
+                  className="min-h-[36px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-rose-600 hover:border-rose-300 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                  title="تصفير سجل الأكواد المُنشأة"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>تصفير السجل</span>
+                </button>
+              ))}
           </div>
-          {isEmbeddedIframe && (
-            <div className="flex flex-wrap items-center gap-2 text-xs text-emerald-900/80 dark:text-emerald-200/80">
-              <span>داخل نافذة المعاينة قد يمنع المتصفح تنزيل الملفات مباشرة؛ استخدم «حفظ كـ PDF / طباعة» أو افتح الصفحة في نافذة مستقلة:</span>
-              <a
-                href={standaloneHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 font-semibold underline text-emerald-700 dark:text-emerald-300"
+        </div>
+
+        {/* Status Filter Pills */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 text-xs">
+          {(
+            [
+              ['all', `الكل (${statusCounts.total})`],
+              ['needs_qr', `يحتاج QR (${statusCounts.needsQr})`],
+              ['pending', `بدون QR (${statusCounts.pending})`],
+              ['outdated', `محدّث (${statusCounts.outdated})`],
+              ['generated', `تم إنشاؤه (${statusCounts.generated})`],
+              ['selected', `المحدد (${selectedIds.length})`],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setStatusFilter(key)}
+              className={`min-h-[32px] px-3 rounded-lg border font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                statusFilter === key
+                  ? 'bg-[#c9a24b] border-[#a8832f] text-white'
+                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {/* Dynamic Pages / Sheets Tab Bar */}
+        <div
+          role="tablist"
+          aria-label="تصفية حسب الصفحة"
+          className="flex items-center gap-1.5 overflow-x-auto pb-0.5 pt-2 border-t border-slate-100 dark:border-slate-800/80 text-xs"
+        >
+          <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0 me-1">
+            الصفحة:
+          </span>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={sheetFilter === 'all'}
+            onClick={() => setSheetFilter('all')}
+            className={`min-h-[30px] px-3 rounded-lg border font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+              sheetFilter === 'all'
+                ? 'bg-slate-900 dark:bg-[#e8cf8b] border-slate-900 dark:border-[#c9a24b] text-white dark:text-slate-900'
+                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-slate-600 dark:text-slate-300 hover:border-[#c9a24b]'
+            }`}
+          >
+            كل الصفحات ({items.length})
+          </button>
+          {sheetIds.map((sId) => {
+            const rawName = data.sheets[sId]?.name?.trim() || getLensDisplaySheetName(sId, sId);
+            const count = sheetCounts.get(sId) ?? 0;
+            const active = sheetFilter === sId;
+            return (
+              <button
+                key={sId}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setSheetFilter(sId)}
+                className={`min-h-[30px] px-3 rounded-lg border font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  active
+                    ? 'bg-slate-900 dark:bg-[#e8cf8b] border-slate-900 dark:border-[#c9a24b] text-white dark:text-slate-900'
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-slate-600 dark:text-slate-300 hover:border-[#c9a24b]'
+                }`}
               >
-                <ExternalLink className="w-3.5 h-3.5" />
-                <span>فتح التطبيق في تبويب مستقل</span>
-              </a>
+                {rawName} ({count})
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Individual Dynamic Lens Labels Grid */}
+      {filteredItems.length === 0 ? (
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#15232f] p-8 text-center text-xs text-slate-500">
+          {statusFilter === 'needs_qr' && itemsInActiveSheet.length > 0 && !searchQuery.trim()
+            ? 'كل العدسات في هذه الصفحة تم إنشاء كود QR محدّث لها بالفعل.'
+            : statusFilter === 'selected'
+            ? 'لم تقم بتحديد أي عدسات بعد.'
+            : 'لا توجد عدسات متوفرة مطابقة للبحث أو التصفية الحالية.'}
+        </div>
+      ) : (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            {visibleItems.map((item) => {
+              const checked = selectedIdSet.has(item.key);
+              const isFocused = focusedItem?.key === item.key;
+              const copies = copiesById[item.key] ?? 1;
+              const itemData = lensItemToPrintableLabel(item, copies);
+              const displaySheet = getLensDisplaySheetName(item.sheetId, item.sheetName);
+              const badge = formatLensBadgeText(item);
+              const statusInfo = getLensQrStatusInfo(item, registry);
+              return (
+                <div
+                  key={item.key}
+                  className={`rounded-2xl border p-3.5 space-y-3 transition-colors ${
+                    checked || isFocused
+                      ? 'border-slate-900 dark:border-slate-300 bg-slate-50/70 dark:bg-[#1a2936]'
+                      : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#15232f]'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <label className="flex items-start gap-2 cursor-pointer min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleItem(item.key)}
+                        className="mt-1"
+                      />
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
+                            {displaySheet}
+                          </p>
+                          {statusInfo.status === 'pending' && (
+                            <span className="px-1.5 py-0.5 rounded-md border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-[10px] font-bold text-amber-800 dark:text-amber-300 whitespace-nowrap">
+                              بدون QR
+                            </span>
+                          )}
+                          {statusInfo.status === 'outdated' && (
+                            <span className="px-1.5 py-0.5 rounded-md border border-sky-200 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/40 text-[10px] font-bold text-sky-700 dark:text-sky-300 whitespace-nowrap tabular-nums">
+                              {statusInfo.addedQty > 0
+                                ? `محدّث (+${statusInfo.addedQty})`
+                                : 'محدّث'}
+                            </span>
+                          )}
+                          {statusInfo.status === 'generated' && (
+                            <span className="px-1.5 py-0.5 rounded-md border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 whitespace-nowrap">
+                              تم إنشاؤه
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums truncate">
+                          <span dir="ltr">{badge}</span> · الكمية {item.qty}
+                        </p>
+                      </div>
+                    </label>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      <span className="text-[10px] text-slate-500">النسخ</span>
+                      <input
+                        type="number"
+                        min="1"
+                        max="200"
+                        aria-label={`عدد نسخ ${displaySheet} ${badge}`}
+                        value={copies}
+                        onChange={(e) => {
+                          const val = Math.max(
+                            1,
+                            Math.min(200, Math.trunc(Number(e.target.value) || 1))
+                          );
+                          setCopiesById((prev) => ({ ...prev, [item.key]: val }));
+                        }}
+                        className="w-14 min-h-[30px] px-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-xs text-center tabular-nums"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Exact miniature preview of THIS lens's unique label */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFocusedKey(item.key);
+                      setPreviewMode('single');
+                    }}
+                    className="w-full block rounded-xl bg-slate-100/80 dark:bg-[#0a131c] p-2 cursor-pointer hover:ring-1 hover:ring-slate-400 transition-shadow"
+                    title="تكبير المعاينة"
+                  >
+                    <div className="mx-auto max-w-[260px]">
+                      <QrLabelPreview
+                        item={itemData}
+                        widthMm={effectiveDims.widthMm}
+                        heightMm={effectiveDims.heightMm}
+                        footerStyle={footerStyle}
+                        themeId={themeId}
+                        qrSizeMm={qrConfig.qrSizeMm}
+                        borderInsetMm={qrConfig.borderInsetMm}
+                        textScalePct={qrConfig.textScalePct}
+                        showPrice
+                        pxPerMm={14}
+                      />
+                    </div>
+                  </button>
+
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFocusedKey(item.key);
+                        setPreviewMode('single');
+                      }}
+                      className="min-h-[34px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-[11px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 cursor-pointer hover:border-slate-400 whitespace-nowrap"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      <span>معاينة</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleDownloadPdf(
+                          labelPreset === 'a4_grid' ? 'a4_grid' : labelPreset,
+                          [itemData],
+                          [item]
+                        )
+                      }
+                      className="min-h-[34px] px-3 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      <span>تحميل PDF</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {filteredItems.length > visibleCount && (
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setVisibleCount((prev) => prev + LOAD_MORE_STEP)}
+                className="min-h-[38px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer hover:border-[#c9a24b]"
+              >
+                عرض المزيد ({filteredItems.length - visibleCount} متبقي)
+              </button>
+              <button
+                type="button"
+                onClick={() => setVisibleCount(filteredItems.length)}
+                className="min-h-[38px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#15232f] text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer hover:border-slate-400"
+              >
+                عرض الكل ({filteredItems.length})
+              </button>
             </div>
           )}
         </div>
       )}
-
-      {downloadError && (
-        <div role="alert" className="rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 px-4 py-2.5 text-xs sm:text-sm text-red-700 dark:text-red-300 print:hidden">
-          {downloadError}
-        </div>
-      )}
-
-      {filtered.length ? <div className={`grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 ${printJob ? 'print:hidden' : printGridClass}`}>
-        {filtered.map((item) => {
-          const signed = getSignedLensPowers(item);
-          return <article key={item.key} className={`print-avoid-break ${printCardSizeClass} rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3 flex flex-col items-center text-center shadow-sm`}>
-          <div className={`text-sm font-bold text-slate-900 dark:text-white ${isCompactLabel ? 'print:text-[10px] print:leading-tight' : ''}`}>{item.sheetName}</div>
-          <div className={`mt-1 text-[11px] font-semibold text-blue-700 dark:text-blue-300 ${printTemplate === 'label-50x30' || printTemplate === 'label-38x25' ? 'print:hidden' : 'print:text-[9px]'}`}>{getSheetTypeLabel(item.sheetId)}</div>
-          <div dir="ltr" className={`mt-2 grid w-full grid-cols-2 gap-1.5 text-xs ${isCompactLabel ? 'print:mt-1 print:gap-1 print:text-[9px]' : ''}`} aria-label={`مقاسات العدسة: SPH ${signed.sph} و CYL ${signed.cyl}`}>
-            <div className="flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 print:bg-slate-50 print:border-slate-300 px-1.5 py-1.5 print:px-1 print:py-0.5">
-              <span className="font-bold text-slate-600 dark:text-slate-300 print:text-slate-700">SPH:</span>
-              <b className="font-mono tabular-nums text-slate-900 dark:text-white print:text-slate-900">{signed.sph}</b>
-            </div>
-            <div className="flex min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 print:bg-slate-50 print:border-slate-300 px-1.5 py-1.5 print:px-1 print:py-0.5">
-              <span className="font-bold text-slate-600 dark:text-slate-300 print:text-slate-700">CYL:</span>
-              <b className="font-mono tabular-nums text-slate-900 dark:text-white print:text-slate-900">{signed.cyl}</b>
-            </div>
-          </div>
-          <div ref={setQrRef(item.key)} className={`w-32 h-32 max-w-full my-2 bg-white p-1 rounded ${printTemplate === 'a4-16' || printTemplate === 'label-40x60' ? 'print:w-28 print:h-28 print:my-1 print:p-0.5' : printTemplate === 'label-50x30' ? 'print:w-16 print:h-16 print:my-0.5 print:p-0' : printTemplate === 'label-38x25' ? 'print:w-12 print:h-12 print:my-0.5 print:p-0' : ''}`} />
-          <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5 print:hidden">
-            <button type="button" onClick={() => downloadQr(item)} className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700"><Download className="w-3.5 h-3.5" /> تنزيل QR</button>
-            <span className="text-slate-300 dark:text-slate-700">|</span>
-            <button type="button" onClick={() => downloadSingleQrPdf(item, 1)} className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600 hover:text-emerald-700"><FileDown className="w-3.5 h-3.5" /> PDF</button>
-            {item.qty > 1 && (
-              <>
-                <span className="text-slate-300 dark:text-slate-700">|</span>
-                <button type="button" onClick={() => downloadSingleQrPdf(item, item.qty)} className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:text-indigo-700">PDF ×{item.qty}</button>
-              </>
-            )}
-          </div>
-        </article>;
-        })}
-      </div> : <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-10 text-center text-slate-500">لا توجد عدسات بكميات متاحة تطابق البحث الحالي.</div>}
-
-      {printJob && (
-        <div
-          className={`hidden ${
-            printJob.layout === 'a4-16'
-              ? 'qr-print-a4-16'
-              : 'print:grid print:grid-cols-4 print:gap-1.5'
-          }`}
-        >
-          {printJob.items.map((item, idx) => {
-            const signed = getSignedLensPowers(item);
-            const payload = buildLensQRPayload(item.sheetId, item.sph, item.cyl, item.sheetName);
-            return (
-              <article
-                key={`${item.key}-print-${idx}`}
-                className="print-avoid-break qr-print-label-40x60 rounded border border-slate-300 bg-white text-slate-900 flex flex-col items-center text-center"
-              >
-                <div className="text-[10px] font-bold leading-tight text-slate-900">{item.sheetName}</div>
-                <div className="mt-0.5 text-[9px] font-semibold text-blue-700">{getSheetTypeLabel(item.sheetId)}</div>
-                <div dir="ltr" className="mt-1 grid w-full grid-cols-2 gap-1 text-[9px]">
-                  <div className="flex items-center justify-center gap-0.5 rounded border border-slate-300 bg-slate-50 px-1 py-0.5">
-                    <span className="font-bold text-slate-700">SPH:</span>
-                    <b className="font-mono tabular-nums text-slate-900">{signed.sph}</b>
-                  </div>
-                  <div className="flex items-center justify-center gap-0.5 rounded border border-slate-300 bg-slate-50 px-1 py-0.5">
-                    <span className="font-bold text-slate-700">CYL:</span>
-                    <b className="font-mono tabular-nums text-slate-900">{signed.cyl}</b>
-                  </div>
-                </div>
-                <LensQrSvg
-                  payload={payload}
-                  label={`QR ${item.sheetName} ${signed.sph} ${signed.cyl}`}
-                  className="w-28 h-28 my-1"
-                />
-              </article>
-            );
-          })}
-        </div>
-      )}
-
-      {previewFile && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-3 sm:p-6 print:hidden"
-          onClick={() => setPreviewFile(null)}
-        >
-          <div
-            className="w-full max-w-4xl max-h-[90vh] flex flex-col rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-slate-200 dark:border-slate-800">
-              <div className="min-w-0">
-                <h2 className="text-sm sm:text-base font-bold truncate">{previewFile.filename}</h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  {previewFile.sizeLabel} · {previewFile.printItems.length} ملصق (4×6 سم)
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <a
-                  href={previewFile.dataUrl || previewFile.url}
-                  download={previewFile.filename}
-                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 text-xs font-semibold"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>تنزيل</span>
-                </a>
-                <button
-                  type="button"
-                  onClick={() => triggerBatchPrint(previewFile.printItems, previewFile.printLayout)}
-                  className="inline-flex items-center gap-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 text-xs font-semibold"
-                >
-                  <Printer className="w-3.5 h-3.5" />
-                  <span>حفظ كـ PDF / طباعة</span>
-                </button>
-                {canNativeShareFiles && (
-                  <button
-                    type="button"
-                    onClick={() => void shareReadyFile(previewFile)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold"
-                  >
-                    <Share2 className="w-3.5 h-3.5" />
-                    <span>مشاركة / حفظ</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  aria-label="إغلاق المعاينة"
-                  onClick={() => setPreviewFile(null)}
-                  className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-            <div className="flex-1 min-h-[55vh] bg-slate-100 dark:bg-slate-950 p-4 overflow-auto">
-              {previewFile.isPdf ? (
-                <div className="space-y-3">
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                    {previewFile.printItems.slice(0, 16).map((item, idx) => {
-                      const signed = getSignedLensPowers(item);
-                      const payload = buildLensQRPayload(item.sheetId, item.sph, item.cyl, item.sheetName);
-                      return (
-                        <div
-                          key={`${item.key}-preview-${idx}`}
-                          className="rounded-xl border border-slate-200 bg-white p-3 flex flex-col items-center text-center shadow-sm text-slate-900"
-                        >
-                          <div className="text-xs font-bold">{item.sheetName}</div>
-                          <div className="text-[10px] font-semibold text-blue-700">{getSheetTypeLabel(item.sheetId)}</div>
-                          <div dir="ltr" className="mt-1.5 grid w-full grid-cols-2 gap-1 text-[10px]">
-                            <div className="rounded border border-slate-200 bg-slate-50 px-1 py-1">
-                              <span className="font-bold text-slate-600">SPH: </span>
-                              <b className="font-mono">{signed.sph}</b>
-                            </div>
-                            <div className="rounded border border-slate-200 bg-slate-50 px-1 py-1">
-                              <span className="font-bold text-slate-600">CYL: </span>
-                              <b className="font-mono">{signed.cyl}</b>
-                            </div>
-                          </div>
-                          <LensQrSvg
-                            payload={payload}
-                            label={`QR ${item.sheetName} ${signed.sph} ${signed.cyl}`}
-                            className="w-28 h-28 mt-2"
-                          />
-                        </div>
-                      );
-                    })}
-                  </div>
-                  {previewFile.printItems.length > 16 && (
-                    <p className="text-center text-xs text-slate-500 dark:text-slate-400">
-                      يتم عرض أول 16 ملصقًا (الصفحة الأولى) من إجمالي {previewFile.printItems.length} ملصقًا. اضغط «حفظ كـ PDF / طباعة» لحفظ جميع الصفحات.
-                    </p>
-                  )}
-                </div>
-              ) : (
-                <div className="flex flex-col items-center justify-center gap-2">
-                  <img
-                    src={previewFile.dataUrl || previewFile.url}
-                    alt={previewFile.filename}
-                    className="max-h-[65vh] w-auto rounded-lg border border-slate-200 shadow-md bg-white"
-                  />
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    على الهاتف يمكنك الضغط مطوّلاً على الصورة لحفظها في الاستوديو مباشرة.
-                  </p>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-    </section>
+    </div>
   );
 }

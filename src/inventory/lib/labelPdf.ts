@@ -308,6 +308,21 @@ export interface PrintableLabelItem {
   sku: string;
   price?: number;
   copies?: number;
+  /** Optional custom payload encoded inside the QR matrix (overrides barcode/sku). */
+  qrPayload?: string;
+  /** Optional single-line highlight text replacing the price slot (e.g. lens powers "-1.25 / -0.50"). */
+  badgeText?: string;
+  /** Optional footer code text shown beneath MIDO OPTICS / MO (defaults to QR payload). */
+  codeText?: string;
+  /** When true, omits the small monospace code line beneath MIDO OPTICS / MO. */
+  hideCodeText?: boolean;
+  /** Optional clean vertical lens sticker layout (sheet title, blue type subtitle, SPH/CYL boxes, large QR). */
+  lensCard?: {
+    sheetTitle: string;
+    sheetSubtitle: string;
+    sphValue: string;
+    cylValue: string;
+  };
 }
 
 export interface LabelDimensions {
@@ -504,8 +519,12 @@ export function formatLabelProductName(item: Pick<PrintableLabelItem, 'brand' | 
   return brand || color || model || sku || 'MIDO OPTICS';
 }
 
-/** Returns the existing product code for QR encoding without mutating database records. */
-export function resolveLabelQrPayload(item: Pick<PrintableLabelItem, 'barcode' | 'sku'>): string {
+/** Returns the existing product code (or explicit qrPayload) for QR encoding without mutating database records. */
+export function resolveLabelQrPayload(
+  item: Pick<PrintableLabelItem, 'barcode' | 'sku' | 'qrPayload'>
+): string {
+  const explicit = String(item.qrPayload || '').trim();
+  if (explicit) return explicit;
   return String(item.barcode || item.sku || '').trim();
 }
 
@@ -798,6 +817,15 @@ export function renderQrLabelCanvas(
   const ctx = canvas.getContext('2d');
   if (!ctx) return canvas;
 
+  if (item.lensCard) {
+    renderLensCardCanvas(ctx, item, widthPx, heightPx, widthMm, heightMm, {
+      qrSizeMm: options?.qrSizeMm,
+      borderInsetMm: options?.borderInsetMm,
+      textScale,
+    });
+    return canvas;
+  }
+
   // 1. Label background (QR area always keeps a pure #FFFFFF quiet zone below)
   ctx.fillStyle = theme.cardBg;
   ctx.fillRect(0, 0, widthPx, heightPx);
@@ -962,32 +990,39 @@ export function renderQrLabelCanvas(
     ctx.fillText(line2, centerX, topY + lineGap, availW);
   }
 
-  // (b) Selling Price — bold, unmistakable (plain / luxury band / solid pill)
-  if (showPrice && priceParts.amount) {
+  // (b) Selling Price OR custom single-line badge (e.g. signed lens powers "-1.25 / -0.50")
+  const customBadgeText = String(item.badgeText || '').trim();
+  const hasCenterSlot = showPrice && Boolean(customBadgeText || priceParts.amount);
+  if (hasCenterSlot) {
     ctx.direction = 'ltr';
     const isFramedPrice = theme.priceStyle === 'band' || theme.priceStyle === 'pill';
     const priceAvailW = isFramedPrice ? availW * 0.88 : availW;
+    const primaryText = customBadgeText || priceParts.amount;
+    const secondaryText = customBadgeText ? '' : priceParts.currency;
     const amtTarget =
-      (isExact ? mmMin(isFramedPrice ? 2.95 : 3.45) : Math.round(refScale * (isFramedPrice ? 0.145 : 0.165))) *
-      (isExact ? textScale : 1);
+      (isExact
+        ? mmMin(isFramedPrice ? (customBadgeText ? 2.65 : 2.95) : customBadgeText ? 2.95 : 3.45)
+        : Math.round(
+            refScale * (isFramedPrice ? (customBadgeText ? 0.132 : 0.145) : customBadgeText ? 0.145 : 0.165)
+          )) * (isExact ? textScale : 1);
     let amtSize = amtTarget;
     let curSize = amtSize * 0.56;
-    const gapPx = priceParts.currency ? mmMin(0.42) : 0;
+    const gapPx = secondaryText ? mmMin(0.42) : 0;
 
-    while (amtSize > Math.max(10, mmMin(1.45))) {
+    while (amtSize > Math.max(10, mmMin(1.25))) {
       ctx.font = `900 ${amtSize}px "Cairo", "Segoe UI", Arial, sans-serif`;
-      const wAmt = ctx.measureText(priceParts.amount).width;
+      const wAmt = ctx.measureText(primaryText).width;
       ctx.font = `800 ${curSize}px "Cairo", "Segoe UI", Arial, sans-serif`;
-      const wCur = priceParts.currency ? ctx.measureText(priceParts.currency).width : 0;
+      const wCur = secondaryText ? ctx.measureText(secondaryText).width : 0;
       if (wAmt + gapPx + wCur <= priceAvailW) break;
       amtSize *= 0.94;
       curSize = amtSize * 0.56;
     }
 
     ctx.font = `900 ${amtSize}px "Cairo", "Segoe UI", Arial, sans-serif`;
-    const finalAmtW = ctx.measureText(priceParts.amount).width;
+    const finalAmtW = ctx.measureText(primaryText).width;
     ctx.font = `800 ${curSize}px "Cairo", "Segoe UI", Arial, sans-serif`;
-    const finalCurW = priceParts.currency ? ctx.measureText(priceParts.currency).width : 0;
+    const finalCurW = secondaryText ? ctx.measureText(secondaryText).width : 0;
     const totalW = finalAmtW + gapPx + finalCurW;
     const startX = centerX - totalW / 2;
 
@@ -1018,10 +1053,10 @@ export function renderQrLabelCanvas(
     ctx.textBaseline = 'middle';
     ctx.fillStyle = theme.priceColor;
     ctx.font = `900 ${amtSize}px "Cairo", "Segoe UI", Arial, sans-serif`;
-    ctx.fillText(priceParts.amount, startX, layout.priceY);
-    if (priceParts.currency) {
+    ctx.fillText(primaryText, startX, layout.priceY);
+    if (secondaryText) {
       ctx.font = `800 ${curSize}px "Cairo", "Segoe UI", Arial, sans-serif`;
-      ctx.fillText(priceParts.currency, startX + finalAmtW + gapPx, layout.priceY + amtSize * 0.08);
+      ctx.fillText(secondaryText, startX + finalAmtW + gapPx, layout.priceY + amtSize * 0.08);
     }
     ctx.restore();
   }
@@ -1041,7 +1076,8 @@ export function renderQrLabelCanvas(
   ctx.restore();
 
   // (d) Bottom Identity: MIDO OPTICS wordmark OR minimal MO monogram
-  const hasQrText = Boolean(qrPayload);
+  const displayCodeText = item.hideCodeText ? '' : String(item.codeText || qrPayload).trim();
+  const hasQrText = Boolean(displayCodeText);
   const baseFooterY = layout.footerY ?? Math.round(heightPx * 0.73);
   const footerY =
     isExact && footerStyle === 'monogram' && hasQrText
@@ -1110,18 +1146,248 @@ export function renderQrLabelCanvas(
     ctx.textBaseline = 'middle';
     fitCanvasText(
       ctx,
-      qrPayload,
+      displayCodeText,
       availW,
       preferredCodePx,
       Math.max(8, mmMin(0.95)),
       700,
       '"JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace'
     );
-    ctx.fillText(qrPayload, centerX, codeY, availW);
+    ctx.fillText(displayCodeText, centerX, codeY, availW);
     ctx.restore();
   }
 
   return canvas;
+}
+
+/**
+ * Renders the clean vertical lens QR sticker layout:
+ * centered sheet name, blue lens-type subtitle (سالب / موجب / مختلط),
+ * two side-by-side rounded SPH & CYL boxes, and a large centered QR code.
+ * Adapts smoothly to landscape dimensions if the user overrides width/height.
+ */
+function renderLensCardCanvas(
+  ctx: CanvasRenderingContext2D,
+  item: PrintableLabelItem,
+  widthPx: number,
+  heightPx: number,
+  widthMm: number,
+  heightMm: number,
+  opts: {
+    qrSizeMm?: number;
+    borderInsetMm?: number;
+    textScale: number;
+  }
+): void {
+  const card = item.lensCard!;
+  const mmX = (v: number) => (v / widthMm) * widthPx;
+  const mmY = (v: number) => (v / heightMm) * heightPx;
+  const mmMin = (v: number) => v * Math.min(widthPx / widthMm, heightPx / heightMm);
+  const qrPayload = resolveLabelQrPayload(item);
+  const fontFamily = '"Cairo", "Segoe UI", Arial, sans-serif';
+  const textScale = opts.textScale;
+
+  // Clean pure white sticker surface
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, widthPx, heightPx);
+
+  const borderInset =
+    opts.borderInsetMm != null && Number.isFinite(opts.borderInsetMm)
+      ? Math.max(0, Math.min(8, opts.borderInsetMm))
+      : 1.0;
+
+  // Subtle hairline outer border so stickers read cleanly on white preview & A4 sheets
+  if (borderInset > 0 || widthMm >= 20) {
+    const bx = mmX(Math.max(0.25, borderInset * 0.45));
+    const by = mmY(Math.max(0.25, borderInset * 0.45));
+    ctx.save();
+    drawRoundedRectPath(ctx, bx, by, widthPx - bx * 2, heightPx - by * 2, mmMin(1.6));
+    ctx.strokeStyle = '#E2E8F0';
+    ctx.lineWidth = Math.max(1, mmMin(0.18));
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  const drawPowerPillBox = (
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    prefix: string,
+    value: string,
+    maxFontPx: number
+  ) => {
+    ctx.save();
+    drawRoundedRectPath(ctx, x, y, w, h, Math.min(h * 0.42, mmMin(1.8)));
+    ctx.fillStyle = '#F8FAFC';
+    ctx.fill();
+    ctx.strokeStyle = '#CBD5E1';
+    ctx.lineWidth = Math.max(1, mmMin(0.16));
+    ctx.stroke();
+
+    const innerPad = Math.max(6, w * 0.08);
+    const maxW = Math.max(12, w - innerPad * 2);
+    const fullText = `${prefix} ${value}`;
+    const size = fitCanvasText(
+      ctx,
+      fullText,
+      maxW,
+      maxFontPx,
+      Math.max(8, mmMin(1.05)),
+      800,
+      fontFamily
+    );
+    ctx.direction = 'ltr';
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+
+    ctx.font = `700 ${size}px ${fontFamily}`;
+    const prefixW = ctx.measureText(`${prefix} `).width;
+    ctx.font = `800 ${size}px ${fontFamily}`;
+    const valW = ctx.measureText(value).width;
+    const totalW = prefixW + valW;
+    const startX = x + (w - totalW) / 2;
+    const centerY = y + h / 2 + size * 0.03;
+
+    ctx.fillStyle = '#475569';
+    ctx.font = `700 ${size}px ${fontFamily}`;
+    ctx.fillText(`${prefix} `, startX, centerY);
+
+    ctx.fillStyle = '#0F172A';
+    ctx.font = `800 ${size}px ${fontFamily}`;
+    ctx.fillText(value, startX + prefixW, centerY);
+    ctx.restore();
+  };
+
+  const isPortraitLike = heightMm >= widthMm * 0.95;
+
+  if (isPortraitLike) {
+    const padX = mmX(Math.max(2.0, borderInset + 1.1));
+    const innerW = widthPx - padX * 2;
+    const centerX = widthPx / 2;
+    const subText = card.sheetSubtitle.trim();
+
+    // 1. Sheet name at top center (e.g. "-B.N" / "Mix")
+    const titleText = card.sheetTitle.trim() || 'Lens';
+    const isTitleAr = /[\u0600-\u06FF]/.test(titleText);
+    const titleY = subText ? heightPx * 0.092 : heightPx * 0.082;
+    const titleMaxPx = mmMin(3.55) * textScale;
+    ctx.save();
+    ctx.direction = isTitleAr ? 'rtl' : 'ltr';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#0F172A';
+    fitCanvasText(ctx, titleText, innerW, titleMaxPx, Math.max(10, mmMin(1.5)), 800, fontFamily);
+    ctx.fillText(titleText, centerX, titleY, innerW);
+    ctx.restore();
+
+    // 2. Blue lens-type subtitle centered beneath title (when provided)
+    if (subText) {
+      const subY = heightPx * 0.16;
+      const subMaxPx = mmMin(2.45) * textScale;
+      ctx.save();
+      ctx.direction = /[\u0600-\u06FF]/.test(subText) ? 'rtl' : 'ltr';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#2563EB';
+      fitCanvasText(ctx, subText, innerW, subMaxPx, Math.max(9, mmMin(1.15)), 700, fontFamily);
+      ctx.fillText(subText, centerX, subY, innerW);
+      ctx.restore();
+    }
+
+    // 3. Side-by-side rounded SPH & CYL boxes (pulled up cleanly when no subtitle)
+    const boxGap = mmX(1.8);
+    const boxW = (innerW - boxGap) / 2;
+    const boxH = Math.max(mmY(5.4), heightPx * 0.102);
+    const boxY = subText ? heightPx * 0.22 : heightPx * 0.145;
+    const boxMaxFont = mmMin(2.25) * textScale;
+
+    drawPowerPillBox(padX, boxY, boxW, boxH, 'SPH:', card.sphValue, boxMaxFont);
+    drawPowerPillBox(padX + boxW + boxGap, boxY, boxW, boxH, 'CYL:', card.cylValue, boxMaxFont);
+
+    // 4. Large centered square QR code occupying lower section cleanly
+    if (qrPayload) {
+      const qrPadX = mmX(Math.max(1.2, borderInset * 0.85));
+      const qrTop = boxY + boxH + mmY(subText ? 2.2 : 2.0);
+      const qrBottomPad = mmY(Math.max(1.8, borderInset + 0.9));
+      const maxQrH = Math.max(24, heightPx - qrTop - qrBottomPad);
+      const maxQrW = Math.max(24, widthPx - qrPadX * 2);
+      const maxAllowedPx = Math.min(maxQrW, maxQrH);
+      const requestedPx =
+        opts.qrSizeMm != null && Number.isFinite(opts.qrSizeMm)
+          ? Math.max(mmMin(8), mmMin(opts.qrSizeMm))
+          : maxAllowedPx * 0.98;
+      const qrSize = Math.round(Math.min(maxAllowedPx, requestedPx));
+      const qrX = Math.round((widthPx - qrSize) / 2);
+      const qrY = Math.round(qrTop + (maxQrH - qrSize) / 2);
+
+      const qrCanvas = document.createElement('canvas');
+      renderQrCodeToCanvas(qrCanvas, qrPayload, { size: qrSize, margin: 2 });
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(qrX, qrY, qrSize, qrSize);
+      ctx.drawImage(qrCanvas, qrX, qrY, qrSize, qrSize);
+      ctx.restore();
+    }
+    return;
+  }
+
+  // Landscape responsive variant (if user selects 40×26 or 50×30)
+  const padX = mmX(Math.max(1.6, borderInset + 0.8));
+  const padY = mmY(Math.max(1.4, borderInset + 0.6));
+  const maxQrSide = Math.max(20, Math.min(heightPx - padY * 2, widthPx * 0.5));
+  const requestedQrPx =
+    opts.qrSizeMm != null && Number.isFinite(opts.qrSizeMm)
+      ? Math.max(mmMin(8), mmMin(opts.qrSizeMm))
+      : maxQrSide;
+  const qrSize = Math.round(Math.min(maxQrSide, requestedQrPx));
+  const qrX = Math.round(padX);
+  const qrY = Math.round((heightPx - qrSize) / 2);
+
+  if (qrPayload) {
+    const qrCanvas = document.createElement('canvas');
+    renderQrCodeToCanvas(qrCanvas, qrPayload, { size: qrSize, margin: 4 });
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(qrX, qrY, qrSize, qrSize);
+    ctx.drawImage(qrCanvas, qrX, qrY, qrSize, qrSize);
+    ctx.restore();
+  }
+
+  const infoX = qrX + qrSize + mmX(1.6);
+  const infoW = Math.max(20, widthPx - infoX - padX);
+  const infoCenterX = infoX + infoW / 2;
+
+  const subText = card.sheetSubtitle.trim();
+  const titleText = card.sheetTitle.trim() || 'Lens';
+  ctx.save();
+  ctx.direction = /[\u0600-\u06FF]/.test(titleText) ? 'rtl' : 'ltr';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#0F172A';
+  fitCanvasText(ctx, titleText, infoW, mmMin(2.7) * textScale, Math.max(9, mmMin(1.25)), 800, fontFamily);
+  ctx.fillText(titleText, infoCenterX, subText ? heightPx * 0.22 : heightPx * 0.26, infoW);
+  ctx.restore();
+
+  if (subText) {
+    ctx.save();
+    ctx.direction = /[\u0600-\u06FF]/.test(subText) ? 'rtl' : 'ltr';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#2563EB';
+    fitCanvasText(ctx, subText, infoW, mmMin(2.0) * textScale, Math.max(8, mmMin(1.05)), 700, fontFamily);
+    ctx.fillText(subText, infoCenterX, heightPx * 0.37, infoW);
+    ctx.restore();
+  }
+
+  const boxH = Math.max(mmY(4.2), heightPx * 0.17);
+  const boxGap = mmY(1.2);
+  const sphY = subText ? heightPx * 0.49 : heightPx * 0.41;
+  const cylY = sphY + boxH + boxGap;
+  drawPowerPillBox(infoX, sphY, infoW, boxH, 'SPH:', card.sphValue, mmMin(1.9) * textScale);
+  drawPowerPillBox(infoX, cylY, infoW, boxH, 'CYL:', card.cylValue, mmMin(1.9) * textScale);
 }
 
 /** Lossless PNG data URL for crisp artifact-free QR modules in PDF export & preview. */
@@ -1175,12 +1441,16 @@ export function buildBarcodeLabelsPdf(params: {
   qrSizeMm?: number;
   borderInsetMm?: number;
   textScalePct?: number;
+  headerTitle?: string;
+  filenamePrefix?: string;
 }): { pdf: jsPDF; filename: string; pageCount: number; labelCount: number } {
   const expanded = expandPrintableLabels(params.items);
   const dims = getLabelPresetDimensions(params.preset, params.labelWidthMm, params.labelHeightMm);
   const showPrice = params.showPrice ?? true;
   const footerStyle: LabelFooterStyle = params.footerStyle ?? 'wordmark';
   const themeId: QrLabelThemeId = params.themeId ?? 'minimal_black';
+  const headerTitle = params.headerTitle || 'MIDO OPTICS — QR Product Labels';
+  const filenamePrefix = params.filenamePrefix || 'mido-optics-qr-labels';
   const cache = new Map<string, string>();
 
   const getOrRenderPng = (item: PrintableLabelItem): string => {
@@ -1192,6 +1462,13 @@ export function buildBarcodeLabelsPdf(params: {
       item.colorName,
       item.modelName,
       item.price ?? '',
+      item.qrPayload || '',
+      item.badgeText || '',
+      item.codeText || '',
+      item.hideCodeText ? 1 : 0,
+      item.lensCard
+        ? `${item.lensCard.sheetTitle}~${item.lensCard.sheetSubtitle}~${item.lensCard.sphValue}~${item.lensCard.cylValue}`
+        : '',
       dims.widthMm,
       dims.heightMm,
       showPrice ? 1 : 0,
@@ -1234,7 +1511,7 @@ export function buildBarcodeLabelsPdf(params: {
       pdf.setFont('helvetica', 'bold');
       pdf.setFontSize(7.2);
       pdf.setTextColor(30, 41, 59);
-      pdf.text('MIDO OPTICS — QR Product Labels', layout.marginXMm, 8.2);
+      pdf.text(headerTitle, layout.marginXMm, 8.2);
       pdf.setFont('helvetica', 'normal');
       pdf.setFontSize(6.2);
       pdf.setTextColor(100, 116, 139);
@@ -1267,7 +1544,7 @@ export function buildBarcodeLabelsPdf(params: {
 
     return {
       pdf,
-      filename: `mido-optics-qr-labels-${dims.widthMm}x${dims.heightMm}mm-a4-${new Date().toISOString().slice(0, 10)}.pdf`,
+      filename: `${filenamePrefix}-${dims.widthMm}x${dims.heightMm}mm-a4-${new Date().toISOString().slice(0, 10)}.pdf`,
       pageCount: layout.pageCount,
       labelCount: expanded.length,
     };
@@ -1294,7 +1571,7 @@ export function buildBarcodeLabelsPdf(params: {
 
   return {
     pdf,
-    filename: `mido-optics-qr-labels-${dims.widthMm}x${dims.heightMm}mm-${new Date().toISOString().slice(0, 10)}.pdf`,
+    filename: `${filenamePrefix}-${dims.widthMm}x${dims.heightMm}mm-${new Date().toISOString().slice(0, 10)}.pdf`,
     pageCount: Math.max(1, expanded.length),
     labelCount: expanded.length,
   };
@@ -1311,6 +1588,8 @@ export function downloadBarcodeLabelsPdf(params: {
   qrSizeMm?: number;
   borderInsetMm?: number;
   textScalePct?: number;
+  headerTitle?: string;
+  filenamePrefix?: string;
 }): { filename: string; pageCount: number; labelCount: number } {
   const built = buildBarcodeLabelsPdf(params);
   if (typeof document !== 'undefined' && typeof URL !== 'undefined') {
@@ -1356,6 +1635,8 @@ export function openBarcodeLabelsPrintWindow(params: {
   qrSizeMm?: number;
   borderInsetMm?: number;
   textScalePct?: number;
+  headerTitle?: string;
+  filenamePrefix?: string;
 }): boolean {
   const built = buildBarcodeLabelsPdf(params);
   const blobUrl = built.pdf.output('bloburl');

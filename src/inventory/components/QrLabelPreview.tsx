@@ -83,6 +83,14 @@ export const QrLabelPreview: React.FC<QrLabelPreviewProps> = ({
     item.colorName,
     item.modelName,
     item.price,
+    item.qrPayload,
+    item.badgeText,
+    item.codeText,
+    item.hideCodeText,
+    item.lensCard?.sheetTitle,
+    item.lensCard?.sheetSubtitle,
+    item.lensCard?.sphValue,
+    item.lensCard?.cylValue,
     safeW,
     safeH,
     showPrice,
@@ -97,7 +105,7 @@ export const QrLabelPreview: React.FC<QrLabelPreviewProps> = ({
   const imgEl = dataUrl ? (
     <img
       src={dataUrl}
-      alt={`QR Label ${item.brand || ''} ${item.colorName} ${item.barcode || item.sku}`.trim()}
+      alt={`QR Label ${item.brand || ''} ${item.colorName} ${item.badgeText || item.codeText || item.barcode || item.sku}`.trim()}
       className="block w-full h-full object-contain bg-white"
       style={{ imageRendering: 'pixelated' }}
     />
@@ -189,6 +197,7 @@ interface QrLabelA4SheetPreviewProps {
   borderInsetMm?: number;
   textScalePct?: number;
   lang: 'ar' | 'en';
+  headerTitle?: string;
   onDownloadA4Pdf?: () => void;
 }
 
@@ -206,6 +215,7 @@ export const QrLabelA4SheetPreview: React.FC<QrLabelA4SheetPreviewProps> = ({
   borderInsetMm,
   textScalePct,
   lang,
+  headerTitle = 'MIDO OPTICS — QR Product Labels',
   onDownloadA4Pdf,
 }) => {
   const isEn = lang === 'en';
@@ -263,7 +273,7 @@ export const QrLabelA4SheetPreview: React.FC<QrLabelA4SheetPreviewProps> = ({
   const renderedMap = useMemo(() => {
     const map = new Map<string, string>();
     for (const e of pageEntries) {
-      const key = `${e.item.variantId}|${e.item.barcode}|${e.item.brand || ''}|${e.item.colorName}|${e.item.price ?? ''}|${footerStyle}|${themeId}|${configKey}`;
+      const key = `${e.item.variantId}|${e.item.barcode}|${e.item.brand || ''}|${e.item.colorName}|${e.item.price ?? ''}|${e.item.qrPayload || ''}|${e.item.badgeText || ''}|${e.item.codeText || ''}|${e.item.hideCodeText ? 1 : 0}|${e.item.lensCard ? `${e.item.lensCard.sheetTitle}~${e.item.lensCard.sheetSubtitle}~${e.item.lensCard.sphValue}~${e.item.lensCard.cylValue}` : ''}|${footerStyle}|${themeId}|${configKey}`;
       if (!map.has(key)) {
         try {
           map.set(
@@ -371,7 +381,7 @@ export const QrLabelA4SheetPreview: React.FC<QrLabelA4SheetPreviewProps> = ({
               fontSize: zoomed ? '8.5px' : '6.5px',
             }}
           >
-            <strong className="font-bold">MIDO OPTICS — QR Product Labels</strong>
+            <strong className="font-bold">{headerTitle}</strong>
             <span className="font-mono tabular-nums">
               {widthMm}×{heightMm} mm · {layout.cols}×{layout.rows} · 100% · P{safePageIdx + 1}/{layout.pageCount}
             </span>
@@ -391,7 +401,7 @@ export const QrLabelA4SheetPreview: React.FC<QrLabelA4SheetPreviewProps> = ({
           ))}
 
           {pageEntries.map((entry) => {
-            const key = `${entry.item.variantId}|${entry.item.barcode}|${entry.item.brand || ''}|${entry.item.colorName}|${entry.item.price ?? ''}|${footerStyle}|${themeId}|${configKey}`;
+            const key = `${entry.item.variantId}|${entry.item.barcode}|${entry.item.brand || ''}|${entry.item.colorName}|${entry.item.price ?? ''}|${entry.item.qrPayload || ''}|${entry.item.badgeText || ''}|${entry.item.codeText || ''}|${entry.item.hideCodeText ? 1 : 0}|${entry.item.lensCard ? `${entry.item.lensCard.sheetTitle}~${entry.item.lensCard.sheetSubtitle}~${entry.item.lensCard.sphValue}~${entry.item.lensCard.cylValue}` : ''}|${footerStyle}|${themeId}|${configKey}`;
             const url = renderedMap.get(key) || '';
             return (
               <div
