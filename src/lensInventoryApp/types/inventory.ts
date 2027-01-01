@@ -147,12 +147,20 @@ export interface LowStockAlertItem {
   coverageDays?: number | null;
 }
 
+export type DepletionStatus = 'out' | 'critical' | 'warning' | 'ok';
+
 export interface MonthlyFastItem {
   sheetId: SheetId;
   sph: string;
   cyl: string;
   sold: number;
+  currentQty?: number;
+  sold30d?: number;
+  sold7d?: number;
+  dailyRate?: number;
+  lastSaleAt?: number | null;
   coverageDays?: number | null;
+  depletionStatus?: DepletionStatus;
 }
 
 export interface MonthlySlowItem {
@@ -166,8 +174,12 @@ export interface MonthlySlowItem {
 
 export interface MonthlyStatsResult {
   fastMoving: MonthlyFastItem[];
+  runningOutFast: MonthlyFastItem[];
+  fastSold30d: MonthlyFastItem[];
   slowMoving: MonthlySlowItem[];
   totalSoldUnits: number;
+  totalSold30d: number;
+  totalSold7d: number;
   distinctSoldCount: number;
   slowDays: number;
   fromSummary?: boolean;

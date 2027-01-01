@@ -170,6 +170,58 @@ test('computeMonthlyStats aggregates sales and detects slow-moving stocked lense
   );
 });
 
+test('computeMonthlyStats separates runningOutFast (depletion urgency) from fastSold30d across month boundaries', () => {
+  const dayMs = 24 * 60 * 60 * 1000;
+  // Day 1 of Jan 2027 — recent December sales must still show up in rolling 30d lists
+  const jan1 = new Date('2027-01-01T10:00:00Z').getTime();
+  let state = createInitialInventory();
+
+  // High stock, highest sales (sold 12 on Dec 28, qty 60 left -> ~150 days left)
+  state = applyQuantityChange(state, 'minus', '1.00', '0.25', '72', jan1 - 5 * dayMs).nextData;
+  state = applyQuantityChange(state, 'minus', '1.00', '0.25', '60', jan1 - 4 * dayMs).nextData;
+
+  // Low stock, moderate sales (sold 5 on Dec 29, qty 1 left -> ~6 days left, critical)
+  state = applyQuantityChange(state, 'minus', '2.00', '0.50', '6', jan1 - 4 * dayMs).nextData;
+  state = applyQuantityChange(state, 'minus', '2.00', '0.50', '1', jan1 - 3 * dayMs).nextData;
+
+  // Sold out hot mover (sold 4 on Dec 30, qty 0 left -> out!)
+  state = applyQuantityChange(state, 'plus', '1.50', '0.25', '4', jan1 - 3 * dayMs).nextData;
+  state = applyQuantityChange(state, 'plus', '1.50', '0.25', '0', jan1 - 2 * dayMs).nextData;
+
+  // Very high velocity, 1 piece left (must NOT round coverageDays down to 0 / falsely show out of stock)
+  state = applyQuantityChange(state, 'mix', '0.50', '0.75', '101', jan1 - 4 * dayMs).nextData;
+  state = applyQuantityChange(state, 'mix', '0.50', '0.75', '1', jan1 - 2 * dayMs).nextData;
+
+  const stats = computeMonthlyStats(state, '2027-01', 60, jan1);
+
+  // Selected calendar month (2027-01) has 0 sales, yet rolling 30d lists are populated!
+  assert.equal(stats.totalSoldUnits, 0);
+  assert.equal(stats.totalSold30d, 121);
+  assert.equal(stats.totalSold7d, 121);
+
+  // runningOutFast order: sold-out first (0d), then mix 0.50 (qty=1, coverageDays=1 NOT 0!), then minus 2.00 (qty=1, 6d), then minus 1.00 (qty=60, 150d)
+  assert.deepEqual(
+    stats.runningOutFast.map((i) => [i.sheetId, i.sph, i.currentQty, i.coverageDays, i.depletionStatus]),
+    [
+      ['plus', '1.50', 0, 0, 'out'],
+      ['mix', '0.50', 1, 1, 'critical'],
+      ['minus', '2.00', 1, 6, 'critical'],
+      ['minus', '1.00', 60, 150, 'ok'],
+    ],
+  );
+
+  // fastSold30d order: strictly by highest sold30d descending
+  assert.deepEqual(
+    stats.fastSold30d.map((i) => [i.sheetId, i.sph, i.sold30d]),
+    [
+      ['mix', '0.50', 100],
+      ['minus', '1.00', 12],
+      ['minus', '2.00', 5],
+      ['plus', '1.50', 4],
+    ],
+  );
+});
+
 test('backup serialization and legacy JSON parsing round-trip cleanly', () => {
   let state = createInitialInventory();
   state = applyQuantityChange(state, 'minus', 'plano', '0.25', '9', 5000).nextData;

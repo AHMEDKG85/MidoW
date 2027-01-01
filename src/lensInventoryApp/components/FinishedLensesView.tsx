@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowUpRight,
   CheckCircle2,
+  ClipboardList,
   EyeOff,
   FileSpreadsheet,
   FileText,
@@ -89,6 +90,7 @@ interface FinishedLensesViewProps {
   onJumpToCell: (sheetId: SheetId, sph: string, cyl: string) => void;
   onArrived: (item: FinishedLens, qty: number) => void;
   onDrop: (item: FinishedLens) => void;
+  onOpenOrderSlip?: () => void;
 }
 
 export function FinishedLensesView({
@@ -102,6 +104,7 @@ export function FinishedLensesView({
   onJumpToCell,
   onArrived,
   onDrop,
+  onOpenOrderSlip,
 }: FinishedLensesViewProps) {
   const [inputs, setInputs] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -249,6 +252,16 @@ export function FinishedLensesView({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {onOpenOrderSlip && (
+                <button
+                  type="button"
+                  onClick={onOpenOrderSlip}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs sm:text-sm font-semibold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg transition-colors whitespace-nowrap shrink-0"
+                >
+                  <ClipboardList className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>طلب عدسات ({finished.length})</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() =>
@@ -511,21 +524,33 @@ export function FinishedLensesView({
               اكتب الكمية الواصلة واضغط &quot;وصلت&quot; لإعادتها إلى مكانها في الجدول تلقائيًا.
             </p>
           </div>
-          {finished.length > 0 && (
-            <button
-              type="button"
-              onClick={() =>
-                downloadCsvFile(
-                  `finished-lenses-${new Date().toISOString().slice(0, 10)}.csv`,
-                  buildFinishedCsv(data),
-                )
-              }
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs sm:text-sm font-medium bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:border-emerald-500 rounded-lg transition-colors whitespace-nowrap"
-            >
-              <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-              <span>تصدير الخلصانة CSV</span>
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {onOpenOrderSlip && (
+              <button
+                type="button"
+                onClick={onOpenOrderSlip}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs sm:text-sm font-semibold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg transition-colors whitespace-nowrap"
+              >
+                <ClipboardList className="w-4 h-4" aria-hidden="true" />
+                <span>طلب عدسات</span>
+              </button>
+            )}
+            {finished.length > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  downloadCsvFile(
+                    `finished-lenses-${new Date().toISOString().slice(0, 10)}.csv`,
+                    buildFinishedCsv(data),
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs sm:text-sm font-medium bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:border-emerald-500 rounded-lg transition-colors whitespace-nowrap"
+              >
+                <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                <span>تصدير الخلصانة CSV</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {finished.length === 0 ? (

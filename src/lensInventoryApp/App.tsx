@@ -16,6 +16,7 @@ import { AddSheetModal } from './components/AddSheetModal';
 import { AuditSessionView } from './components/AuditSessionView';
 import { CloudSyncView } from './components/CloudSyncView';
 import { FinishedLensesView } from './components/FinishedLensesView';
+import { LensOrderModal } from './components/LensOrderModal';
 import { MonthlyStatsView } from './components/MonthlyStatsView';
 import { SearchLensesView } from './components/SearchLensesView';
 import { QrCatalogView } from './components/QrCatalogView';
@@ -71,6 +72,7 @@ import {
   applyQuantityChange,
   applyStockDelta,
   computeLowStockAlerts,
+  computeMonthlyStats,
   computeMonthlySummariesFromSales,
   createAuditSession,
   createInitialInventory,
@@ -88,6 +90,7 @@ import {
   parseLegacyOrCurrentBackup,
   parsePendingSyncState,
   PENDING_SYNC_STORAGE_KEY,
+  toLocalYearMonth,
   removeAxisValue,
   renameSheet,
   resolveLensInventoryScopeId,
@@ -198,6 +201,8 @@ export function LensInventoryPage({
   const [conflictBusy, setConflictBusy] = useState(false);
   const [storageWarning, setStorageWarning] = useState('');
   const [addSheetOpen, setAddSheetOpen] = useState(false);
+  const [orderModalOpen, setOrderModalOpen] = useState(false);
+  const [orderDefaultFast, setOrderDefaultFast] = useState(false);
   const [subscribeNonce, setSubscribeNonce] = useState(0);
 
   const hasPendingWritesRef = useRef(false);
@@ -1071,6 +1076,10 @@ export function LensInventoryPage({
   );
 
   const lowStockAlerts = useMemo(() => computeLowStockAlerts(data), [data]);
+  const fastDepleting = useMemo(
+    () => computeMonthlyStats(data, toLocalYearMonth(Date.now()), 60).runningOutFast,
+    [data],
+  );
   const activeAuditCount = useMemo(
     () => (data.audits || []).filter((a) => a.status === 'in_progress').length,
     [data.audits],
@@ -1126,24 +1135,28 @@ export function LensInventoryPage({
     >
       <style media="print">{`@page { size: A4 portrait; margin: 12mm; }`}</style>
 
-      <TopNav
-        activeTab={activeTab}
-        onSelectTab={selectTab}
-        sheetTabs={sheetTabs}
-        onOpenAddSheet={() => setAddSheetOpen(true)}
-        finishedCount={data.finished.length}
-        lowAlertCount={lowStockAlerts.length}
-        activeAuditCount={activeAuditCount}
-        syncStatus={syncStatus}
-        isSignedIn={Boolean(user)}
-        onSyncNow={() => {
-          void handlePullFromCloud().catch(() => {});
-        }}
-      />
+      <div className={orderModalOpen ? 'print:hidden' : ''}>
+        <TopNav
+          activeTab={activeTab}
+          onSelectTab={selectTab}
+          sheetTabs={sheetTabs}
+          onOpenAddSheet={() => setAddSheetOpen(true)}
+          finishedCount={data.finished.length}
+          lowAlertCount={lowStockAlerts.length}
+          activeAuditCount={activeAuditCount}
+          syncStatus={syncStatus}
+          isSignedIn={Boolean(user)}
+          onSyncNow={() => {
+            void handlePullFromCloud().catch(() => {});
+          }}
+        />
+      </div>
 
       <section
         aria-label="لوحة مخزن العدسات"
-        className="max-w-[1440px] mx-auto px-3 sm:px-6 py-4 sm:py-6 print:max-w-none print:px-0 print:py-0"
+        className={`max-w-[1440px] mx-auto px-3 sm:px-6 py-4 sm:py-6 print:max-w-none print:px-0 print:py-0 ${
+          orderModalOpen ? 'print:hidden' : ''
+        }`}
       >
         {activeSheet && (
           <SheetMatrixView
@@ -1175,6 +1188,10 @@ export function LensInventoryPage({
             onJumpToCell={handleJumpToCell}
             onArrived={handleArrived}
             onDrop={handleDropFinished}
+            onOpenOrderSlip={() => {
+              setOrderDefaultFast(false);
+              setOrderModalOpen(true);
+            }}
           />
         )}
 
@@ -1192,7 +1209,14 @@ export function LensInventoryPage({
         {activeTab === 'qr' && <QrCatalogView data={data} />}
 
         {activeTab === 'stats' && (
-          <MonthlyStatsView data={data} onClearSales={handleClearSales} />
+          <MonthlyStatsView
+            data={data}
+            onClearSales={handleClearSales}
+            onOpenOrderSlip={() => {
+              setOrderDefaultFast(true);
+              setOrderModalOpen(true);
+            }}
+          />
         )}
 
         {activeTab === 'audit' && (
@@ -1224,6 +1248,15 @@ export function LensInventoryPage({
         existingSheets={sheetTabs}
         onClose={() => setAddSheetOpen(false)}
         onCreate={handleAddSheet}
+      />
+
+      <LensOrderModal
+        open={orderModalOpen}
+        onClose={() => setOrderModalOpen(false)}
+        data={data}
+        lowAlerts={lowStockAlerts}
+        fastDepleting={fastDepleting}
+        defaultIncludeFast={orderDefaultFast}
       />
 
       {cloudConflict && (

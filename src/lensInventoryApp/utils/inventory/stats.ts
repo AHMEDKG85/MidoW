@@ -1,5 +1,6 @@
 import type {
   DailySalesPoint,
+  DepletionStatus,
   InventoryData,
   MonthlyFastItem,
   MonthlySlowItem,
@@ -11,6 +12,75 @@ import type {
 } from '../../types/inventory';
 import { getMovementKind, powerOrder, toLocalDateKey, toLocalYearMonth } from './constants';
 import { getOrderedSheetIds } from './sheets';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function computeRecentWindowSalesByLens(
+  sales: SaleRecord[],
+  windowDays: number,
+  referenceNowMs = Date.now(),
+): Map<string, number> {
+  const cutoffMs = referenceNowMs - windowDays * DAY_MS;
+  const netByKey = new Map<string, number>();
+
+  for (const sale of sales) {
+    if (sale.t < cutoffMs || sale.t > referenceNowMs + 60_000) continue;
+    const kind = getMovementKind(sale);
+    if (kind !== 'sale' && kind !== 'return') continue;
+    const qty = Math.max(0, Math.floor(Number(sale.n) || 0));
+    if (qty <= 0) continue;
+    const key = `${sale.s}|${sale.r}|${sale.c}`;
+    const delta = kind === 'sale' ? qty : -qty;
+    netByKey.set(key, (netByKey.get(key) || 0) + delta);
+  }
+
+  const positive = new Map<string, number>();
+  for (const [key, net] of netByKey.entries()) {
+    if (net > 0) positive.set(key, net);
+  }
+  return positive;
+}
+
+function resolveDepletionStatus(
+  currentQty: number,
+  coverageDays: number | null,
+): DepletionStatus {
+  if (currentQty <= 0) return 'out';
+  if (coverageDays !== null && coverageDays <= 7) return 'critical';
+  if (coverageDays !== null && coverageDays <= 14) return 'warning';
+  return 'ok';
+}
+
+function buildFastItem(
+  data: InventoryData,
+  key: string,
+  sold: number,
+  sales30dByLens: Map<string, number>,
+  sales7dByLens: Map<string, number>,
+  lastSaleByKey: Map<string, number>,
+): MonthlyFastItem {
+  const [s, r, c] = key.split('|');
+  const sheetId = s as SheetId;
+  const rawQty = data.sheets[sheetId]?.q[`${r}|${c}`];
+  const currentQty = Math.max(0, Math.floor(Number(rawQty) || 0));
+  const sold30d = sales30dByLens.get(key) ?? 0;
+  const sold7d = sales7dByLens.get(key) ?? 0;
+  const dailyRate = sold30d > 0 ? sold30d / 30 : 0;
+  const coverageDays = estimateCoverageDays(currentQty, sold30d);
+  return {
+    sheetId,
+    sph: r,
+    cyl: c,
+    sold,
+    currentQty,
+    sold30d,
+    sold7d,
+    dailyRate,
+    lastSaleAt: lastSaleByKey.get(key) ?? null,
+    coverageDays,
+    depletionStatus: resolveDepletionStatus(currentQty, coverageDays),
+  };
+}
 
 export function computeLast30DaysSalesTrend(
   sales: SaleRecord[],
@@ -73,32 +143,15 @@ export function computeLast30DaysSalesByLens(
   sales: SaleRecord[],
   referenceNowMs = Date.now(),
 ): Map<string, number> {
-  const cutoffMs = referenceNowMs - 30 * 24 * 60 * 60 * 1000;
-  const netByKey = new Map<string, number>();
-
-  for (const sale of sales) {
-    if (sale.t < cutoffMs || sale.t > referenceNowMs + 60_000) continue;
-    const kind = getMovementKind(sale);
-    if (kind !== 'sale' && kind !== 'return') continue;
-    const qty = Math.max(0, Math.floor(Number(sale.n) || 0));
-    if (qty <= 0) continue;
-    const key = `${sale.s}|${sale.r}|${sale.c}`;
-    const delta = kind === 'sale' ? qty : -qty;
-    netByKey.set(key, (netByKey.get(key) || 0) + delta);
-  }
-
-  const positive = new Map<string, number>();
-  for (const [key, net] of netByKey.entries()) {
-    if (net > 0) positive.set(key, net);
-  }
-  return positive;
+  return computeRecentWindowSalesByLens(sales, 30, referenceNowMs);
 }
 
 export function estimateCoverageDays(currentQty: number, sold30Days: number): number | null {
   if (sold30Days <= 0) return null;
   if (currentQty <= 0) return 0;
   const dailyRate = sold30Days / 30;
-  return Math.max(0, Math.round(currentQty / dailyRate));
+  // Never round a stocked item down to 0 days (which wrongly signals "out of stock")
+  return Math.max(1, Math.round(currentQty / dailyRate));
 }
 
 export function computeMonthlyStats(
@@ -113,6 +166,9 @@ export function computeMonthlyStats(
 
   for (const sale of data.sales) {
     const kind = getMovementKind(sale);
+    const qty = Math.max(0, Math.floor(Number(sale.n) || 0));
+    if (qty <= 0) continue;
+
     const key = `${sale.s}|${sale.r}|${sale.c}`;
     if (kind === 'sale') {
       const prevLast = lastSaleByKey.get(key) ?? 0;
@@ -122,35 +178,66 @@ export function computeMonthlyStats(
     if (kind !== 'sale' && kind !== 'return') continue;
     const localMonth = toLocalYearMonth(sale.t);
     if (localMonth !== yearMonth) continue;
-    const delta = kind === 'sale' ? sale.n : -sale.n;
+    const delta = kind === 'sale' ? qty : -qty;
     agg.set(key, (agg.get(key) || 0) + delta);
     totalSoldUnits += delta;
   }
 
   totalSoldUnits = Math.max(0, totalSoldUnits);
   const netPositiveEntries = Array.from(agg.entries()).filter(([, sold]) => sold > 0);
-  const sales30dByLens = computeLast30DaysSalesByLens(data.sales, referenceNowMs);
+  const sales30dByLens = computeRecentWindowSalesByLens(data.sales, 30, referenceNowMs);
+  const sales7dByLens = computeRecentWindowSalesByLens(data.sales, 7, referenceNowMs);
+
+  let totalSold30d = 0;
+  for (const v of sales30dByLens.values()) totalSold30d += v;
+  let totalSold7d = 0;
+  for (const v of sales7dByLens.values()) totalSold7d += v;
 
   const fastMoving: MonthlyFastItem[] = netPositiveEntries
     .slice()
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 15)
-    .map(([key, sold]) => {
-      const [s, r, c] = key.split('|');
-      const sheetId = s as SheetId;
-      const currentQty = data.sheets[sheetId]?.q[`${r}|${c}`] || 0;
-      const sold30d = sales30dByLens.get(key) ?? 0;
-      return {
-        sheetId,
-        sph: r,
-        cyl: c,
-        sold,
-        coverageDays: estimateCoverageDays(currentQty, sold30d),
-      };
-    });
+    .sort((a, b) => {
+      if (b[1] !== a[1]) return b[1] - a[1];
+      return (lastSaleByKey.get(b[0]) ?? 0) - (lastSaleByKey.get(a[0]) ?? 0);
+    })
+    .slice(0, 20)
+    .map(([key, sold]) =>
+      buildFastItem(data, key, sold, sales30dByLens, sales7dByLens, lastSaleByKey),
+    );
+
+  const rolling30dItems: MonthlyFastItem[] = Array.from(sales30dByLens.entries()).map(
+    ([key, sold30d]) =>
+      buildFastItem(data, key, sold30d, sales30dByLens, sales7dByLens, lastSaleByKey),
+  );
+
+  // Sorted by soonest to run out (out of stock / lowest coverageDays first), then velocity
+  const runningOutFast: MonthlyFastItem[] = rolling30dItems
+    .slice()
+    .sort((a, b) => {
+      const covA = a.coverageDays ?? Number.POSITIVE_INFINITY;
+      const covB = b.coverageDays ?? Number.POSITIVE_INFINITY;
+      if (covA !== covB) return covA - covB;
+      const sold30Diff = (b.sold30d ?? 0) - (a.sold30d ?? 0);
+      if (sold30Diff !== 0) return sold30Diff;
+      const sold7Diff = (b.sold7d ?? 0) - (a.sold7d ?? 0);
+      if (sold7Diff !== 0) return sold7Diff;
+      return (a.currentQty ?? 0) - (b.currentQty ?? 0);
+    })
+    .slice(0, 30);
+
+  // Sorted by highest rolling 30-day sales velocity (what sold fast)
+  const fastSold30d: MonthlyFastItem[] = rolling30dItems
+    .slice()
+    .sort((a, b) => {
+      const sold30Diff = (b.sold30d ?? 0) - (a.sold30d ?? 0);
+      if (sold30Diff !== 0) return sold30Diff;
+      const sold7Diff = (b.sold7d ?? 0) - (a.sold7d ?? 0);
+      if (sold7Diff !== 0) return sold7Diff;
+      return (b.lastSaleAt ?? 0) - (a.lastSaleAt ?? 0);
+    })
+    .slice(0, 20);
 
   const normalizedSlowDays = Math.max(1, Math.min(365, Math.floor(slowDays) || 60));
-  const slowCutoffMs = referenceNowMs - normalizedSlowDays * 24 * 60 * 60 * 1000;
+  const slowCutoffMs = referenceNowMs - normalizedSlowDays * DAY_MS;
   const orderedIds = getOrderedSheetIds(data);
   const slowCandidates: MonthlySlowItem[] = [];
 
@@ -194,8 +281,12 @@ export function computeMonthlyStats(
     const summary = data.monthlySummaries[yearMonth];
     return {
       fastMoving: [],
+      runningOutFast,
+      fastSold30d,
       slowMoving,
       totalSoldUnits: summary.totalSoldUnits,
+      totalSold30d,
+      totalSold7d,
       distinctSoldCount: summary.distinctSoldCount,
       slowDays: normalizedSlowDays,
       fromSummary: true,
@@ -204,8 +295,12 @@ export function computeMonthlyStats(
 
   return {
     fastMoving,
+    runningOutFast,
+    fastSold30d,
     slowMoving,
     totalSoldUnits,
+    totalSold30d,
+    totalSold7d,
     distinctSoldCount: netPositiveEntries.length,
     slowDays: normalizedSlowDays,
   };
