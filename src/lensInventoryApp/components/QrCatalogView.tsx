@@ -402,7 +402,8 @@ export function QrCatalogView({ data }: QrCatalogViewProps) {
       computeA4GridLayout(
         activeA4PreviewItems.length,
         effectiveDims.widthMm,
-        effectiveDims.heightMm
+        effectiveDims.heightMm,
+        { maxDensity: true }
       ),
     [activeA4PreviewItems.length, effectiveDims.widthMm, effectiveDims.heightMm]
   );
@@ -439,6 +440,7 @@ export function QrCatalogView({ data }: QrCatalogViewProps) {
       textScalePct: qrConfig.textScalePct,
       headerTitle: LENS_PDF_HEADER,
       filenamePrefix: LENS_PDF_PREFIX,
+      maxDensity: true,
     });
     const itemsToMark =
       exportedLensItems ?? (isAllStockA4 ? a4StockItems : targetItemsForBatch);
@@ -469,6 +471,7 @@ export function QrCatalogView({ data }: QrCatalogViewProps) {
       textScalePct: qrConfig.textScalePct,
       headerTitle: LENS_PDF_HEADER,
       filenamePrefix: LENS_PDF_PREFIX,
+      maxDensity: true,
     });
     markItemsAsGenerated(targetItemsForBatch);
   };
@@ -498,8 +501,11 @@ export function QrCatalogView({ data }: QrCatalogViewProps) {
               ملصقات QR
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-              تصميم حراري فاخر بسيط · {effectiveDims.widthMm}×{effectiveDims.heightMm} مم · سعة A4:{' '}
-              {a4GridMeta.cols}×{a4GridMeta.rows} ({a4GridMeta.perPage} ملصق/صفحة)
+              تصميم حراري فاخر بسيط · {effectiveDims.widthMm}×{effectiveDims.heightMm} مم · أقصى سعة A4:{' '}
+              {a4GridMeta.perPage} ملصق/صفحة
+              {(a4GridMeta.extraCount ?? 0) > 0
+                ? ` (${a4GridMeta.cols}×${a4GridMeta.rows} + ${a4GridMeta.extraCount})`
+                : ` (${a4GridMeta.cols}×${a4GridMeta.rows})`}
             </p>
           </div>
 
@@ -823,7 +829,9 @@ export function QrCatalogView({ data }: QrCatalogViewProps) {
                 className="text-sm font-extrabold font-mono-num text-slate-900 dark:text-white"
                 dir="ltr"
               >
-                {a4GridMeta.cols}×{a4GridMeta.rows} = {a4GridMeta.perPage}
+                {(a4GridMeta.extraCount ?? 0) > 0
+                  ? `${a4GridMeta.cols}×${a4GridMeta.rows}+${a4GridMeta.extraCount} = ${a4GridMeta.perPage}`
+                  : `${a4GridMeta.cols}×${a4GridMeta.rows} = ${a4GridMeta.perPage}`}
               </span>
               <span
                 className="text-[10px] text-slate-500 dark:text-slate-400 font-mono-num"
@@ -938,6 +946,7 @@ export function QrCatalogView({ data }: QrCatalogViewProps) {
               textScalePct={qrConfig.textScalePct}
               lang="ar"
               headerTitle={LENS_PDF_HEADER}
+              maxDensity
               onDownloadA4Pdf={() =>
                 handleDownloadPdf(
                   'a4_grid',

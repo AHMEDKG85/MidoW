@@ -338,6 +338,13 @@ export interface A4GridPlacement {
   yMm: number;
   widthMm: number;
   heightMm: number;
+  rotated?: boolean;
+  isExtraStrip?: boolean;
+}
+
+export interface A4GridLayoutOptions {
+  /** Tight margins, minimal cut gaps, and optimal rotation/strip packing to maximize labels per A4 page. */
+  maxDensity?: boolean;
 }
 
 /**
@@ -404,14 +411,174 @@ export function getLabelPresetDimensions(
   }
 }
 
+interface A4SlotTemplate {
+  row: number;
+  col: number;
+  xMm: number;
+  yMm: number;
+  widthMm: number;
+  heightMm: number;
+  rotated: boolean;
+  isExtraStrip: boolean;
+}
+
+interface A4CandidatePack {
+  cols: number;
+  rows: number;
+  extraCount: number;
+  mainRotated: boolean;
+  perPage: number;
+  marginXMm: number;
+  marginYMm: number;
+  gapXMm: number;
+  gapYMm: number;
+  slots: A4SlotTemplate[];
+}
+
+function buildMaxDensityCandidate(
+  pageWidthMm: number,
+  pageHeightMm: number,
+  minMarginX: number,
+  minMarginY: number,
+  gap: number,
+  mainW: number,
+  mainH: number,
+  mainRotated: boolean,
+  stripMode: 'none' | 'bottom' | 'right'
+): A4CandidatePack | null {
+  const usableW = pageWidthMm - minMarginX * 2;
+  const usableH = pageHeightMm - minMarginY * 2;
+  const cols = Math.floor((usableW + gap) / (mainW + gap));
+  const rows = Math.floor((usableH + gap) / (mainH + gap));
+  if (cols <= 0 || rows <= 0) return null;
+
+  const mainGridW = cols * mainW + (cols - 1) * gap;
+  const mainGridH = rows * mainH + (rows - 1) * gap;
+
+  let extraCols = 0;
+  let extraRows = 0;
+  const stripW = mainH;
+  const stripH = mainW;
+  let useStrip: 'none' | 'bottom' | 'right' = 'none';
+
+  if (stripMode === 'bottom' && Math.abs(mainW - mainH) > 0.05) {
+    const remH = usableH - mainGridH - gap;
+    if (remH >= stripH) {
+      extraRows = Math.floor((remH + gap) / (stripH + gap));
+      extraCols = Math.floor((usableW + gap) / (stripW + gap));
+      if (extraRows > 0 && extraCols > 0) useStrip = 'bottom';
+    }
+  } else if (stripMode === 'right' && Math.abs(mainW - mainH) > 0.05) {
+    const remW = usableW - mainGridW - gap;
+    if (remW >= stripW) {
+      extraCols = Math.floor((remW + gap) / (stripW + gap));
+      extraRows = Math.floor((usableH + gap) / (stripH + gap));
+      if (extraRows > 0 && extraCols > 0) useStrip = 'right';
+    }
+  }
+
+  const extraGridW =
+    useStrip === 'none' ? 0 : extraCols * stripW + (extraCols - 1) * gap;
+  const extraGridH =
+    useStrip === 'none' ? 0 : extraRows * stripH + (extraRows - 1) * gap;
+
+  const totalW =
+    useStrip === 'right'
+      ? mainGridW + gap + extraGridW
+      : Math.max(mainGridW, extraGridW);
+  const totalH =
+    useStrip === 'bottom'
+      ? mainGridH + gap + extraGridH
+      : Math.max(mainGridH, extraGridH);
+
+  const blockX = Math.max(minMarginX, (pageWidthMm - totalW) / 2);
+  const blockY = Math.max(minMarginY, (pageHeightMm - totalH) / 2);
+
+  const mainStartX =
+    useStrip === 'bottom' ? blockX + (totalW - mainGridW) / 2 : blockX;
+  const mainStartY =
+    useStrip === 'right' ? blockY + (totalH - mainGridH) / 2 : blockY;
+
+  const slots: A4SlotTemplate[] = [];
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      slots.push({
+        row: r,
+        col: c,
+        xMm: Math.round((mainStartX + c * (mainW + gap)) * 100) / 100,
+        yMm: Math.round((mainStartY + r * (mainH + gap)) * 100) / 100,
+        widthMm: mainW,
+        heightMm: mainH,
+        rotated: mainRotated,
+        isExtraStrip: false,
+      });
+    }
+  }
+
+  let extraCount = 0;
+  if (useStrip === 'bottom') {
+    const stripStartX = blockX + (totalW - extraGridW) / 2;
+    const stripStartY = mainStartY + mainGridH + gap;
+    for (let r = 0; r < extraRows; r++) {
+      for (let c = 0; c < extraCols; c++) {
+        slots.push({
+          row: rows + r,
+          col: c,
+          xMm: Math.round((stripStartX + c * (stripW + gap)) * 100) / 100,
+          yMm: Math.round((stripStartY + r * (stripH + gap)) * 100) / 100,
+          widthMm: stripW,
+          heightMm: stripH,
+          rotated: !mainRotated,
+          isExtraStrip: true,
+        });
+        extraCount += 1;
+      }
+    }
+  } else if (useStrip === 'right') {
+    const stripStartX = mainStartX + mainGridW + gap;
+    const stripStartY = blockY + (totalH - extraGridH) / 2;
+    for (let r = 0; r < extraRows; r++) {
+      for (let c = 0; c < extraCols; c++) {
+        slots.push({
+          row: r,
+          col: cols + c,
+          xMm: Math.round((stripStartX + c * (stripW + gap)) * 100) / 100,
+          yMm: Math.round((stripStartY + r * (stripH + gap)) * 100) / 100,
+          widthMm: stripW,
+          heightMm: stripH,
+          rotated: !mainRotated,
+          isExtraStrip: true,
+        });
+        extraCount += 1;
+      }
+    }
+  }
+
+  return {
+    cols,
+    rows,
+    extraCount,
+    mainRotated,
+    perPage: slots.length,
+    marginXMm: Math.round(blockX * 100) / 100,
+    marginYMm: Math.round(blockY * 100) / 100,
+    gapXMm: gap,
+    gapYMm: gap,
+    slots,
+  };
+}
+
 export function computeA4GridLayout(
   totalLabels: number,
   labelWidthMm: number,
-  labelHeightMm: number
+  labelHeightMm: number,
+  options?: A4GridLayoutOptions
 ): {
   cols: number;
   rows: number;
   perPage: number;
+  extraCount?: number;
+  mainRotated?: boolean;
   marginXMm: number;
   marginYMm: number;
   gapXMm: number;
@@ -423,6 +590,78 @@ export function computeA4GridLayout(
 } {
   const pageWidthMm = 210;
   const pageHeightMm = 297;
+
+  if (options?.maxDensity) {
+    const minMarginX = 2.5;
+    const minMarginY = 2.0;
+    const gap = 0.5;
+    const candidates: A4CandidatePack[] = [];
+    for (const rotated of [false, true] as const) {
+      const mw = rotated ? labelHeightMm : labelWidthMm;
+      const mh = rotated ? labelWidthMm : labelHeightMm;
+      for (const strip of ['none', 'bottom', 'right'] as const) {
+        const cand = buildMaxDensityCandidate(
+          pageWidthMm,
+          pageHeightMm,
+          minMarginX,
+          minMarginY,
+          gap,
+          mw,
+          mh,
+          rotated,
+          strip
+        );
+        if (cand) candidates.push(cand);
+      }
+    }
+
+    if (candidates.length > 0) {
+      candidates.sort((a, b) => {
+        if (b.perPage !== a.perPage) return b.perPage - a.perPage;
+        // Prefer pure unmixed grid on ties (easier straight cuts)
+        const aMixed = a.extraCount > 0 ? 1 : 0;
+        const bMixed = b.extraCount > 0 ? 1 : 0;
+        if (aMixed !== bMixed) return aMixed - bMixed;
+        // Prefer upright on ties
+        const aRot = a.mainRotated ? 1 : 0;
+        const bRot = b.mainRotated ? 1 : 0;
+        return aRot - bRot;
+      });
+      const best = candidates[0];
+      const placements: A4GridPlacement[] = [];
+      for (let i = 0; i < totalLabels; i++) {
+        const pageIndex = Math.floor(i / best.perPage);
+        const slot = best.slots[i % best.perPage];
+        placements.push({
+          pageIndex,
+          row: slot.row,
+          col: slot.col,
+          xMm: slot.xMm,
+          yMm: slot.yMm,
+          widthMm: slot.widthMm,
+          heightMm: slot.heightMm,
+          rotated: slot.rotated,
+          isExtraStrip: slot.isExtraStrip,
+        });
+      }
+      return {
+        cols: best.cols,
+        rows: best.rows,
+        perPage: best.perPage,
+        extraCount: best.extraCount,
+        mainRotated: best.mainRotated,
+        marginXMm: best.marginXMm,
+        marginYMm: best.marginYMm,
+        gapXMm: best.gapXMm,
+        gapYMm: best.gapYMm,
+        pageWidthMm,
+        pageHeightMm,
+        pageCount: Math.max(1, Math.ceil(totalLabels / best.perPage)),
+        placements,
+      };
+    }
+  }
+
   const minMarginX = 8;
   const minMarginY = 12; // clean header & bottom 50 mm scale check clearance
   const gapXMm = 3;
@@ -1431,6 +1670,34 @@ function drawPdfScaleCheckRuler(pdf: jsPDF, pageWidthMm: number, pageHeightMm: n
   });
 }
 
+export function renderQrLabelRotated90DataUrl(
+  item: PrintableLabelItem,
+  widthMm: number,
+  heightMm: number,
+  options?: {
+    showPrice?: boolean;
+    footerStyle?: LabelFooterStyle;
+    themeId?: QrLabelThemeId;
+    qrSizeMm?: number;
+    borderInsetMm?: number;
+    textScalePct?: number;
+    pxPerMm?: number;
+  }
+): string {
+  if (typeof document === 'undefined') return '';
+  const srcCanvas = renderQrLabelCanvas(item, widthMm, heightMm, options);
+  const rotCanvas = document.createElement('canvas');
+  rotCanvas.width = srcCanvas.height;
+  rotCanvas.height = srcCanvas.width;
+  const rctx = rotCanvas.getContext('2d');
+  if (!rctx) return '';
+  rctx.imageSmoothingEnabled = false;
+  rctx.translate(rotCanvas.width, 0);
+  rctx.rotate(Math.PI / 2);
+  rctx.drawImage(srcCanvas, 0, 0);
+  return rotCanvas.toDataURL('image/png');
+}
+
 export function buildBarcodeLabelsPdf(params: {
   items: PrintableLabelItem[];
   preset: InvLabelPreset;
@@ -1444,6 +1711,7 @@ export function buildBarcodeLabelsPdf(params: {
   textScalePct?: number;
   headerTitle?: string;
   filenamePrefix?: string;
+  maxDensity?: boolean;
 }): { pdf: jsPDF; filename: string; pageCount: number; labelCount: number } {
   const expanded = expandPrintableLabels(params.items);
   const dims = getLabelPresetDimensions(params.preset, params.labelWidthMm, params.labelHeightMm);
@@ -1454,7 +1722,7 @@ export function buildBarcodeLabelsPdf(params: {
   const filenamePrefix = params.filenamePrefix || 'mido-optics-qr-labels';
   const cache = new Map<string, string>();
 
-  const getOrRenderPng = (item: PrintableLabelItem): string => {
+  const getOrRenderPng = (item: PrintableLabelItem, rotated = false): string => {
     const key = [
       item.variantId,
       item.barcode,
@@ -1478,10 +1746,11 @@ export function buildBarcodeLabelsPdf(params: {
       params.qrSizeMm ?? '',
       params.borderInsetMm ?? '',
       params.textScalePct ?? '',
+      rotated ? 'r90' : 'r0',
     ].join('|');
     const cached = cache.get(key);
     if (cached) return cached;
-    const url = renderQrLabelDataUrl(item, dims.widthMm, dims.heightMm, {
+    const opts = {
       showPrice,
       footerStyle,
       themeId,
@@ -1489,7 +1758,10 @@ export function buildBarcodeLabelsPdf(params: {
       borderInsetMm: params.borderInsetMm,
       textScalePct: params.textScalePct,
       pxPerMm: LABEL_PRINT_PX_PER_MM,
-    });
+    };
+    const url = rotated
+      ? renderQrLabelRotated90DataUrl(item, dims.widthMm, dims.heightMm, opts)
+      : renderQrLabelDataUrl(item, dims.widthMm, dims.heightMm, opts);
     cache.set(key, url);
     return url;
   };
@@ -1502,33 +1774,40 @@ export function buildBarcodeLabelsPdf(params: {
       format: 'a4',
     });
 
-    const layout = computeA4GridLayout(expanded.length, dims.widthMm, dims.heightMm);
+    const layout = computeA4GridLayout(expanded.length, dims.widthMm, dims.heightMm, {
+      maxDensity: Boolean(params.maxDensity),
+    });
     for (let p = 1; p < layout.pageCount; p++) {
       pdf.addPage('a4', 'portrait');
     }
 
     for (let p = 0; p < layout.pageCount; p++) {
       pdf.setPage(p + 1);
-      pdf.setFont('helvetica', 'bold');
-      pdf.setFontSize(7.2);
-      pdf.setTextColor(30, 41, 59);
-      pdf.text(headerTitle, layout.marginXMm, 8.2);
-      pdf.setFont('helvetica', 'normal');
-      pdf.setFontSize(6.2);
-      pdf.setTextColor(100, 116, 139);
-      pdf.text(
-        `${dims.widthMm}×${dims.heightMm} mm · ${layout.cols}×${layout.rows} (${layout.perPage}/sheet) · Actual Size 100% · Page ${p + 1}/${layout.pageCount}`,
-        layout.pageWidthMm - layout.marginXMm,
-        8.2,
-        { align: 'right' }
-      );
-      drawPdfScaleCheckRuler(pdf, layout.pageWidthMm, layout.pageHeightMm);
+      if (!params.maxDensity || layout.marginYMm >= 6.5) {
+        pdf.setFont('helvetica', 'bold');
+        pdf.setFontSize(params.maxDensity ? 6.2 : 7.2);
+        pdf.setTextColor(30, 41, 59);
+        const headerY = params.maxDensity ? Math.max(3.6, layout.marginYMm - 2.4) : 8.2;
+        pdf.text(headerTitle, layout.marginXMm, headerY);
+        pdf.setFont('helvetica', 'normal');
+        pdf.setFontSize(params.maxDensity ? 5.6 : 6.2);
+        pdf.setTextColor(100, 116, 139);
+        pdf.text(
+          `${dims.widthMm}×${dims.heightMm} mm · ${layout.perPage}/sheet · Actual Size 100% · Page ${p + 1}/${layout.pageCount}`,
+          layout.pageWidthMm - layout.marginXMm,
+          headerY,
+          { align: 'right' }
+        );
+      }
+      if (!params.maxDensity || layout.marginYMm >= 7.0) {
+        drawPdfScaleCheckRuler(pdf, layout.pageWidthMm, layout.pageHeightMm);
+      }
     }
 
     expanded.forEach((item, index) => {
       const place = layout.placements[index];
       pdf.setPage(place.pageIndex + 1);
-      const dataUrl = getOrRenderPng(item);
+      const dataUrl = getOrRenderPng(item, Boolean(place.rotated));
       if (dataUrl) {
         pdf.addImage(
           dataUrl,
@@ -1540,6 +1819,11 @@ export function buildBarcodeLabelsPdf(params: {
           undefined,
           'FAST'
         );
+      }
+      if (params.maxDensity) {
+        pdf.setDrawColor(203, 213, 225);
+        pdf.setLineWidth(0.12);
+        pdf.rect(place.xMm, place.yMm, place.widthMm, place.heightMm);
       }
     });
 
@@ -1591,6 +1875,7 @@ export function downloadBarcodeLabelsPdf(params: {
   textScalePct?: number;
   headerTitle?: string;
   filenamePrefix?: string;
+  maxDensity?: boolean;
 }): { filename: string; pageCount: number; labelCount: number } {
   const built = buildBarcodeLabelsPdf(params);
   if (typeof document !== 'undefined' && typeof URL !== 'undefined') {
@@ -1638,6 +1923,7 @@ export function openBarcodeLabelsPrintWindow(params: {
   textScalePct?: number;
   headerTitle?: string;
   filenamePrefix?: string;
+  maxDensity?: boolean;
 }): boolean {
   const built = buildBarcodeLabelsPdf(params);
   const blobUrl = built.pdf.output('bloburl');

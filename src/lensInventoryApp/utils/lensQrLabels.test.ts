@@ -12,7 +12,7 @@ import {
   sortLensQrItemsByCyl,
 } from './lensQrLabels';
 import { buildLensQRPayload } from './inventory/barcode';
-import { resolveLabelQrPayload } from '../../inventory/lib/labelPdf';
+import { computeA4GridLayout, resolveLabelQrPayload } from '../../inventory/lib/labelPdf';
 
 test('getSignedLensPowers applies minus, plus, and mix signs without touching plano', () => {
   assert.deepEqual(
@@ -185,4 +185,44 @@ test('lens QR registry tracks pending, generated, renamed, and restocked items a
     needsQr: 2,
     generated: 1,
   });
+});
+
+test('maxDensity A4 packing fits significantly more lens QR stickers with zero overlap', () => {
+  // Default frames layout stays unchanged (40x26 -> 36/sheet, 40x60 -> 16/sheet)
+  assert.equal(computeA4GridLayout(40, 40, 26).perPage, 36);
+  assert.equal(computeA4GridLayout(40, 40, 60).perPage, 16);
+
+  // Max-density packing maximizes every common sticker size
+  const cases: Array<[number, number, number]> = [
+    [40, 60, 23], // 5x4 upright + 3 rotated strip = 23 (vs 16)
+    [40, 50, 29], // 5x5 upright + 4 rotated strip = 29 (vs 20)
+    [40, 40, 35], // 5x7 = 35 (vs 24)
+    [40, 26, 55], // 5x11 = 55 (vs 36)
+    [50, 30, 36], // 4x9 = 36
+  ];
+
+  for (const [w, h, expectedMin] of cases) {
+    const packed = computeA4GridLayout(expectedMin + 2, w, h, { maxDensity: true });
+    assert.ok(
+      packed.perPage >= expectedMin,
+      `Expected ${w}x${h} maxDensity >= ${expectedMin}, got ${packed.perPage}`
+    );
+    const page0 = packed.placements.filter((p) => p.pageIndex === 0);
+    assert.equal(page0.length, packed.perPage);
+    for (let i = 0; i < page0.length; i++) {
+      const a = page0[i];
+      assert.ok(a.xMm >= 0 && a.xMm + a.widthMm <= 210 + 0.01, `${w}x${h} slot ${i} X out of bounds`);
+      assert.ok(a.yMm >= 0 && a.yMm + a.heightMm <= 297 + 0.01, `${w}x${h} slot ${i} Y out of bounds`);
+      for (let j = i + 1; j < page0.length; j++) {
+        const b = page0[j];
+        const overlapsX = a.xMm < b.xMm + b.widthMm - 0.01 && a.xMm + a.widthMm > b.xMm + 0.01;
+        const overlapsY = a.yMm < b.yMm + b.heightMm - 0.01 && a.yMm + a.heightMm > b.yMm + 0.01;
+        assert.equal(
+          overlapsX && overlapsY,
+          false,
+          `${w}x${h} slots ${i} and ${j} overlap`
+        );
+      }
+    }
+  }
 });

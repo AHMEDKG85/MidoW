@@ -9,6 +9,7 @@ import {
   PrintableLabelItem,
   QrLabelThemeId,
   renderQrLabelDataUrl,
+  renderQrLabelRotated90DataUrl,
 } from '../lib/labelPdf';
 
 interface QrLabelPreviewProps {
@@ -198,6 +199,7 @@ interface QrLabelA4SheetPreviewProps {
   textScalePct?: number;
   lang: 'ar' | 'en';
   headerTitle?: string;
+  maxDensity?: boolean;
   onDownloadA4Pdf?: () => void;
 }
 
@@ -216,6 +218,7 @@ export const QrLabelA4SheetPreview: React.FC<QrLabelA4SheetPreviewProps> = ({
   textScalePct,
   lang,
   headerTitle = 'MIDO OPTICS — QR Product Labels',
+  maxDensity = false,
   onDownloadA4Pdf,
 }) => {
   const isEn = lang === 'en';
@@ -223,13 +226,13 @@ export const QrLabelA4SheetPreview: React.FC<QrLabelA4SheetPreviewProps> = ({
   const [zoomed, setZoomed] = useState(false);
 
   const layout = useMemo(
-    () => computeA4GridLayout(items.length, widthMm, heightMm),
-    [items.length, widthMm, heightMm]
+    () => computeA4GridLayout(items.length, widthMm, heightMm, { maxDensity }),
+    [items.length, widthMm, heightMm, maxDensity]
   );
   const safePageIdx = Math.min(Math.max(0, pageIdx), Math.max(0, layout.pageCount - 1));
 
   const pageEntries = useMemo(() => {
-    const out: Array<{ item: PrintableLabelItem; xMm: number; yMm: number; wMm: number; hMm: number; row: number; col: number; idx: number }> = [];
+    const out: Array<{ item: PrintableLabelItem; xMm: number; yMm: number; wMm: number; hMm: number; row: number; col: number; rotated: boolean; idx: number }> = [];
     items.forEach((item, idx) => {
       const p = layout.placements[idx];
       if (!p || p.pageIndex !== safePageIdx) return;
@@ -241,6 +244,7 @@ export const QrLabelA4SheetPreview: React.FC<QrLabelA4SheetPreviewProps> = ({
         hMm: p.heightMm,
         row: p.row,
         col: p.col,
+        rotated: Boolean(p.rotated),
         idx,
       });
     });
@@ -248,6 +252,7 @@ export const QrLabelA4SheetPreview: React.FC<QrLabelA4SheetPreviewProps> = ({
   }, [items, layout.placements, safePageIdx]);
 
   const emptySlots = useMemo(() => {
+    if (maxDensity) return [];
     const occupied = new Set(pageEntries.map((e) => `${e.row}_${e.col}`));
     const list: Array<{ row: number; col: number; xMm: number; yMm: number }> = [];
     for (let r = 0; r < layout.rows; r++) {
@@ -262,31 +267,34 @@ export const QrLabelA4SheetPreview: React.FC<QrLabelA4SheetPreviewProps> = ({
       }
     }
     return list;
-  }, [pageEntries, layout.rows, layout.cols, layout.marginXMm, layout.marginYMm, layout.gapXMm, layout.gapYMm, widthMm, heightMm]);
+  }, [maxDensity, pageEntries, layout.rows, layout.cols, layout.marginXMm, layout.marginYMm, layout.gapXMm, layout.gapYMm, widthMm, heightMm]);
 
   const pctX = (mm: number) => `${(mm / layout.pageWidthMm) * 100}%`;
   const pctY = (mm: number) => `${(mm / layout.pageHeightMm) * 100}%`;
 
   const configKey = `${qrSizeMm ?? ''}|${borderInsetMm ?? ''}|${textScalePct ?? ''}`;
 
-  // Cache rendered data URLs per unique label payload on this sheet for smooth performance
+  // Cache rendered data URLs per unique label payload & orientation on this sheet for smooth performance
   const renderedMap = useMemo(() => {
     const map = new Map<string, string>();
     for (const e of pageEntries) {
-      const key = `${e.item.variantId}|${e.item.barcode}|${e.item.brand || ''}|${e.item.colorName}|${e.item.price ?? ''}|${e.item.qrPayload || ''}|${e.item.badgeText || ''}|${e.item.codeText || ''}|${e.item.hideCodeText ? 1 : 0}|${e.item.lensCard ? `${e.item.lensCard.sheetTitle}~${e.item.lensCard.sheetSubtitle}~${e.item.lensCard.sphValue}~${e.item.lensCard.cylValue}` : ''}|${footerStyle}|${themeId}|${configKey}`;
+      const key = `${e.item.variantId}|${e.item.barcode}|${e.item.brand || ''}|${e.item.colorName}|${e.item.price ?? ''}|${e.item.qrPayload || ''}|${e.item.badgeText || ''}|${e.item.codeText || ''}|${e.item.hideCodeText ? 1 : 0}|${e.item.lensCard ? `${e.item.lensCard.sheetTitle}~${e.item.lensCard.sheetSubtitle}~${e.item.lensCard.sphValue}~${e.item.lensCard.cylValue}` : ''}|${footerStyle}|${themeId}|${configKey}|${e.rotated ? 'r90' : 'r0'}`;
       if (!map.has(key)) {
         try {
+          const opts = {
+            showPrice: true,
+            footerStyle,
+            themeId,
+            qrSizeMm,
+            borderInsetMm,
+            textScalePct,
+            pxPerMm: 12,
+          };
           map.set(
             key,
-            renderQrLabelDataUrl(e.item, widthMm, heightMm, {
-              showPrice: true,
-              footerStyle,
-              themeId,
-              qrSizeMm,
-              borderInsetMm,
-              textScalePct,
-              pxPerMm: 12,
-            })
+            e.rotated
+              ? renderQrLabelRotated90DataUrl(e.item, widthMm, heightMm, opts)
+              : renderQrLabelDataUrl(e.item, widthMm, heightMm, opts)
           );
         } catch {
           map.set(key, '');
@@ -307,7 +315,10 @@ export const QrLabelA4SheetPreview: React.FC<QrLabelA4SheetPreviewProps> = ({
           </span>
           <span aria-hidden="true">·</span>
           <span>
-            {layout.cols}×{layout.rows} ({widthMm}×{heightMm} mm)
+            {(layout.extraCount ?? 0) > 0
+              ? `${layout.cols}×${layout.rows} + ${layout.extraCount} (${layout.perPage})`
+              : `${layout.cols}×${layout.rows}`}{' '}
+            ({widthMm}×{heightMm} mm)
           </span>
         </div>
 
@@ -372,20 +383,22 @@ export const QrLabelA4SheetPreview: React.FC<QrLabelA4SheetPreviewProps> = ({
           style={{ aspectRatio: '210 / 297' }}
           aria-label={`A4 QR Labels Sheet ${safePageIdx + 1} of ${layout.pageCount}`}
         >
-          <div
-            className="absolute flex items-center justify-between text-slate-600 pointer-events-none select-none"
-            style={{
-              left: pctX(layout.marginXMm),
-              right: pctX(layout.marginXMm),
-              top: pctY(5.2),
-              fontSize: zoomed ? '8.5px' : '6.5px',
-            }}
-          >
-            <strong className="font-bold">{headerTitle}</strong>
-            <span className="font-mono tabular-nums">
-              {widthMm}×{heightMm} mm · {layout.cols}×{layout.rows} · 100% · P{safePageIdx + 1}/{layout.pageCount}
-            </span>
-          </div>
+          {(!maxDensity || layout.marginYMm >= 6.5) && (
+            <div
+              className="absolute flex items-center justify-between text-slate-600 pointer-events-none select-none"
+              style={{
+                left: pctX(layout.marginXMm),
+                right: pctX(layout.marginXMm),
+                top: pctY(maxDensity ? Math.max(2.0, (layout.marginYMm - 3.0) / 2) : 5.2),
+                fontSize: zoomed ? '8.5px' : '6.5px',
+              }}
+            >
+              <strong className="font-bold">{headerTitle}</strong>
+              <span className="font-mono tabular-nums">
+                {widthMm}×{heightMm} mm · {layout.perPage}/sheet · 100% · P{safePageIdx + 1}/{layout.pageCount}
+              </span>
+            </div>
+          )}
 
           {emptySlots.map((slot) => (
             <div
@@ -401,12 +414,12 @@ export const QrLabelA4SheetPreview: React.FC<QrLabelA4SheetPreviewProps> = ({
           ))}
 
           {pageEntries.map((entry) => {
-            const key = `${entry.item.variantId}|${entry.item.barcode}|${entry.item.brand || ''}|${entry.item.colorName}|${entry.item.price ?? ''}|${entry.item.qrPayload || ''}|${entry.item.badgeText || ''}|${entry.item.codeText || ''}|${entry.item.hideCodeText ? 1 : 0}|${entry.item.lensCard ? `${entry.item.lensCard.sheetTitle}~${entry.item.lensCard.sheetSubtitle}~${entry.item.lensCard.sphValue}~${entry.item.lensCard.cylValue}` : ''}|${footerStyle}|${themeId}|${configKey}`;
+            const key = `${entry.item.variantId}|${entry.item.barcode}|${entry.item.brand || ''}|${entry.item.colorName}|${entry.item.price ?? ''}|${entry.item.qrPayload || ''}|${entry.item.badgeText || ''}|${entry.item.codeText || ''}|${entry.item.hideCodeText ? 1 : 0}|${entry.item.lensCard ? `${entry.item.lensCard.sheetTitle}~${entry.item.lensCard.sheetSubtitle}~${entry.item.lensCard.sphValue}~${entry.item.lensCard.cylValue}` : ''}|${footerStyle}|${themeId}|${configKey}|${entry.rotated ? 'r90' : 'r0'}`;
             const url = renderedMap.get(key) || '';
             return (
               <div
                 key={`${entry.item.variantId}_${entry.idx}`}
-                className="absolute bg-white"
+                className={`absolute bg-white ${maxDensity ? 'border border-slate-300/90' : ''}`}
                 style={{
                   left: pctX(entry.xMm),
                   top: pctY(entry.yMm),
@@ -426,26 +439,28 @@ export const QrLabelA4SheetPreview: React.FC<QrLabelA4SheetPreviewProps> = ({
             );
           })}
 
-          {/* Exact 50 mm Calibration Line */}
-          <div
-            className="absolute flex flex-col items-center pointer-events-none select-none"
-            style={{
-              left: pctX((210 - 50) / 2),
-              width: pctX(50),
-              bottom: pctY(4.4),
-            }}
-          >
-            <span
-              className="text-slate-500 font-medium mb-0.5 whitespace-nowrap"
-              style={{ fontSize: zoomed ? '7.5px' : '5.8px' }}
+          {/* Exact 50 mm Calibration Line (hidden if tight max-density margins leave no bottom strip) */}
+          {(!maxDensity || layout.marginYMm >= 7.0) && (
+            <div
+              className="absolute flex flex-col items-center pointer-events-none select-none"
+              style={{
+                left: pctX((210 - 50) / 2),
+                width: pctX(50),
+                bottom: pctY(maxDensity ? 1.8 : 4.4),
+              }}
             >
-              Scale check: 50 mm
-            </span>
-            <div className="relative w-full h-[1px] bg-slate-500">
-              <span className="absolute left-0 -top-[2.5px] w-[1px] h-[6px] bg-slate-500" />
-              <span className="absolute right-0 -top-[2.5px] w-[1px] h-[6px] bg-slate-500" />
+              <span
+                className="text-slate-500 font-medium mb-0.5 whitespace-nowrap"
+                style={{ fontSize: zoomed ? '7.5px' : '5.8px' }}
+              >
+                Scale check: 50 mm
+              </span>
+              <div className="relative w-full h-[1px] bg-slate-500">
+                <span className="absolute left-0 -top-[2.5px] w-[1px] h-[6px] bg-slate-500" />
+                <span className="absolute right-0 -top-[2.5px] w-[1px] h-[6px] bg-slate-500" />
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </div>
     </div>
