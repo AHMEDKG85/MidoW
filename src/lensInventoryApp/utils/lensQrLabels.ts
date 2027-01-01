@@ -30,7 +30,7 @@ export interface LensQrLabelSettings {
   qrConfig: QrLabelCustomConfig;
 }
 
-export const LENS_QR_LABEL_SETTINGS_STORAGE_KEY = 'mido_lens_qr_label_settings_v3';
+export const LENS_QR_LABEL_SETTINGS_STORAGE_KEY = 'mido_lens_qr_label_settings_v4';
 
 const VALID_PRESETS: ReadonlySet<InvLabelPreset> = new Set([
   'thermal_40x26',
@@ -49,8 +49,8 @@ export const DEFAULT_LENS_QR_LABEL_SETTINGS: LensQrLabelSettings = {
   themeId: 'minimal_black',
   qrConfig: {
     ...DEFAULT_QR_LABEL_CONFIG,
-    qrSizeMm: 34,
-    borderInsetMm: 1.2,
+    qrSizeMm: 40,
+    borderInsetMm: 0,
     textScalePct: 100,
   },
 };
@@ -136,10 +136,10 @@ export function getLensDisplaySheetName(sheetId: SheetId, sheetName: string): st
 export function getLensTypeSubtitle(sheetId: SheetId, sheetName: string): string {
   const name = sheetName.trim();
   if (sheetId === 'minus' || /\(\s*-\s*\)|-\s*b[.-]?n|\bminus\b|سالب/i.test(name)) {
-    return 'سالب';
+    return '';
   }
   if (sheetId === 'plus' || /\(\s*\+\s*\)|\+\s*b[.-]?n|\bplus\b|موجب/i.test(name)) {
-    return 'موجب';
+    return '';
   }
   if (sheetId === 'mix' || /\bmix\b|مختلط/i.test(name)) {
     return '';

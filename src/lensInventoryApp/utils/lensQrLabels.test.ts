@@ -71,9 +71,24 @@ test('lensItemToPrintableLabel preserves exact QR JSON payload and hides raw JSO
   assert.equal(label.copies, 3);
   assert.deepEqual(label.lensCard, {
     sheetTitle: '(-) B-N',
-    sheetSubtitle: 'سالب',
+    sheetSubtitle: '',
     sphValue: '-1.25',
     cylValue: '-0.50',
+  });
+
+  const plusLabel = lensItemToPrintableLabel({
+    key: 'plus|2.00|0.50',
+    sheetId: 'plus',
+    sheetName: '(+) B-N',
+    sph: '2.00',
+    cyl: '0.50',
+    qty: 4,
+  });
+  assert.deepEqual(plusLabel.lensCard, {
+    sheetTitle: '(+) B-N',
+    sheetSubtitle: '',
+    sphValue: '+2.00',
+    cylValue: '+0.50',
   });
 
   const mixLabel = lensItemToPrintableLabel({

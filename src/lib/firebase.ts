@@ -23,19 +23,22 @@ const configuredDatabaseId =
     ? firebaseConfig.firestoreDatabaseId
     : undefined;
 
+const isBrowserEnv = typeof window !== 'undefined';
+const transportOptions = isBrowserEnv ? { experimentalForceLongPolling: true } : {};
+
 let firestoreInstance: Firestore;
 try {
   firestoreInstance = configuredDatabaseId
     ? initializeFirestore(
         app,
         {
-          experimentalAutoDetectLongPolling: true,
+          ...transportOptions,
           localCache: buildSafeFirestoreLocalCache(),
         },
         configuredDatabaseId
       )
     : initializeFirestore(app, {
-        experimentalAutoDetectLongPolling: true,
+        ...transportOptions,
         localCache: buildSafeFirestoreLocalCache(),
       });
 } catch {

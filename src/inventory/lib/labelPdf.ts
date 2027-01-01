@@ -247,7 +247,7 @@ export function getMaxDrawableLabelQrMm(
   const safeInset = Math.max(0, Math.min(8, borderInsetMm));
   const isPortrait = heightMm > widthMm;
   const maxAllowed = isPortrait
-    ? Math.min(widthMm - safeInset * 2 - 2.4, heightMm * 0.56)
+    ? Math.min(widthMm - safeInset * 2, heightMm * 0.74)
     : Math.min(heightMm - safeInset * 2 - 1.2, widthMm * 0.58);
   return Math.max(6, Math.round(maxAllowed * 100) / 100);
 }
@@ -1196,8 +1196,8 @@ function renderLensCardCanvas(
       ? Math.max(0, Math.min(8, opts.borderInsetMm))
       : 1.0;
 
-  // Subtle hairline outer border so stickers read cleanly on white preview & A4 sheets
-  if (borderInset > 0 || widthMm >= 20) {
+  // Optional subtle outer border only when user sets a margin > 0
+  if (borderInset > 0) {
     const bx = mmX(Math.max(0.25, borderInset * 0.45));
     const by = mmY(Math.max(0.25, borderInset * 0.45));
     ctx.save();
@@ -1262,15 +1262,15 @@ function renderLensCardCanvas(
   const isPortraitLike = heightMm >= widthMm * 0.95;
 
   if (isPortraitLike) {
-    const padX = mmX(Math.max(2.0, borderInset + 1.1));
-    const innerW = widthPx - padX * 2;
+    const textPadX = mmX(Math.max(1.4, borderInset + 0.8));
+    const innerW = widthPx - textPadX * 2;
     const centerX = widthPx / 2;
     const subText = card.sheetSubtitle.trim();
 
     // 1. Sheet name at top center (e.g. "-B.N" / "Mix")
     const titleText = card.sheetTitle.trim() || 'Lens';
     const isTitleAr = /[\u0600-\u06FF]/.test(titleText);
-    const titleY = subText ? heightPx * 0.092 : heightPx * 0.082;
+    const titleY = subText ? heightPx * 0.085 : heightPx * 0.072;
     const titleMaxPx = mmMin(3.55) * textScale;
     ctx.save();
     ctx.direction = isTitleAr ? 'rtl' : 'ltr';
@@ -1283,7 +1283,7 @@ function renderLensCardCanvas(
 
     // 2. Blue lens-type subtitle centered beneath title (when provided)
     if (subText) {
-      const subY = heightPx * 0.16;
+      const subY = heightPx * 0.148;
       const subMaxPx = mmMin(2.45) * textScale;
       ctx.save();
       ctx.direction = /[\u0600-\u06FF]/.test(subText) ? 'rtl' : 'ltr';
@@ -1295,34 +1295,35 @@ function renderLensCardCanvas(
       ctx.restore();
     }
 
-    // 3. Side-by-side rounded SPH & CYL boxes (pulled up cleanly when no subtitle)
-    const boxGap = mmX(1.8);
+    // 3. Side-by-side rounded SPH & CYL boxes (compact and pulled up cleanly when no subtitle)
+    const boxGap = mmX(1.6);
     const boxW = (innerW - boxGap) / 2;
-    const boxH = Math.max(mmY(5.4), heightPx * 0.102);
-    const boxY = subText ? heightPx * 0.22 : heightPx * 0.145;
+    const boxH = Math.max(mmY(5.2), heightPx * 0.098);
+    const boxY = subText ? heightPx * 0.205 : heightPx * 0.132;
     const boxMaxFont = mmMin(2.25) * textScale;
 
-    drawPowerPillBox(padX, boxY, boxW, boxH, 'SPH:', card.sphValue, boxMaxFont);
-    drawPowerPillBox(padX + boxW + boxGap, boxY, boxW, boxH, 'CYL:', card.cylValue, boxMaxFont);
+    drawPowerPillBox(textPadX, boxY, boxW, boxH, 'SPH:', card.sphValue, boxMaxFont);
+    drawPowerPillBox(textPadX + boxW + boxGap, boxY, boxW, boxH, 'CYL:', card.cylValue, boxMaxFont);
 
-    // 4. Large centered square QR code occupying lower section cleanly
+    // 4. Margin-free square QR code scalable up to full label width
     if (qrPayload) {
-      const qrPadX = mmX(Math.max(1.2, borderInset * 0.85));
-      const qrTop = boxY + boxH + mmY(subText ? 2.2 : 2.0);
-      const qrBottomPad = mmY(Math.max(1.8, borderInset + 0.9));
+      const qrPadX = mmX(borderInset);
+      const qrTopGap = mmY(borderInset > 0 ? Math.min(2.0, borderInset + 0.6) : 0.6);
+      const qrTop = boxY + boxH + qrTopGap;
+      const qrBottomPad = mmY(borderInset);
       const maxQrH = Math.max(24, heightPx - qrTop - qrBottomPad);
       const maxQrW = Math.max(24, widthPx - qrPadX * 2);
       const maxAllowedPx = Math.min(maxQrW, maxQrH);
       const requestedPx =
         opts.qrSizeMm != null && Number.isFinite(opts.qrSizeMm)
-          ? Math.max(mmMin(8), mmMin(opts.qrSizeMm))
-          : maxAllowedPx * 0.98;
+          ? Math.max(mmMin(6), mmMin(opts.qrSizeMm))
+          : maxAllowedPx;
       const qrSize = Math.round(Math.min(maxAllowedPx, requestedPx));
       const qrX = Math.round((widthPx - qrSize) / 2);
       const qrY = Math.round(qrTop + (maxQrH - qrSize) / 2);
 
       const qrCanvas = document.createElement('canvas');
-      renderQrCodeToCanvas(qrCanvas, qrPayload, { size: qrSize, margin: 2 });
+      renderQrCodeToCanvas(qrCanvas, qrPayload, { size: qrSize, margin: 0 });
       ctx.save();
       ctx.imageSmoothingEnabled = false;
       ctx.fillStyle = '#FFFFFF';
@@ -1334,12 +1335,12 @@ function renderLensCardCanvas(
   }
 
   // Landscape responsive variant (if user selects 40×26 or 50×30)
-  const padX = mmX(Math.max(1.6, borderInset + 0.8));
-  const padY = mmY(Math.max(1.4, borderInset + 0.6));
-  const maxQrSide = Math.max(20, Math.min(heightPx - padY * 2, widthPx * 0.5));
+  const padX = mmX(borderInset);
+  const padY = mmY(borderInset);
+  const maxQrSide = Math.max(20, Math.min(heightPx - padY * 2, widthPx * 0.58));
   const requestedQrPx =
     opts.qrSizeMm != null && Number.isFinite(opts.qrSizeMm)
-      ? Math.max(mmMin(8), mmMin(opts.qrSizeMm))
+      ? Math.max(mmMin(6), mmMin(opts.qrSizeMm))
       : maxQrSide;
   const qrSize = Math.round(Math.min(maxQrSide, requestedQrPx));
   const qrX = Math.round(padX);
@@ -1347,7 +1348,7 @@ function renderLensCardCanvas(
 
   if (qrPayload) {
     const qrCanvas = document.createElement('canvas');
-    renderQrCodeToCanvas(qrCanvas, qrPayload, { size: qrSize, margin: 4 });
+    renderQrCodeToCanvas(qrCanvas, qrPayload, { size: qrSize, margin: 0 });
     ctx.save();
     ctx.imageSmoothingEnabled = false;
     ctx.fillStyle = '#FFFFFF';

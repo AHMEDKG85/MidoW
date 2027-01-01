@@ -236,17 +236,20 @@ export function QrCatalogView({ data }: QrCatalogViewProps) {
   );
 
   const applySizePreset = (preset: QrLabelSizePresetSpec) => {
+    const isPortraitPreset = preset.id === 'portrait_40x60';
+    const nextQrSizeMm = isPortraitPreset ? preset.widthMm : preset.qrSizeMm;
+    const nextBorderInsetMm = isPortraitPreset ? 0 : preset.borderInsetMm;
     const nextConfig = normalizeQrLabelConfig({
       ...qrConfig,
-      qrSizeMm: preset.qrSizeMm,
-      borderInsetMm: preset.borderInsetMm,
+      qrSizeMm: nextQrSizeMm,
+      borderInsetMm: nextBorderInsetMm,
     });
     setDimDrafts((prev) => ({
       ...prev,
       widthMm: String(preset.widthMm),
       heightMm: String(preset.heightMm),
-      qrSizeMm: String(preset.qrSizeMm),
-      borderInsetMm: String(preset.borderInsetMm),
+      qrSizeMm: String(nextQrSizeMm),
+      borderInsetMm: String(nextBorderInsetMm),
     }));
     updateSettings({
       labelPreset: preset.presetKey,
@@ -664,11 +667,13 @@ export function QrCatalogView({ data }: QrCatalogViewProps) {
 
             <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
               {QR_LABEL_SIZE_PRESETS.map((preset) => {
+                const expectedQr = preset.id === 'portrait_40x60' ? preset.widthMm : preset.qrSizeMm;
+                const expectedInset = preset.id === 'portrait_40x60' ? 0 : preset.borderInsetMm;
                 const isMatch =
                   Math.abs(effectiveDims.widthMm - preset.widthMm) < 0.05 &&
                   Math.abs(effectiveDims.heightMm - preset.heightMm) < 0.05 &&
-                  Math.abs(qrConfig.qrSizeMm - preset.qrSizeMm) < 0.05 &&
-                  Math.abs(qrConfig.borderInsetMm - preset.borderInsetMm) < 0.05;
+                  Math.abs(qrConfig.qrSizeMm - expectedQr) < 0.05 &&
+                  Math.abs(qrConfig.borderInsetMm - expectedInset) < 0.05;
                 return (
                   <button
                     key={preset.id}
@@ -777,9 +782,33 @@ export function QrCatalogView({ data }: QrCatalogViewProps) {
                     }}
                     className="w-full min-h-[36px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#f8fafc] dark:bg-[#0d1722] font-mono-num font-bold text-xs focus:outline-none focus:border-[#c9a24b]"
                   />
-                  {field === 'qrSizeMm' && qrConfig.qrSizeMm > maxDrawableQrMm && (
-                    <span className="block text-[10px] text-amber-600 dark:text-amber-400 leading-tight">
-                      يتناسب داخل الملصق حتى {maxDrawableQrMm} مم
+                  {field === 'qrSizeMm' && (
+                    <div className="space-y-1 pt-0.5">
+                      <input
+                        type="range"
+                        aria-label="شريط تكبير وتصغير QR"
+                        min={6}
+                        max={Math.max(6, Math.round(maxDrawableQrMm * 10) / 10)}
+                        step={0.5}
+                        dir="ltr"
+                        value={Math.min(maxDrawableQrMm, Math.max(6, qrConfig.qrSizeMm))}
+                        onChange={(e) => {
+                          const next = Math.round(Number(e.target.value) * 100) / 100;
+                          setDimDrafts((prev) => ({ ...prev, qrSizeMm: String(next) }));
+                          updateQrConfig({ qrSizeMm: next });
+                        }}
+                        className="w-full accent-[#c9a24b] cursor-pointer h-1.5"
+                      />
+                      {qrConfig.qrSizeMm > maxDrawableQrMm && (
+                        <span className="block text-[10px] text-amber-600 dark:text-amber-400 leading-tight">
+                          يتناسب داخل الملصق حتى {maxDrawableQrMm} مم
+                        </span>
+                      )}
+                    </div>
+                  )}
+                  {field === 'borderInsetMm' && (
+                    <span className="block text-[10px] text-slate-400 dark:text-slate-500 leading-tight">
+                      0 = بدون هوامش
                     </span>
                   )}
                 </label>
