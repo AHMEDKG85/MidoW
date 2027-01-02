@@ -88,7 +88,7 @@ let storefrontDbInstance: Firestore;
 try {
   storefrontDbInstance = initializeFirestore(
     storefrontApp,
-    typeof window !== 'undefined' ? { experimentalForceLongPolling: true } : {},
+    typeof window !== 'undefined' ? { experimentalAutoDetectLongPolling: true } : {},
     STOREFRONT_DATABASE_ID
   );
 } catch {

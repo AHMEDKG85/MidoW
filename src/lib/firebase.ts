@@ -24,7 +24,9 @@ const configuredDatabaseId =
     : undefined;
 
 const isBrowserEnv = typeof window !== 'undefined';
-const transportOptions = isBrowserEnv ? { experimentalForceLongPolling: true } : {};
+const transportOptions = isBrowserEnv
+  ? { experimentalAutoDetectLongPolling: true }
+  : {};
 
 let firestoreInstance: Firestore;
 try {
@@ -276,6 +278,8 @@ export interface ConnectionTestResult {
   message: string;
 }
 
+let inFlightConnectionTest: Promise<ConnectionTestResult> | null = null;
+
 export async function testConnection(options?: { force?: boolean }): Promise<ConnectionTestResult> {
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     return {
@@ -293,29 +297,34 @@ export async function testConnection(options?: { force?: boolean }): Promise<Con
       message: 'تم تجاوز الحصة اليومية المجانية لقراءات Firestore مؤقتاً؛ البيانات محفوظة محلياً.',
     };
   }
-  const startedAt = Date.now();
-  try {
-    let timerId: ReturnType<typeof setTimeout> | undefined;
-    const timeoutPromise = new Promise<never>((_, reject) => {
-      timerId = setTimeout(() => {
-        reject(new Error('انتهت مهلة فحص الاتصال بخادم Firestore'));
-      }, 10000);
-    });
+  if (!options?.force && inFlightConnectionTest) {
+    return inFlightConnectionTest;
+  }
+
+  const runProbe = async (): Promise<ConnectionTestResult> => {
+    const startedAt = Date.now();
     try {
-      await Promise.race([
-        getDocFromServer(doc(db, 'test', 'connection')),
-        timeoutPromise,
-      ]);
-    } finally {
-      if (timerId !== undefined) clearTimeout(timerId);
-    }
-    clearFirestoreQuotaExceeded();
-    return {
-      status: 'connected',
-      checkedAt: Date.now(),
-      latencyMs: Math.max(0, Date.now() - startedAt),
-      message: 'تم الاتصال بخادم Cloud Firestore بنجاح.',
-    };
+      let timerId: ReturnType<typeof setTimeout> | undefined;
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timerId = setTimeout(() => {
+          reject(new Error('انتهت مهلة فحص الاتصال بخادم Firestore'));
+        }, 12000);
+      });
+      try {
+        await Promise.race([
+          getDocFromServer(doc(db, 'test', 'connection')),
+          timeoutPromise,
+        ]);
+      } finally {
+        if (timerId !== undefined) clearTimeout(timerId);
+      }
+      clearFirestoreQuotaExceeded();
+      return {
+        status: 'connected',
+        checkedAt: Date.now(),
+        latencyMs: Math.max(0, Date.now() - startedAt),
+        message: 'تم الاتصال بخادم Cloud Firestore بنجاح.',
+      };
   } catch (error) {
     const rawMsg = error instanceof Error ? error.message : String(error);
     if (isFirestoreQuotaError(error)) {
@@ -350,7 +359,16 @@ export async function testConnection(options?: { force?: boolean }): Promise<Con
       latencyMs: Math.max(0, Date.now() - startedAt),
       message: rawMsg,
     };
-  }
+    }
+  };
+
+  const probe = runProbe().finally(() => {
+    if (inFlightConnectionTest === probe) {
+      inFlightConnectionTest = null;
+    }
+  });
+  inFlightConnectionTest = probe;
+  return probe;
 }
 
 export async function signInWithGoogle(): Promise<User> {

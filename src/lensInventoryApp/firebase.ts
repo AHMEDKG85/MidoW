@@ -1,14 +1,11 @@
 import { GoogleAuthProvider } from 'firebase/auth';
-import { doc, getDocFromServer } from 'firebase/firestore';
 import {
   auth as mainAuth,
   db as mainDb,
   handleFirestoreError as mainHandleFirestoreError,
   isFirestoreQuotaCooldownActive,
-  isFirestoreQuotaError,
-  isFirestoreUnavailableError,
-  markFirestoreQuotaExceeded,
   OperationType as MainOperationType,
+  testConnection as mainTestConnection,
 } from '../lib/firebase';
 
 export const db = mainDb;
@@ -44,25 +41,6 @@ export async function testConnection(): Promise<boolean> {
   } catch {
     // ignore storage errors
   }
-  let timerId: ReturnType<typeof setTimeout> | undefined;
-  try {
-    await Promise.race([
-      getDocFromServer(doc(db, 'test', 'connection')),
-      new Promise<never>((_, reject) => {
-        timerId = setTimeout(() => reject(new Error('network-timeout')), 10000);
-      }),
-    ]);
-    return true;
-  } catch (error) {
-    if (isFirestoreQuotaError(error)) {
-      markFirestoreQuotaExceeded();
-      return false;
-    }
-    if (isFirestoreUnavailableError(error)) {
-      return false;
-    }
-    return true;
-  } finally {
-    if (timerId !== undefined) clearTimeout(timerId);
-  }
+  const result = await mainTestConnection();
+  return result.status === 'connected';
 }
