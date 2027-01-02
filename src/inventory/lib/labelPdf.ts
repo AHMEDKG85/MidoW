@@ -1560,6 +1560,188 @@ function renderLensCardCanvas(
     ctx.restore();
   };
 
+  /**
+   * Renders an iOS-26 Liquid Glass backing plate behind QR codes on artwork stickers:
+   * frosted/refracted backdrop capture, pearl-translucent glaze (high contrast for instant scanning),
+   * cool/warm chromatic dispersion edge bounce, glossy top specular sheen, and crisp glass rim.
+   */
+  const drawLiquidGlassQrBacking = (
+    cardX: number,
+    cardY: number,
+    cardSide: number,
+    cardRadius: number
+  ) => {
+    // 1. Sample & frost the exact artwork pixels behind the card (downscale/upscale works identically in all browsers)
+    let frostedCanvas: HTMLCanvasElement | null = null;
+    try {
+      const sampleW = Math.max(16, Math.min(34, Math.round(cardSide / 14)));
+      const sampleH = Math.max(16, Math.min(34, Math.round(cardSide / 14)));
+      const padSrc = Math.max(2, Math.round(cardSide * 0.04));
+      const sx = Math.max(0, cardX - padSrc);
+      const sy = Math.max(0, cardY - padSrc);
+      const sw = Math.min(widthPx - sx, cardSide + padSrc * 2);
+      const sh = Math.min(heightPx - sy, cardSide + padSrc * 2);
+      if (sw > 4 && sh > 4) {
+        const tiny = document.createElement('canvas');
+        tiny.width = sampleW;
+        tiny.height = sampleH;
+        const tCtx = tiny.getContext('2d');
+        if (tCtx) {
+          tCtx.imageSmoothingEnabled = true;
+          tCtx.imageSmoothingQuality = 'high';
+          tCtx.drawImage(ctx.canvas, sx, sy, sw, sh, 0, 0, sampleW, sampleH);
+          // Second soft pass smooths edges into a silky Gaussian-like frost
+          const smooth = document.createElement('canvas');
+          smooth.width = Math.max(12, Math.round(sampleW * 0.62));
+          smooth.height = Math.max(12, Math.round(sampleH * 0.62));
+          const sCtx = smooth.getContext('2d');
+          if (sCtx) {
+            sCtx.imageSmoothingEnabled = true;
+            sCtx.imageSmoothingQuality = 'high';
+            sCtx.drawImage(tiny, 0, 0, smooth.width, smooth.height);
+            frostedCanvas = smooth;
+          } else {
+            frostedCanvas = tiny;
+          }
+        }
+      }
+    } catch {
+      frostedCanvas = null;
+    }
+
+    // 2. Soft cool-tinted floating glass drop shadow outside the rounded plate
+    ctx.save();
+    drawRoundedRectPath(ctx, cardX, cardY, cardSide, cardSide, cardRadius);
+    ctx.shadowColor = 'rgba(16, 42, 90, 0.20)';
+    ctx.shadowBlur = Math.max(8, mmMin(2.4));
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = Math.max(2, mmMin(0.75));
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+    ctx.fill();
+    ctx.restore();
+
+    // 3. Clipped optical glass interior
+    ctx.save();
+    drawRoundedRectPath(ctx, cardX, cardY, cardSide, cardSide, cardRadius);
+    ctx.clip();
+
+    if (frostedCanvas) {
+      // Slight magnification (1.07x) emulates convex liquid-glass edge refraction
+      const zoom = 1.07;
+      const drawW = cardSide * zoom;
+      const drawH = cardSide * zoom;
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(
+        frostedCanvas,
+        cardX - (drawW - cardSide) / 2,
+        cardY - (drawH - cardSide) / 2,
+        drawW,
+        drawH
+      );
+    }
+
+    // Translucent pearl veil: shows frosted art underneath while preserving instant QR scan contrast
+    const veilGrad = ctx.createLinearGradient(cardX, cardY, cardX + cardSide, cardY + cardSide);
+    veilGrad.addColorStop(0, 'rgba(255, 255, 255, 0.64)');
+    veilGrad.addColorStop(0.45, 'rgba(238, 246, 255, 0.42)');
+    veilGrad.addColorStop(1, 'rgba(255, 255, 255, 0.56)');
+    ctx.fillStyle = veilGrad;
+    ctx.fillRect(cardX, cardY, cardSide, cardSide);
+
+    // Chromatic dispersion bounce (cool sky-blue left/top-right, warm amber bottom-left/right)
+    const coolGlow = ctx.createRadialGradient(
+      cardX + cardSide * 0.94,
+      cardY + cardSide * 0.08,
+      cardSide * 0.02,
+      cardX + cardSide * 0.94,
+      cardY + cardSide * 0.08,
+      cardSide * 0.68
+    );
+    coolGlow.addColorStop(0, 'rgba(82, 174, 255, 0.30)');
+    coolGlow.addColorStop(1, 'rgba(82, 174, 255, 0)');
+    ctx.fillStyle = coolGlow;
+    ctx.fillRect(cardX, cardY, cardSide, cardSide);
+
+    const warmGlow = ctx.createRadialGradient(
+      cardX + cardSide * 0.08,
+      cardY + cardSide * 0.94,
+      cardSide * 0.02,
+      cardX + cardSide * 0.08,
+      cardY + cardSide * 0.94,
+      cardSide * 0.62
+    );
+    warmGlow.addColorStop(0, 'rgba(255, 194, 118, 0.22)');
+    warmGlow.addColorStop(1, 'rgba(255, 194, 118, 0)');
+    ctx.fillStyle = warmGlow;
+    ctx.fillRect(cardX, cardY, cardSide, cardSide);
+
+    const coolRimGlow = ctx.createRadialGradient(
+      cardX + cardSide * 0.04,
+      cardY + cardSide * 0.18,
+      cardSide * 0.01,
+      cardX + cardSide * 0.04,
+      cardY + cardSide * 0.18,
+      cardSide * 0.45
+    );
+    coolRimGlow.addColorStop(0, 'rgba(130, 200, 255, 0.24)');
+    coolRimGlow.addColorStop(1, 'rgba(130, 200, 255, 0)');
+    ctx.fillStyle = coolRimGlow;
+    ctx.fillRect(cardX, cardY, cardSide, cardSide);
+
+    // Top curved liquid specular sheen ribbon
+    const sheenGrad = ctx.createLinearGradient(cardX, cardY, cardX, cardY + cardSide * 0.46);
+    sheenGrad.addColorStop(0, 'rgba(255, 255, 255, 0.62)');
+    sheenGrad.addColorStop(0.55, 'rgba(255, 255, 255, 0.12)');
+    sheenGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.beginPath();
+    ctx.moveTo(cardX, cardY);
+    ctx.lineTo(cardX + cardSide, cardY);
+    ctx.lineTo(cardX + cardSide, cardY + cardSide * 0.28);
+    ctx.quadraticCurveTo(
+      cardX + cardSide * 0.5,
+      cardY + cardSide * 0.44,
+      cardX,
+      cardY + cardSide * 0.34
+    );
+    ctx.closePath();
+    ctx.fillStyle = sheenGrad;
+    ctx.fill();
+
+    // Inner bevel highlight (top luminous inset + cool/warm side refraction rim)
+    const insetPad = Math.max(1.2, mmMin(0.28));
+    drawRoundedRectPath(
+      ctx,
+      cardX + insetPad,
+      cardY + insetPad,
+      cardSide - insetPad * 2,
+      cardSide - insetPad * 2,
+      Math.max(2, cardRadius - insetPad)
+    );
+    const innerRimGrad = ctx.createLinearGradient(cardX, cardY, cardX + cardSide, cardY + cardSide);
+    innerRimGrad.addColorStop(0, 'rgba(255, 255, 255, 0.96)');
+    innerRimGrad.addColorStop(0.35, 'rgba(120, 195, 255, 0.46)');
+    innerRimGrad.addColorStop(0.68, 'rgba(255, 255, 255, 0.62)');
+    innerRimGrad.addColorStop(1, 'rgba(255, 200, 130, 0.42)');
+    ctx.strokeStyle = innerRimGrad;
+    ctx.lineWidth = Math.max(1.4, mmMin(0.32));
+    ctx.stroke();
+
+    ctx.restore();
+
+    // 4. Crisp outer optical glass edge stroke
+    ctx.save();
+    drawRoundedRectPath(ctx, cardX, cardY, cardSide, cardSide, cardRadius);
+    const borderGrad = ctx.createLinearGradient(cardX, cardY, cardX + cardSide, cardY + cardSide);
+    borderGrad.addColorStop(0, 'rgba(255, 255, 255, 0.98)');
+    borderGrad.addColorStop(0.5, 'rgba(176, 212, 255, 0.72)');
+    borderGrad.addColorStop(1, 'rgba(255, 255, 255, 0.92)');
+    ctx.strokeStyle = borderGrad;
+    ctx.lineWidth = Math.max(1.1, mmMin(0.22));
+    ctx.stroke();
+    ctx.restore();
+  };
+
   const isPortraitLike = heightMm >= widthMm * 0.95;
 
   if (isPortraitLike) {
@@ -1670,22 +1852,15 @@ function renderLensCardCanvas(
         const cardY = Math.round(heightPx - bottomGap - cardSide);
         const cardRadius = Math.max(6, Math.round(cardSide * 0.08));
 
-        // Soft floating white rounded card backing for instant scanning
-        ctx.save();
-        drawRoundedRectPath(ctx, cardX, cardY, cardSide, cardSide, cardRadius);
-        ctx.fillStyle = '#FFFFFF';
-        ctx.shadowColor = 'rgba(15, 23, 42, 0.16)';
-        ctx.shadowBlur = Math.max(6, mmMin(2.0));
-        ctx.shadowOffsetY = Math.max(2, mmMin(0.65));
-        ctx.fill();
-        ctx.shadowColor = 'transparent';
-        ctx.strokeStyle = 'rgba(226, 232, 240, 0.9)';
-        ctx.lineWidth = Math.max(1, mmMin(0.14));
-        ctx.stroke();
-        ctx.restore();
+        // Liquid Glass translucent frosted card backing over artwork
+        drawLiquidGlassQrBacking(cardX, cardY, cardSide, cardRadius);
 
         const qrCanvas = document.createElement('canvas');
-        renderQrCodeToCanvas(qrCanvas, qrPayload, { size: qrSize, margin: 0 });
+        renderQrCodeToCanvas(qrCanvas, qrPayload, {
+          size: qrSize,
+          margin: 0,
+          background: 'transparent',
+        });
         const qrX = cardX + Math.round((cardSide - qrSize) / 2);
         const qrY = cardY + Math.round((cardSide - qrSize) / 2);
         ctx.save();
@@ -1751,20 +1926,20 @@ function renderLensCardCanvas(
     const qrCardPad = hasBg ? Math.max(3, Math.round(qrSize * 0.06)) : 0;
     const innerQrSize = Math.max(16, qrSize - qrCardPad * 2);
     const qrCanvas = document.createElement('canvas');
-    renderQrCodeToCanvas(qrCanvas, qrPayload, { size: innerQrSize, margin: 0 });
-    ctx.save();
+    renderQrCodeToCanvas(qrCanvas, qrPayload, {
+      size: innerQrSize,
+      margin: 0,
+      background: hasBg ? 'transparent' : '#ffffff',
+    });
     if (hasBg) {
-      drawRoundedRectPath(ctx, qrX, qrY, qrSize, qrSize, Math.max(4, mmMin(1.4)));
-      ctx.fillStyle = '#FFFFFF';
-      ctx.shadowColor = 'rgba(15, 23, 42, 0.14)';
-      ctx.shadowBlur = Math.max(4, mmMin(1.2));
-      ctx.shadowOffsetY = Math.max(1, mmMin(0.35));
-      ctx.fill();
-      ctx.shadowColor = 'transparent';
+      drawLiquidGlassQrBacking(qrX, qrY, qrSize, Math.max(4, mmMin(1.4)));
     } else {
+      ctx.save();
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(qrX, qrY, qrSize, qrSize);
+      ctx.restore();
     }
+    ctx.save();
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(qrCanvas, qrX + qrCardPad, qrY + qrCardPad, innerQrSize, innerQrSize);
     ctx.restore();

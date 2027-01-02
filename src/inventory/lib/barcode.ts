@@ -91,7 +91,12 @@ export function renderCode128DataUrl(
 export function renderQrCodeToCanvas(
   canvas: HTMLCanvasElement,
   value: string,
-  options?: { size?: number; margin?: number; errorCorrectionLevel?: 'L' | 'M' | 'Q' | 'H' }
+  options?: {
+    size?: number;
+    margin?: number;
+    errorCorrectionLevel?: 'L' | 'M' | 'Q' | 'H';
+    background?: string;
+  }
 ): void {
   const clean = String(value || '').trim();
   if (!clean) throw new Error('A product code is required to generate its QR code');
@@ -115,8 +120,13 @@ export function renderQrCodeToCanvas(
   if (!ctx) throw new Error('Unable to create QR canvas context');
 
   ctx.imageSmoothingEnabled = false;
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, size, size);
+  const bg = options?.background ?? '#ffffff';
+  if (bg === 'transparent') {
+    ctx.clearRect(0, 0, size, size);
+  } else {
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, size, size);
+  }
   ctx.fillStyle = '#000000';
   for (let row = 0; row < qr.modules.size; row++) {
     for (let col = 0; col < qr.modules.size; col++) {
