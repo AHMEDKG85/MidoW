@@ -54,7 +54,7 @@ export const DEFAULT_LENS_QR_LABEL_SETTINGS: LensQrLabelSettings = {
   themeId: 'minimal_black',
   qrConfig: {
     ...DEFAULT_QR_LABEL_CONFIG,
-    qrSizeMm: 40,
+    qrSizeMm: 20,
     borderInsetMm: 0,
     textScalePct: 100,
   },

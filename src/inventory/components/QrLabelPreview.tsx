@@ -75,12 +75,12 @@ export const QrLabelPreview: React.FC<QrLabelPreviewProps> = ({
   const isBgAutoCard =
     hasLoadedBg &&
     safeH >= safeW * 0.95 &&
-    (qrSizeMm == null || !Number.isFinite(qrSizeMm) || qrSizeMm >= safeW - 0.5);
+    (qrSizeMm == null || !Number.isFinite(qrSizeMm));
 
   const effectiveQrMm = isBgAutoCard
     ? Math.round(safeW * 0.5 * 100) / 100
     : qrSizeMm != null && Number.isFinite(qrSizeMm)
-    ? Math.max(6, Math.min(qrSizeMm, hasLoadedBg ? safeW - 2 : maxSafeQrMm))
+    ? Math.max(6, Math.min(qrSizeMm, hasLoadedBg ? safeW - (effectiveInsetMm * 2 + 2) : maxSafeQrMm))
     : exact40x26
     ? MIDO_QR_LABEL_SPEC.qrSizeMm
     : maxSafeQrMm;

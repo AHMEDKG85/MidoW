@@ -1095,9 +1095,14 @@ export function renderQrLabelCanvas(
   const footerStyle: LabelFooterStyle = options?.footerStyle ?? 'wordmark';
   const theme = getQrLabelTheme(options?.themeId);
   const textScale = Math.max(0.7, Math.min(1.4, (options?.textScalePct ?? 100) / 100));
-  const pxPerMm = Math.max(12, options?.pxPerMm ?? LABEL_PRINT_PX_PER_MM);
-  const widthPx = Math.max(400, Math.round(widthMm * pxPerMm));
-  const heightPx = Math.max(240, Math.round(heightMm * pxPerMm));
+  const basePxPerMm = Math.max(12, options?.pxPerMm ?? LABEL_PRINT_PX_PER_MM);
+  const effectivePxPerMm = Math.max(
+    basePxPerMm,
+    400 / Math.max(1, widthMm),
+    240 / Math.max(1, heightMm)
+  );
+  const widthPx = Math.round(widthMm * effectivePxPerMm);
+  const heightPx = Math.round(heightMm * effectivePxPerMm);
   const mmX = (v: number) => (v / widthMm) * widthPx;
   const mmY = (v: number) => (v / heightMm) * heightPx;
   const mmMin = (v: number) => v * Math.min(widthPx / widthMm, heightPx / heightMm);
@@ -1837,14 +1842,12 @@ function renderLensCardCanvas(
         const maxAvailW = Math.max(24, widthPx - mmX(borderInset * 2 + 2.0));
         const maxCardSide = Math.min(maxAvailW, maxAvailH);
         const mockupCardSide = widthPx * 0.505;
-        const isAutoOrFull =
-          opts.qrSizeMm == null ||
-          !Number.isFinite(opts.qrSizeMm) ||
-          opts.qrSizeMm >= widthMm - 0.5;
+        const hasExplicitQrSize =
+          opts.qrSizeMm != null && Number.isFinite(opts.qrSizeMm);
 
-        const targetCardSide = isAutoOrFull
-          ? Math.min(maxCardSide, mockupCardSide)
-          : Math.min(maxCardSide, Math.max(mmMin(8), mmMin(opts.qrSizeMm!)));
+        const targetCardSide = hasExplicitQrSize
+          ? Math.min(maxCardSide, Math.max(mmMin(8), mmMin(opts.qrSizeMm!)))
+          : Math.min(maxCardSide, mockupCardSide);
         const cardSide = Math.round(targetCardSide);
         const cardPad = Math.max(4, Math.round(cardSide * 0.052));
         const qrSize = Math.max(16, cardSide - cardPad * 2);

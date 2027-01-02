@@ -284,7 +284,11 @@ export function QrCatalogView({ data }: QrCatalogViewProps) {
 
   const applySizePreset = (preset: QrLabelSizePresetSpec) => {
     const isPortraitPreset = preset.id === 'portrait_40x60';
-    const nextQrSizeMm = isPortraitPreset ? preset.widthMm : preset.qrSizeMm;
+    const nextQrSizeMm = isPortraitPreset
+      ? bgMode === 'none'
+        ? preset.widthMm
+        : 20
+      : preset.qrSizeMm;
     const nextBorderInsetMm = isPortraitPreset ? 0 : preset.borderInsetMm;
     const nextConfig = normalizeQrLabelConfig({
       ...qrConfig,
@@ -733,7 +737,12 @@ export function QrCatalogView({ data }: QrCatalogViewProps) {
 
             <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
               {QR_LABEL_SIZE_PRESETS.map((preset) => {
-                const expectedQr = preset.id === 'portrait_40x60' ? preset.widthMm : preset.qrSizeMm;
+                const expectedQr =
+                  preset.id === 'portrait_40x60'
+                    ? bgMode === 'none'
+                      ? preset.widthMm
+                      : 20
+                    : preset.qrSizeMm;
                 const expectedInset = preset.id === 'portrait_40x60' ? 0 : preset.borderInsetMm;
                 const isMatch =
                   Math.abs(effectiveDims.widthMm - preset.widthMm) < 0.05 &&
