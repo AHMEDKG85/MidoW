@@ -1131,7 +1131,7 @@ export function LensInventoryPage({
   return (
     <div
       dir="rtl"
-      className="lens-inventory-root min-h-[calc(100vh-6rem)] rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 overflow-x-hidden shadow-xs print:border-0 print:rounded-none print:shadow-none print:min-h-0 print:bg-white print:text-slate-900"
+      className="lens-inventory-root min-h-[calc(100vh-6rem)] text-slate-900 dark:text-slate-100 overflow-x-hidden print:border-0 print:rounded-none print:shadow-none print:min-h-0 print:bg-white print:text-slate-900"
     >
       <style media="print">{`@page { size: A4 portrait; margin: 12mm; }`}</style>
 

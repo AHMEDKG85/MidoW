@@ -36,6 +36,13 @@ import {
   ThermalRollWidth,
   triggerImageDownload,
 } from '../utils/receiptImage';
+import {
+  loadSignatureConfig,
+  resolveActiveSignature,
+  setActiveSignerId,
+  type SignerSlotId,
+} from '../utils/signature';
+import { SignerPickerBar } from './SignerPickerBar';
 
 interface InvoiceModalProps {
   customer?: CustomerRecord | null;
@@ -65,6 +72,9 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
   const qrCanvasRef = useRef<HTMLCanvasElement>(null);
   const [busyImage, setBusyImage] = useState(false);
   const [rollWidth, setRollWidth] = useState<ThermalRollWidth>(getInitialRollWidth);
+  const [selectedSignerId, setSelectedSignerId] = useState<SignerSlotId | 'none'>(
+    () => loadSignatureConfig().activeSignerId,
+  );
 
   const activeRecord = repair || customer || null;
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
@@ -131,6 +141,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
       qrUrl: invoiceQrUrl,
       qrCanvas: qrCanvasRef.current,
       rollWidth,
+      signerId: selectedSignerId,
     });
   };
 
@@ -266,6 +277,15 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
               تُحفظ الفاتورة كصورة PNG وتُطبع مباشرة على ورق الكاشير ({rollWidth}) مع كود QR للروابط.
             </span>
           </p>
+          <SignerPickerBar
+            selectedSignerId={selectedSignerId}
+            onSelect={(id) => {
+              setSelectedSignerId(id);
+              if (id !== 'none') setActiveSignerId(id);
+            }}
+            label="الموقّع / المحرر:"
+            compact
+          />
         </div>
 
         {/* Thermal Cashier Receipt Sheet */}
@@ -642,6 +662,37 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                 {invoiceQrUrl.replace(/^https?:\/\//, '')}
               </p>
               <p className="text-[11px] text-slate-500">شكراً لتعاملكم مع {shopName}</p>
+              {(() => {
+                const sig = resolveActiveSignature({ signerId: selectedSignerId });
+                if (!sig.enabled) return null;
+                return (
+                  <div className="pt-2 mt-1 border-t border-dashed border-slate-300 flex items-center justify-between gap-2 px-1">
+                    <div className="text-right space-y-0.5">
+                      <span className="block text-[10px] font-bold text-slate-600">
+                        التوقيع / المحرر
+                      </span>
+                      {sig.signerName && (
+                        <span className="block text-[11px] font-bold text-slate-900">
+                          {sig.signerName}
+                        </span>
+                      )}
+                    </div>
+                    {sig.hasImage ? (
+                      <img
+                        src={sig.imageUrl}
+                        alt={sig.signerName ? `توقيع ${sig.signerName}` : 'التوقيع'}
+                        className={
+                          rollWidth === '58mm'
+                            ? 'h-9 w-auto max-w-[110px] object-contain'
+                            : 'h-11 w-auto max-w-[138px] object-contain'
+                        }
+                      />
+                    ) : (
+                      <span className="inline-block w-24 border-b border-dashed border-slate-400 mt-4" />
+                    )}
+                  </div>
+                );
+              })()}
             </footer>
           </article>
         </div>

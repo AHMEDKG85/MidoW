@@ -31,6 +31,13 @@ import {
   getOrderedSheetIds,
   groupFinishedLensesBySheet,
 } from '../utils/inventoryLogic';
+import {
+  loadSignatureConfig,
+  resolveActiveSignature,
+  setActiveSignerId,
+  type SignerSlotId,
+} from '../../utils/signature';
+import { SignerPickerBar } from '../../components/SignerPickerBar';
 
 function applyPowerSign(power: string, sign: '+' | '-'): string {
   const clean = power.trim();
@@ -120,6 +127,9 @@ export function FinishedLensesView({
   });
 
   const [printMode, setPrintMode] = useState<PrintMode>('detailed');
+  const [selectedSignerId, setSelectedSignerId] = useState<SignerSlotId | 'none'>(
+    () => loadSignatureConfig().activeSignerId,
+  );
   const [printedAt, setPrintedAt] = useState<string>(() =>
     new Date().toLocaleString('ar-EG', { dateStyle: 'medium', timeStyle: 'short' }),
   );
@@ -295,6 +305,16 @@ export function FinishedLensesView({
               </button>
             </div>
           </div>
+
+          <SignerPickerBar
+            selectedSignerId={selectedSignerId}
+            onSelect={(id) => {
+              setSelectedSignerId(id);
+              if (id !== 'none') setActiveSignerId(id);
+            }}
+            label="الموقّع في التقرير المطبوع:"
+            compact
+          />
 
         {/* Per-Type Minimum Threshold Settings */}
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3">
@@ -754,7 +774,31 @@ export function FinishedLensesView({
 
             <footer className="pt-4 border-t border-slate-300 text-xs text-slate-600 flex items-center justify-between gap-4 print-avoid-break">
               <span>ملاحظات التوريد: ....................................................................................</span>
-              <span>التوقيع: ........................</span>
+              {(() => {
+                const sig = resolveActiveSignature({ signerId: selectedSignerId });
+                if (!sig.enabled) return <span>التوقيع: ........................</span>;
+                return (
+                  <div className="flex items-center gap-2 shrink-0">
+                    <div className="text-right">
+                      <span className="font-bold text-slate-800">التوقيع:</span>
+                      {sig.signerName && (
+                        <span className="block text-[11px] font-semibold text-slate-900">
+                          {sig.signerName}
+                        </span>
+                      )}
+                    </div>
+                    {sig.hasImage ? (
+                      <img
+                        src={sig.imageUrl}
+                        alt={sig.signerName ? `توقيع ${sig.signerName}` : 'التوقيع'}
+                        className="h-11 w-auto max-w-[140px] object-contain"
+                      />
+                    ) : (
+                      <span className="inline-block w-24 border-b border-dashed border-slate-400 mt-4" />
+                    )}
+                  </div>
+                );
+              })()}
             </footer>
           </div>
         ) : (
@@ -926,6 +970,35 @@ export function FinishedLensesView({
                 </div>
               ))}
             </section>
+
+            <footer className="pt-4 border-t border-slate-300 text-xs text-slate-600 flex items-center justify-between gap-4 print-avoid-break">
+              <span>ملاحظات الجرد: ....................................................................................</span>
+              {(() => {
+                const sig = resolveActiveSignature({ signerId: selectedSignerId });
+                if (!sig.enabled) return <span>التوقيع: ........................</span>;
+                return (
+                  <div className="flex items-center gap-2 shrink-0">
+                    <div className="text-right">
+                      <span className="font-bold text-slate-800">التوقيع / المحرر:</span>
+                      {sig.signerName && (
+                        <span className="block text-[11px] font-semibold text-slate-900">
+                          {sig.signerName}
+                        </span>
+                      )}
+                    </div>
+                    {sig.hasImage ? (
+                      <img
+                        src={sig.imageUrl}
+                        alt={sig.signerName ? `توقيع ${sig.signerName}` : 'التوقيع'}
+                        className="h-11 w-auto max-w-[140px] object-contain"
+                      />
+                    ) : (
+                      <span className="inline-block w-24 border-b border-dashed border-slate-400 mt-4" />
+                    )}
+                  </div>
+                );
+              })()}
+            </footer>
           </div>
         )}
       </div>

@@ -33,6 +33,14 @@ import {
   type OrderSlipDraft,
   type OrderSlipFractionEntry,
 } from '../utils/lensOrderSlip';
+import {
+  loadSignatureConfig,
+  loadSignatureImage,
+  resolveActiveSignature,
+  setActiveSignerId,
+  type SignerSlotId,
+} from '../../utils/signature';
+import { SignerPickerBar } from '../../components/SignerPickerBar';
 
 interface LensOrderModalProps {
   open: boolean;
@@ -69,13 +77,15 @@ function SlipFractionView({ entry }: { entry: OrderSlipFractionEntry }) {
 function OrderSlipPaper({
   groups,
   ruledPaper,
+  signerId,
 }: {
   groups: ReturnType<typeof groupOrderItemsForSlip>;
   ruledPaper: boolean;
+  signerId: SignerSlotId | 'none';
 }) {
   if (groups.length === 0) {
     return (
-      <div className="bg-white border border-slate-200 rounded-xl min-h-[260px] flex items-center justify-center p-8 text-center text-sm text-slate-500">
+      <div className="lg-paper-exempt bg-white border border-slate-200 rounded-xl min-h-[260px] flex items-center justify-center p-8 text-center text-sm text-slate-500">
         لا توجد عدسات في الطلب حاليًا. فعّل العدسات الخلصانة أو أضف مقاسًا جديدًا من القائمة.
       </div>
     );
@@ -83,7 +93,7 @@ function OrderSlipPaper({
 
   return (
     <div
-      className={`bg-white border border-slate-300 rounded-xl px-6 sm:px-9 py-7 text-[#1e3a8a] shadow-xs space-y-8 print:border-0 print:shadow-none print:rounded-none print:px-4 print:py-2 ${
+      className={`lg-paper-exempt bg-white border border-slate-300 rounded-xl px-6 sm:px-9 py-7 text-[#1e3a8a] shadow-xs space-y-8 print:border-0 print:shadow-none print:rounded-none print:px-4 print:py-2 ${
         ruledPaper
           ? 'bg-[repeating-linear-gradient(to_bottom,transparent_0,transparent_33px,#cbd5e1_33px,#cbd5e1_34px)]'
           : ''
@@ -172,6 +182,29 @@ function OrderSlipPaper({
           </div>
         );
       })}
+      {(() => {
+        const sig = resolveActiveSignature({ signerId });
+        if (!sig.enabled) return null;
+        return (
+          <div className="pt-4 border-t border-dashed border-slate-400 flex items-center justify-between gap-4 px-2 sm:px-6 break-inside-avoid">
+            <div className="text-right space-y-0.5">
+              <span className="block text-sm font-bold text-[#1e3a8a]">التوقيع</span>
+              {sig.signerName && (
+                <span className="block text-sm font-bold text-slate-900">{sig.signerName}</span>
+              )}
+            </div>
+            {sig.hasImage ? (
+              <img
+                src={sig.imageUrl}
+                alt={sig.signerName ? `توقيع ${sig.signerName}` : 'التوقيع'}
+                className="h-12 sm:h-14 w-auto max-w-[170px] object-contain"
+              />
+            ) : (
+              <span className="inline-block w-32 border-b border-dashed border-slate-400 mt-5" />
+            )}
+          </div>
+        );
+      })()}
     </div>
   );
 }
@@ -215,6 +248,9 @@ export function LensOrderModal({
   const [formError, setFormError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [selectedSignerId, setSelectedSignerId] = useState<SignerSlotId | 'none'>(
+    () => loadSignatureConfig().activeSignerId,
+  );
 
   // Sync defaultIncludeFast when opened from the fast-depleting stats view
   useEffect(() => {
@@ -373,9 +409,16 @@ export function LensOrderModal({
     showNotice('تمت إعادة ضبط قائمة الطلب');
   };
 
-  const handleDownloadPng = () => {
+  const handleDownloadPng = async () => {
     if (slipGroups.length === 0) return;
-    const canvas = renderOrderSlipToCanvas(slipGroups, { ruledPaper: draft.ruledPaper });
+    const sig = resolveActiveSignature({ signerId: selectedSignerId });
+    const sigImg = sig.enabled && sig.hasImage ? await loadSignatureImage(sig.imageUrl) : null;
+    const canvas = renderOrderSlipToCanvas(slipGroups, {
+      ruledPaper: draft.ruledPaper,
+      signature: sig.enabled
+        ? { enabled: true, signerName: sig.signerName, image: sigImg }
+        : undefined,
+    });
     const dataUrl = canvas.toDataURL('image/png');
     const a = document.createElement('a');
     const dateSlug = new Date().toISOString().slice(0, 10);
@@ -402,7 +445,14 @@ export function LensOrderModal({
 
   const handleShareImage = async () => {
     if (slipGroups.length === 0) return;
-    const canvas = renderOrderSlipToCanvas(slipGroups, { ruledPaper: draft.ruledPaper });
+    const sig = resolveActiveSignature({ signerId: selectedSignerId });
+    const sigImg = sig.enabled && sig.hasImage ? await loadSignatureImage(sig.imageUrl) : null;
+    const canvas = renderOrderSlipToCanvas(slipGroups, {
+      ruledPaper: draft.ruledPaper,
+      signature: sig.enabled
+        ? { enabled: true, signerName: sig.signerName, image: sigImg }
+        : undefined,
+    });
     const text = formatOrderSlipText(slipGroups);
     try {
       const blob = await new Promise<Blob | null>((resolve) =>
@@ -426,12 +476,12 @@ export function LensOrderModal({
         }
       }
       // Safe fallback without window.open: download PNG + copy text
-      handleDownloadPng();
+      await handleDownloadPng();
       await navigator.clipboard?.writeText(text).catch(() => {});
       showNotice('تم تحميل الصورة ونسخ النص للإرسال عبر واتساب');
     } catch (err) {
       if ((err as { name?: string })?.name === 'AbortError') return;
-      handleDownloadPng();
+      await handleDownloadPng();
     }
   };
 
@@ -883,13 +933,27 @@ export function LensOrderModal({
                 </button>
               </div>
 
-              <OrderSlipPaper groups={slipGroups} ruledPaper={draft.ruledPaper} />
+              <SignerPickerBar
+                selectedSignerId={selectedSignerId}
+                onSelect={(id) => {
+                  setSelectedSignerId(id);
+                  if (id !== 'none') setActiveSignerId(id);
+                }}
+                label="الموقّع:"
+                compact
+              />
+
+              <OrderSlipPaper
+                groups={slipGroups}
+                ruledPaper={draft.ruledPaper}
+                signerId={selectedSignerId}
+              />
 
               <div className="grid grid-cols-2 gap-2 pt-1">
                 <button
                   type="button"
                   disabled={slipGroups.length === 0}
-                  onClick={handleDownloadPng}
+                  onClick={() => void handleDownloadPng()}
                   className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-semibold bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white rounded-xl transition-colors"
                 >
                   <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -934,7 +998,11 @@ export function LensOrderModal({
 
       {/* Dedicated Print-Only Copy of the Order Slip */}
       <div className="hidden print:block bg-white text-[#1e3a8a] p-6">
-        <OrderSlipPaper groups={slipGroups} ruledPaper={draft.ruledPaper} />
+        <OrderSlipPaper
+          groups={slipGroups}
+          ruledPaper={draft.ruledPaper}
+          signerId={selectedSignerId}
+        />
       </div>
     </>
   );

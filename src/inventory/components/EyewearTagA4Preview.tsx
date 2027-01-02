@@ -159,7 +159,7 @@ export const EyewearTagA4Preview: React.FC<EyewearTagA4PreviewProps> = ({
         className="rounded-2xl border border-slate-300 dark:border-slate-700 bg-slate-200/70 dark:bg-[#0a131c] p-3 sm:p-6 overflow-auto flex justify-center"
       >
         <div
-          className={`relative bg-white shadow-xl border border-slate-300 shrink-0 transition-[width] duration-200 ${
+          className={`lg-paper-exempt relative bg-white shadow-xl border border-slate-300 shrink-0 transition-[width] duration-200 ${
             zoomed ? 'w-[760px]' : 'w-full max-w-[560px]'
           }`}
           style={{ aspectRatio: '210 / 297' }}

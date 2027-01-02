@@ -13,6 +13,7 @@ import {
 } from './optics';
 import { hasRxTupleValues } from './family';
 import { deriveTrackingCode, resolveInvoiceQrUrl, sanitizeTrackingPin } from './trackingSync';
+import { loadSignatureImage, resolveActiveSignature, type SignerSlotId } from './signature';
 
 export type ThermalRollWidth = '80mm' | '58mm';
 
@@ -48,6 +49,7 @@ export async function renderThermalReceiptCanvas(params: {
   qrUrl?: string;
   qrCanvas?: HTMLCanvasElement | null;
   rollWidth?: ThermalRollWidth;
+  signerId?: SignerSlotId | 'none' | null;
 }): Promise<HTMLCanvasElement> {
   const { customer, repair, shopName, trackingUrl, rollWidth = '80mm' } = params;
   const resolvedQrUrl = resolveInvoiceQrUrl(params.qrUrl);
@@ -402,6 +404,47 @@ export async function renderThermalReceiptCanvas(params: {
   ctx.font = `600 ${isCompact ? 13 : 16}px "Cairo", "Segoe UI", Tahoma, sans-serif`;
   ctx.fillText(`شكراً لتعاملكم مع ${shopName || 'Mido Optics'}`, width / 2, y);
 
+  // Signature footer (owner / issuing staff signature)
+  const sig = resolveActiveSignature(
+    params.signerId !== undefined ? { signerId: params.signerId } : undefined,
+  );
+  if (sig.enabled) {
+    const sigImg = sig.hasImage ? await loadSignatureImage(sig.imageUrl) : null;
+    y += 18;
+    drawDashedLine(y);
+    y += 14;
+    const blockH = isCompact ? 54 : 66;
+    ctx.direction = 'rtl';
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#334155';
+    ctx.font = `bold ${isCompact ? 12 : 14}px "Cairo", "Segoe UI", Tahoma, sans-serif`;
+    ctx.fillText('التوقيع / المحرر:', width - pad, y + (sig.signerName ? 18 : blockH / 2));
+    if (sig.signerName) {
+      ctx.fillStyle = '#0f172a';
+      ctx.font = `bold ${isCompact ? 14 : 16}px "Cairo", "Segoe UI", Tahoma, sans-serif`;
+      ctx.fillText(sig.signerName.slice(0, 28), width - pad, y + 40);
+    }
+    if (sigImg) {
+      const maxSigW = isCompact ? 140 : 185;
+      const maxSigH = isCompact ? 48 : 58;
+      const ratio = Math.min(maxSigW / sigImg.naturalWidth, maxSigH / sigImg.naturalHeight);
+      const drawW = sigImg.naturalWidth * ratio;
+      const drawH = sigImg.naturalHeight * ratio;
+      ctx.drawImage(sigImg, pad, y + (blockH - drawH) / 2, drawW, drawH);
+    } else {
+      ctx.save();
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(pad, y + blockH - 12);
+      ctx.lineTo(pad + (isCompact ? 120 : 160), y + blockH - 12);
+      ctx.stroke();
+      ctx.restore();
+    }
+    y += blockH;
+  }
+
   const finalHeight = Math.min(tempHeight, y + 26);
   const outCanvas = document.createElement('canvas');
   outCanvas.width = width;
@@ -452,6 +495,7 @@ export async function generateReceiptImageAsset(params: {
   qrUrl?: string;
   qrCanvas?: HTMLCanvasElement | null;
   rollWidth?: ThermalRollWidth;
+  signerId?: SignerSlotId | 'none' | null;
 }): Promise<GeneratedReceiptImage> {
   const canvas = await renderThermalReceiptCanvas(params);
   const { blob, dataUrl } = await canvasToPngBlob(canvas);

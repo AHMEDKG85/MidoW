@@ -477,7 +477,7 @@ export function TopNav({
   };
 
   return (
-    <header className="relative z-20 bg-white/80 dark:bg-slate-900/75 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80 print:hidden">
+    <header className="lg-lens-header relative z-20 mx-2 sm:mx-4 mt-2 rounded-3xl border border-white/75 dark:border-white/15 print:hidden">
       <div className="max-w-[1440px] mx-auto px-3 sm:px-6 pt-3 pb-2 flex items-center justify-between sm:justify-center sm:relative gap-2">
         <div className="flex items-center justify-center gap-2 shrink-0">
           <Glasses className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0" aria-hidden="true" />

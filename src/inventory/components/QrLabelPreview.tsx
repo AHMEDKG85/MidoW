@@ -377,7 +377,7 @@ export const QrLabelA4SheetPreview: React.FC<QrLabelA4SheetPreviewProps> = ({
         className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-[#0a131c] p-3 sm:p-5 overflow-auto flex justify-center"
       >
         <div
-          className={`relative bg-white shadow-lg border border-slate-300 shrink-0 transition-[width] duration-200 ${
+          className={`lg-paper-exempt relative bg-white shadow-lg border border-slate-300 shrink-0 transition-[width] duration-200 ${
             zoomed ? 'w-[740px]' : 'w-full max-w-[540px]'
           }`}
           style={{ aspectRatio: '210 / 297' }}

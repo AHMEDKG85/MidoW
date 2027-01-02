@@ -30,6 +30,7 @@ import { LensInventoryPanel } from './LensInventoryPanel';
 import { SyncToolbar } from './SyncToolbar';
 import { ThemePicker } from './ThemePicker';
 import { AllowedAccountsSection } from './AllowedAccountsSection';
+import { SignatureSettingsSection } from './SignatureSettingsSection';
 import { AiSettingsSection } from './assistant/AiSettingsSection';
 import { ShortcutsSettingsSection } from './ShortcutsSettingsSection';
 import {
@@ -615,6 +616,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       {accountSync && <SyncToolbar variant="card" {...accountSync} onToast={onToast} />}
 
       <AllowedAccountsSection uiLanguage={uiLanguage} onToast={onToast} />
+
+      <SignatureSettingsSection uiLanguage={uiLanguage} onToast={onToast} />
 
       <ThemePicker />
 

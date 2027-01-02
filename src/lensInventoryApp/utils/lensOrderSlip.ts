@@ -421,10 +421,15 @@ function drawFractionCanvas(
 
 export function renderOrderSlipToCanvas(
   groups: OrderSlipGroupLayout[],
-  options: { ruledPaper?: boolean; perInlineRow?: number } = {},
+  options: {
+    ruledPaper?: boolean;
+    perInlineRow?: number;
+    signature?: { enabled: boolean; signerName?: string; image?: HTMLImageElement | null };
+  } = {},
 ): HTMLCanvasElement {
   const ruledPaper = options.ruledPaper ?? true;
   const perInlineRow = Math.max(2, Math.min(5, options.perInlineRow ?? 3));
+  const signature = options.signature;
 
   const scale = 2;
   const logicalWidth = 640;
@@ -441,9 +446,10 @@ export function renderOrderSlipToCanvas(
   const sphRowHeight = 72;
   const titleHeight = 74;
   const groupGap = 42;
+  const signatureBlockHeight = signature?.enabled ? 98 : 0;
 
   // Measure total height first
-  let logicalHeight = topPad + bottomPad;
+  let logicalHeight = topPad + bottomPad + signatureBlockHeight;
   groups.forEach((group, gIdx) => {
     logicalHeight += titleHeight;
     if (group.inlineSingles.length > 0) {
@@ -579,6 +585,42 @@ export function renderOrderSlipToCanvas(
       cursorY += groupGap;
     }
   });
+
+  if (signature?.enabled) {
+    const sigTop = cursorY + 20;
+    ctx.save();
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([6, 5]);
+    ctx.beginPath();
+    ctx.moveTo(paddingX, sigTop);
+    ctx.lineTo(logicalWidth - paddingX, sigTop);
+    ctx.stroke();
+    ctx.restore();
+
+    const rowMidY = sigTop + 44;
+    ctx.save();
+    ctx.fillStyle = inkColor;
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    ctx.direction = 'rtl';
+    ctx.font = '700 20px "Cairo", "Tajawal", "Segoe UI", Tahoma, Arial, sans-serif';
+    ctx.fillText(
+      signature.signerName ? `التوقيع: ${signature.signerName}` : 'التوقيع:',
+      logicalWidth - paddingX,
+      rowMidY,
+    );
+    ctx.restore();
+
+    if (signature.image && signature.image.naturalWidth > 0) {
+      const maxW = 195;
+      const maxH = 62;
+      const ratio = Math.min(maxW / signature.image.naturalWidth, maxH / signature.image.naturalHeight);
+      const drawW = signature.image.naturalWidth * ratio;
+      const drawH = signature.image.naturalHeight * ratio;
+      ctx.drawImage(signature.image, paddingX, rowMidY - drawH / 2, drawW, drawH);
+    }
+  }
 
   return canvas;
 }
