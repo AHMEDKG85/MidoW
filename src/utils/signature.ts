@@ -1,4 +1,5 @@
 export const DEFAULT_OWNER_SIGNATURE_URL = '/assets/aistudio/mido_signature_clean.png';
+export const DEFAULT_SECOND_SIGNATURE_URL = '/assets/aistudio/mido_signature_2_clean.png';
 export const DOCUMENT_SIGNATURE_STORAGE_KEY = 'mido_document_signature_v1';
 export const SIGNERS_CHANGED_EVENT = 'mido:signature-config-changed';
 
@@ -58,6 +59,12 @@ function isValidSlotId(value: unknown): value is SignerSlotId {
   return typeof value === 'string' && (SIGNER_SLOT_IDS as readonly string[]).includes(value);
 }
 
+export function getDefaultSignatureUrlForSlot(slotId: SignerSlotId): string {
+  if (slotId === 'signer-1') return DEFAULT_OWNER_SIGNATURE_URL;
+  if (slotId === 'signer-2') return DEFAULT_SECOND_SIGNATURE_URL;
+  return '';
+}
+
 export function createDefaultSigners(): [
   DocumentSignerProfile,
   DocumentSignerProfile,
@@ -77,7 +84,7 @@ export function createDefaultSigners(): [
       label: DEFAULT_SLOT_LABELS['signer-2'],
       name: '',
       imageDataUrl: null,
-      usesDefaultOwnerSignature: false,
+      usesDefaultOwnerSignature: true,
       enabled: true,
     },
     {
@@ -126,15 +133,17 @@ export function normalizeSignatureConfig(raw: unknown): DocumentSignatureConfig 
       const match =
         parsed.signers!.find((item) => item && item.id === slotId) ?? parsed.signers![idx];
       if (!match || typeof match !== 'object') return base;
+      const hasDefaultAsset = Boolean(getDefaultSignatureUrlForSlot(slotId));
       return {
         id: slotId,
         label: DEFAULT_SLOT_LABELS[slotId],
         name: sanitizeName(match.name),
         imageDataUrl: sanitizeImageDataUrl(match.imageDataUrl),
-        usesDefaultOwnerSignature:
-          typeof match.usesDefaultOwnerSignature === 'boolean'
+        usesDefaultOwnerSignature: hasDefaultAsset
+          ? true
+          : typeof match.usesDefaultOwnerSignature === 'boolean'
             ? match.usesDefaultOwnerSignature
-            : slotId === 'signer-1',
+            : false,
         enabled: typeof match.enabled === 'boolean' ? match.enabled : true,
       };
     }) as [DocumentSignerProfile, DocumentSignerProfile, DocumentSignerProfile];
@@ -206,10 +215,11 @@ export function setActiveSignerId(signerId: SignerSlotId): DocumentSignatureConf
 
 export function resolveSignerProfile(profile: DocumentSignerProfile): ResolvedDocumentSigner {
   const isCustom = Boolean(profile.imageDataUrl && profile.imageDataUrl.startsWith('data:image/'));
+  const defaultSlotUrl = getDefaultSignatureUrlForSlot(profile.id);
   const imageUrl = isCustom
     ? profile.imageDataUrl!
-    : profile.usesDefaultOwnerSignature
-      ? DEFAULT_OWNER_SIGNATURE_URL
+    : profile.usesDefaultOwnerSignature && defaultSlotUrl
+      ? defaultSlotUrl
       : '';
   return {
     ...profile,
@@ -270,8 +280,9 @@ export function resolveActiveSignature(
     : resolved.isCustom
       ? resolved.imageUrl
       : null;
+  const defaultSlotUrl = getDefaultSignatureUrlForSlot(picked.id);
   const finalImageUrl = hasExplicitLegacyImage
-    ? finalCustom || (picked.usesDefaultOwnerSignature ? DEFAULT_OWNER_SIGNATURE_URL : '')
+    ? finalCustom || (picked.usesDefaultOwnerSignature && defaultSlotUrl ? defaultSlotUrl : '')
     : resolved.imageUrl;
 
   const slotActive = enabled && picked.enabled && (Boolean(finalImageUrl) || Boolean(finalName));

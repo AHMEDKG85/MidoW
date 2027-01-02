@@ -9,7 +9,6 @@ import {
   X,
 } from 'lucide-react';
 import {
-  DEFAULT_OWNER_SIGNATURE_URL,
   loadSignatureConfig,
   resolveSignerProfile,
   saveSignatureConfig,
@@ -420,7 +419,7 @@ export const SignatureSettingsSection: React.FC<SignatureSettingsSectionProps> =
               <div className="lg-paper-exempt bg-white border border-slate-200 rounded-xl p-2.5 flex flex-col items-center justify-center gap-1 min-h-[88px]">
                 {resolved.hasImage ? (
                   <img
-                    src={resolved.imageUrl || DEFAULT_OWNER_SIGNATURE_URL}
+                    src={resolved.imageUrl}
                     alt={resolved.displayName}
                     className={`max-h-12 w-auto max-w-full object-contain ${
                       config.enabled && signer.enabled ? 'opacity-100' : 'opacity-30'

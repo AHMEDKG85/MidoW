@@ -67,14 +67,17 @@ import {
 import { validateExcelImportRows } from './lib/excel';
 import {
   buildCameraConstraintAttempts,
+  buildCameraVideoTransform,
   buildMacroFocusConstraints,
   buildMacroVideoConstraints,
   computeRecommendedMacroZoom,
   enhanceQrImageDataContrast,
   extractMacroCapabilities,
   formatCameraErrorMessage,
+  getNextCameraRotation,
   isFrameLikelyBlack,
   isIosUserAgent,
+  normalizeCameraRotation,
   pickPreferredMacroCamera,
   rankCamerasForMacro,
 } from './lib/macroCamera';
@@ -1311,6 +1314,31 @@ test('macroCamera prefers dedicated macro lenses, respects saved lens, and confi
     litFrame[i + 2] = 52;
     litFrame[i + 3] = 255;
   }
+
+  // Camera orientation helpers: first rotation tap immediately flips upside-down laptop webcams to 180°
+  assert.equal(normalizeCameraRotation(null), 0);
+  assert.equal(normalizeCameraRotation('180'), 180);
+  assert.equal(normalizeCameraRotation('45'), 0);
+  assert.equal(getNextCameraRotation(0), 180);
+  assert.equal(getNextCameraRotation(180), 90);
+  assert.equal(getNextCameraRotation(90), 270);
+  assert.equal(getNextCameraRotation(270), 0);
+  assert.equal(
+    buildCameraVideoTransform({ scale: 1, rotationDeg: 0, flipHorizontal: false }),
+    undefined
+  );
+  assert.equal(
+    buildCameraVideoTransform({ scale: 1, rotationDeg: 180, flipHorizontal: false }),
+    'rotate(180deg)'
+  );
+  assert.equal(
+    buildCameraVideoTransform({ scale: 1.35, rotationDeg: 180, flipHorizontal: true }),
+    'scale(1.35) scaleX(-1) rotate(180deg)'
+  );
+  assert.equal(
+    buildCameraVideoTransform({ scale: 1, rotationDeg: 90, flipHorizontal: false, containerAspect: 4 / 3 }),
+    'scale(1.333) rotate(90deg)'
+  );
   assert.equal(isFrameLikelyBlack(litFrame), false);
 
   // Error messages provide iPhone Safari settings tip on permission denial

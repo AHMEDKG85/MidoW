@@ -2,7 +2,60 @@ export const MACRO_CAMERA_STORAGE_KEYS = {
   preferredCameraId: 'mido_qr_preferred_camera_id',
   macroMode: 'mido_qr_macro_mode',
   preferredZoom: 'mido_qr_preferred_zoom',
+  rotationDeg: 'mido_qr_camera_rotation_deg',
+  flipHorizontal: 'mido_qr_camera_flip_h',
 } as const;
+
+export type CameraRotationDeg = 0 | 90 | 180 | 270;
+
+export function normalizeCameraRotation(raw: unknown): CameraRotationDeg {
+  const num = Number(raw);
+  if (num === 90 || num === 180 || num === 270) return num;
+  return 0;
+}
+
+/**
+ * Cycles camera rotation starting with 0° -> 180° so upside-down laptop webcams
+ * (e.g. older ASUS models with inverted sensors) are fixed in a single click,
+ * while still supporting 90° / 270° for sideways mounts.
+ */
+export function getNextCameraRotation(current: CameraRotationDeg): CameraRotationDeg {
+  if (current === 0) return 180;
+  if (current === 180) return 90;
+  if (current === 90) return 270;
+  return 0;
+}
+
+export function buildCameraVideoTransform(options: {
+  scale: number;
+  rotationDeg: CameraRotationDeg;
+  flipHorizontal: boolean;
+  containerAspect?: number;
+}): string | undefined {
+  const baseScale = Number.isFinite(options.scale) && options.scale > 0 ? options.scale : 1;
+  const rotation = normalizeCameraRotation(options.rotationDeg);
+  const flipH = Boolean(options.flipHorizontal);
+  const isQuarterTurn = rotation === 90 || rotation === 270;
+  const aspect =
+    typeof options.containerAspect === 'number' &&
+    Number.isFinite(options.containerAspect) &&
+    options.containerAspect > 0
+      ? options.containerAspect
+      : 4 / 3;
+  // Cover the viewfinder edge-to-edge when rotated 90°/270°
+  const coverBoost = isQuarterTurn ? Math.max(aspect, 1 / aspect) : 1;
+  const effectiveScale = Math.round(baseScale * coverBoost * 1000) / 1000;
+
+  if (effectiveScale === 1 && rotation === 0 && !flipH) {
+    return undefined;
+  }
+
+  const parts: string[] = [];
+  if (effectiveScale !== 1) parts.push(`scale(${effectiveScale})`);
+  if (flipH) parts.push('scaleX(-1)');
+  if (rotation !== 0) parts.push(`rotate(${rotation}deg)`);
+  return parts.join(' ');
+}
 
 export type CameraLensKind = 'macro' | 'ultrawide' | 'telephoto' | 'rear' | 'front';
 

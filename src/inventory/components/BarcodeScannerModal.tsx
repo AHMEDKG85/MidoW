@@ -6,8 +6,10 @@ import {
   Camera,
   Crosshair,
   Flashlight,
+  FlipHorizontal2,
   Keyboard,
   RefreshCw,
+  RotateCw,
   Sparkles,
   X,
   ZoomIn,
@@ -15,17 +17,21 @@ import {
 import { InvLanguage } from '../types';
 import {
   buildCameraConstraintAttempts,
+  buildCameraVideoTransform,
   buildMacroFocusConstraints,
   CameraLensInfo,
+  CameraRotationDeg,
   clampNumber,
   computeRecommendedMacroZoom,
   enhanceQrImageDataContrast,
   extractMacroCapabilities,
   formatCameraErrorMessage,
+  getNextCameraRotation,
   isFrameLikelyBlack,
   isIosUserAgent,
   MACRO_CAMERA_STORAGE_KEYS,
   MacroTrackCapabilities,
+  normalizeCameraRotation,
   pickPreferredMacroCamera,
   rankCamerasForMacro,
 } from '../lib/macroCamera';
@@ -271,6 +277,15 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   const [manualFocusEnabled, setManualFocusEnabled] = useState<boolean>(false);
   const [focusDistance, setFocusDistance] = useState<number>(0);
 
+  const [rotationDeg, setRotationDeg] = useState<CameraRotationDeg>(() =>
+    normalizeCameraRotation(readSavedString(MACRO_CAMERA_STORAGE_KEYS.rotationDeg))
+  );
+  const rotationDegRef = useRef<CameraRotationDeg>(rotationDeg);
+  const [flipHorizontal, setFlipHorizontal] = useState<boolean>(() =>
+    readSavedBool(MACRO_CAMERA_STORAGE_KEYS.flipHorizontal, false)
+  );
+  const flipHorizontalRef = useRef<boolean>(flipHorizontal);
+
   const lastEmitRef = useRef<{ code: string; at: number }>({ code: '', at: 0 });
   const userPickedCameraRef = useRef(false);
 
@@ -299,6 +314,16 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   useEffect(() => {
     digitalZoomRef.current = macroMode ? digitalZoom : 1;
   }, [digitalZoom, macroMode]);
+
+  useEffect(() => {
+    rotationDegRef.current = rotationDeg;
+    writeStorage(MACRO_CAMERA_STORAGE_KEYS.rotationDeg, String(rotationDeg));
+  }, [rotationDeg]);
+
+  useEffect(() => {
+    flipHorizontalRef.current = flipHorizontal;
+    writeStorage(MACRO_CAMERA_STORAGE_KEYS.flipHorizontal, String(flipHorizontal));
+  }, [flipHorizontal]);
 
   const emitDecodedCode = useCallback((rawText: string) => {
     const trimmed = rawText.trim();
@@ -786,8 +811,35 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
               cropCanvas.width = targetSize;
               cropCanvas.height = targetSize;
             }
+            cropCtx.save();
             cropCtx.imageSmoothingEnabled = pass === 0;
-            cropCtx.drawImage(vid, sx, sy, cropSize, cropSize, 0, 0, targetSize, targetSize);
+            const rotDeg = rotationDegRef.current;
+            // When horizontal mirror is on, alternate un-mirrored and mirrored decode passes
+            // so both naturally-mirrored selfie previews and driver-mirrored webcams scan reliably.
+            const applyDecodeFlip = flipHorizontalRef.current && tick % 2 === 0;
+            if (rotDeg !== 0 || applyDecodeFlip) {
+              cropCtx.translate(targetSize / 2, targetSize / 2);
+              if (applyDecodeFlip) {
+                cropCtx.scale(-1, 1);
+              }
+              if (rotDeg !== 0) {
+                cropCtx.rotate((rotDeg * Math.PI) / 180);
+              }
+              cropCtx.drawImage(
+                vid,
+                sx,
+                sy,
+                cropSize,
+                cropSize,
+                -targetSize / 2,
+                -targetSize / 2,
+                targetSize,
+                targetSize
+              );
+            } else {
+              cropCtx.drawImage(vid, sx, sy, cropSize, cropSize, 0, 0, targetSize, targetSize);
+            }
+            cropCtx.restore();
 
             const imageData = cropCtx.getImageData(0, 0, targetSize, targetSize);
 
@@ -914,6 +966,12 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
 
   // Only apply digital CSS scale after live frames are confirmed to avoid iOS WebKit black-layer compositing bugs.
   const visualScale = !trackCaps.supportsZoom && macroMode && hasLiveFrame ? digitalZoom : 1;
+  const videoTransform = buildCameraVideoTransform({
+    scale: visualScale,
+    rotationDeg,
+    flipHorizontal,
+    containerAspect: 4 / 3,
+  });
   const isAutoSelected = selectedCameraId === null;
 
   return (
@@ -996,7 +1054,63 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
               </button>
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setRotationDeg((prev) => getNextCameraRotation(prev))}
+                title={
+                  lang === 'en'
+                    ? 'Rotate camera (fixes upside-down laptop webcams)'
+                    : 'تدوير الكاميرا (لإصلاح الكاميرا المقلوبة رأساً على عقب)'
+                }
+                aria-label={
+                  lang === 'en'
+                    ? `Rotate camera (${rotationDeg}°)`
+                    : `تدوير الكاميرا (${rotationDeg}°)`
+                }
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                  rotationDeg !== 0
+                    ? 'bg-amber-500/20 border-amber-400/80 text-amber-800 dark:text-amber-200'
+                    : 'bg-slate-100 dark:bg-slate-800/80 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
+                }`}
+              >
+                <RotateCw className="w-3.5 h-3.5" />
+                <span>
+                  {rotationDeg !== 0
+                    ? `${rotationDeg}°`
+                    : lang === 'en'
+                      ? 'Rotate'
+                      : 'تدوير'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setFlipHorizontal((prev) => !prev)}
+                title={
+                  lang === 'en'
+                    ? 'Mirror camera horizontally'
+                    : 'قلب الكاميرا أفقياً (مرآة)'
+                }
+                aria-pressed={flipHorizontal}
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                  flipHorizontal
+                    ? 'bg-amber-500/20 border-amber-400/80 text-amber-800 dark:text-amber-200'
+                    : 'bg-slate-100 dark:bg-slate-800/80 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
+                }`}
+              >
+                <FlipHorizontal2 className="w-3.5 h-3.5" />
+                <span>
+                  {lang === 'en'
+                    ? flipHorizontal
+                      ? 'Mirrored'
+                      : 'Mirror'
+                    : flipHorizontal
+                      ? 'مقلوب'
+                      : 'قلب'}
+                </span>
+              </button>
+
               {cameraActive &&
                 (trackCaps.supportsSingleShotFocus || trackCaps.supportsContinuousFocus) && (
                   <button
@@ -1096,9 +1210,9 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
               playsInline
               className="w-full h-full object-cover"
               style={
-                visualScale > 1
+                videoTransform
                   ? {
-                      transform: `scale(${visualScale})`,
+                      transform: videoTransform,
                       transformOrigin: 'center center',
                       transition: 'transform 160ms ease-out',
                       willChange: 'transform',
@@ -1167,7 +1281,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
                 </span>
                 <div className="flex items-center gap-1">
                   {zoomPresets.map((preset) => {
-                    const current = trackCaps.supportsZoom ? zoomValue : digitalZoom;
+                    const current = trackCaps.supportsZoom ? zoomValue : macroMode ? digitalZoom : 1;
                     const active = Math.abs(current - preset) < 0.12;
                     return (
                       <button
@@ -1258,8 +1372,8 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
           {cameraActive && !cameraError && (
             <p className="text-[11px] text-slate-500 dark:text-slate-400 text-center">
               {lang === 'en'
-                ? 'Hold QR 8–15 cm inside the frame. Tap camera to refocus, or switch Lens / Flash.'
-                : 'ضع كود الـ QR داخل الإطار على بُعد 8–15 سم. اضغط على الكاميرا للتركيز أو شغّل الفلاش.'}
+                ? 'Hold QR 8–15 cm inside the frame. Tap camera to refocus, or use Rotate if the picture is upside down.'
+                : 'ضع كود الـ QR داخل الإطار على بُعد 8–15 سم. إذا كانت الصورة مقلوبة اضغط على زر "تدوير" (يُحفظ تلقائياً).'}
             </p>
           )}
 

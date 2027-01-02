@@ -2,13 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   DEFAULT_OWNER_SIGNATURE_URL,
+  DEFAULT_SECOND_SIGNATURE_URL,
   createDefaultSignatureConfig,
   getConfiguredSigners,
   normalizeSignatureConfig,
   resolveActiveSignature,
 } from './signature';
 
-test('createDefaultSignatureConfig initializes 3 signer slots with owner default on slot 1', () => {
+test('createDefaultSignatureConfig initializes 3 signer slots with built-in defaults on slots 1 and 2', () => {
   const cfg = createDefaultSignatureConfig();
   assert.equal(cfg.enabled, true);
   assert.equal(cfg.activeSignerId, 'signer-1');
@@ -16,7 +17,8 @@ test('createDefaultSignatureConfig initializes 3 signer slots with owner default
   const resolved = getConfiguredSigners(cfg);
   assert.equal(resolved[0].imageUrl, DEFAULT_OWNER_SIGNATURE_URL);
   assert.equal(resolved[0].hasImage, true);
-  assert.equal(resolved[1].hasImage, false);
+  assert.equal(resolved[1].imageUrl, DEFAULT_SECOND_SIGNATURE_URL);
+  assert.equal(resolved[1].hasImage, true);
   assert.equal(resolved[2].hasImage, false);
 });
 
@@ -66,4 +68,22 @@ test('resolveActiveSignature selects the requested signer among 3 or hides when 
     signerId: 'none',
   });
   assert.equal(hidden.enabled, false);
+});
+
+test('normalizeSignatureConfig upgrades existing signer-2 slot without custom image to use built-in second signature', () => {
+  const upgraded = normalizeSignatureConfig({
+    enabled: true,
+    activeSignerId: 'signer-1',
+    signers: [
+      { id: 'signer-1', label: 'الموقّع 1', name: 'ميدو', imageDataUrl: null, usesDefaultOwnerSignature: true, enabled: true },
+      { id: 'signer-2', label: 'الموقّع 2', name: 'أحمد', imageDataUrl: null, usesDefaultOwnerSignature: false, enabled: true },
+      { id: 'signer-3', label: 'الموقّع 3', name: '', imageDataUrl: null, usesDefaultOwnerSignature: false, enabled: true },
+    ],
+  });
+  const resolved = getConfiguredSigners(upgraded);
+  assert.equal(resolved[1].name, 'أحمد');
+  assert.equal(resolved[1].imageUrl, DEFAULT_SECOND_SIGNATURE_URL);
+  assert.equal(resolved[1].hasImage, true);
+  assert.equal(resolved[1].isCustom, false);
+  assert.equal(resolved[2].hasImage, false);
 });
