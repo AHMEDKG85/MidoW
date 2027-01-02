@@ -5,6 +5,7 @@ import {
   Edit3,
   Eye,
   Glasses,
+  MessageCircle,
   Plus,
   Printer,
   RotateCcw,
@@ -14,6 +15,7 @@ import {
   Upload,
   Users,
 } from 'lucide-react';
+import { WhatsAppBroadcastModal } from './WhatsAppBroadcastModal';
 import {
   CustomerProfile,
   CustomerRecord,
@@ -105,6 +107,7 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
   const [returningLensId, setReturningLensId] = useState<string | null>(null);
   const [deductedDeleteChoiceCustomer, setDeductedDeleteChoiceCustomer] =
     useState<CustomerRecord | null>(null);
+  const [broadcastOpen, setBroadcastOpen] = useState(false);
 
   useEffect(() => {
     if (!armedDeleteId) return;
@@ -279,6 +282,15 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
         </div>
 
         <div className="lg-actions">
+          <button
+            type="button"
+            onClick={() => setBroadcastOpen(true)}
+            className="min-h-[44px] px-3.5 py-2 rounded-2xl border border-emerald-500/40 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-800 dark:text-emerald-200 backdrop-blur-2xl shadow-[0_8px_24px_rgba(16,185,129,0.12)] text-sm font-bold inline-flex items-center justify-center gap-2 transition-all duration-300 ease-out hover:-translate-y-0.5 active:scale-[0.97] cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <MessageCircle className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+            <span>تهنئة واتساب</span>
+          </button>
+
           {onOpenFamiliesHub && (
             <button
               type="button"
@@ -1027,6 +1039,14 @@ export const CustomersPage: React.FC<CustomersPageProps> = ({
           </div>
         </div>
       )}
+
+      <WhatsAppBroadcastModal
+        isOpen={broadcastOpen}
+        customers={customers}
+        customerProfiles={customerProfiles}
+        onClose={() => setBroadcastOpen(false)}
+        onToast={onToast}
+      />
     </section>
   );
 };
