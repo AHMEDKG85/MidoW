@@ -9,8 +9,10 @@ import {
   lensItemToPrintableLabel,
   markLensQrItemsGenerated,
   normalizeLensQrLabelSettings,
+  resolveLensQrBgUrl,
   sortLensQrItemsByCyl,
 } from './lensQrLabels';
+import { DEFAULT_LENS_QR_BG_URL } from '../../inventory/lib/labelPdf';
 import { buildLensQRPayload } from './inventory/barcode';
 import { computeA4GridLayout, resolveLabelQrPayload } from '../../inventory/lib/labelPdf';
 
@@ -226,3 +228,37 @@ test('maxDensity A4 packing fits significantly more lens QR stickers with zero o
     }
   }
 });
+
+test('lens QR background settings resolve Bluenano default, none, and custom data URLs safely', () => {
+  const def = normalizeLensQrLabelSettings(null);
+  assert.equal(def.bgMode, 'bluenano');
+  assert.equal(def.customBgDataUrl, null);
+  assert.equal(resolveLensQrBgUrl(def), DEFAULT_LENS_QR_BG_URL);
+
+  const none = normalizeLensQrLabelSettings({ bgMode: 'none' });
+  assert.equal(none.bgMode, 'none');
+  assert.equal(resolveLensQrBgUrl(none), null);
+
+  const badCustom = normalizeLensQrLabelSettings({
+    bgMode: 'custom',
+    customBgDataUrl: 'javascript:alert(1)',
+  });
+  assert.equal(badCustom.bgMode, 'bluenano');
+  assert.equal(badCustom.customBgDataUrl, null);
+  assert.equal(resolveLensQrBgUrl(badCustom), DEFAULT_LENS_QR_BG_URL);
+
+  const goodCustom = normalizeLensQrLabelSettings({
+    bgMode: 'custom',
+    customBgDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+  });
+  assert.equal(goodCustom.bgMode, 'custom');
+  assert.equal(resolveLensQrBgUrl(goodCustom), 'data:image/png;base64,iVBORw0KGgo=');
+
+  const withBg = lensItemToPrintableLabel(
+    { key: 'mix|1|1.75', sheetId: 'mix', sheetName: 'Mix', sph: '1.00', cyl: '1.75', qty: 2 },
+    1,
+    DEFAULT_LENS_QR_BG_URL
+  );
+  assert.equal(withBg.lensCard?.backgroundImageUrl, DEFAULT_LENS_QR_BG_URL);
+});
+

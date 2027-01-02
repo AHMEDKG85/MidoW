@@ -418,7 +418,7 @@ export async function renderThermalReceiptCanvas(params: {
     ctx.textAlign = 'right';
     ctx.fillStyle = '#334155';
     ctx.font = `bold ${isCompact ? 12 : 14}px "Cairo", "Segoe UI", Tahoma, sans-serif`;
-    ctx.fillText('التوقيع / المحرر:', width - pad, y + (sig.signerName ? 18 : blockH / 2));
+    ctx.fillText('التوقيع:', width - pad, y + (sig.signerName ? 18 : blockH / 2));
     if (sig.signerName) {
       ctx.fillStyle = '#0f172a';
       ctx.font = `bold ${isCompact ? 14 : 16}px "Cairo", "Segoe UI", Tahoma, sans-serif`;

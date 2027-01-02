@@ -1,22 +1,27 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Download,
   Eye,
   FileText,
+  Image as ImageIcon,
   Printer,
   RotateCcw,
   Ruler,
   Search,
+  Trash2,
+  Upload,
 } from 'lucide-react';
 import {
   computeA4GridLayout,
+  DEFAULT_LENS_QR_BG_URL,
   downloadBarcodeLabelsPdf,
   expandPrintableLabels,
   getLabelPresetDimensions,
   getMaxDrawableLabelQrMm,
   normalizeQrLabelConfig,
   openBarcodeLabelsPrintWindow,
+  preloadLabelImage,
   QR_LABEL_SIZE_PRESETS,
   type PrintableLabelItem,
   type QrLabelCustomConfig,
@@ -39,10 +44,12 @@ import {
   loadLensQrLabelSettings,
   loadLensQrRegistry,
   markLensQrItemsGenerated,
+  resolveLensQrBgUrl,
   SAMPLE_LENS_PREVIEW_ITEM,
   saveLensQrLabelSettings,
   saveLensQrRegistry,
   sortLensQrItemsByCyl,
+  type LensQrBgMode,
   type LensQrCatalogItem,
   type LensQrLabelSettings,
   type LensQrRegistry,
@@ -95,6 +102,7 @@ export function QrCatalogView({ data }: QrCatalogViewProps) {
   const [showDimensions, setShowDimensions] = useState(true);
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string>('');
+  const bgFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const {
     labelPreset,
@@ -102,8 +110,47 @@ export function QrCatalogView({ data }: QrCatalogViewProps) {
     labelHeightMm,
     footerStyle,
     qrConfig,
+    bgMode,
+    customBgDataUrl,
   } = labelSettings;
   const themeId: QrLabelThemeId = 'minimal_black';
+  const activeBgUrl = useMemo(
+    () => resolveLensQrBgUrl({ bgMode, customBgDataUrl }),
+    [bgMode, customBgDataUrl]
+  );
+
+  useEffect(() => {
+    if (activeBgUrl) {
+      void preloadLabelImage(activeBgUrl);
+    }
+  }, [activeBgUrl]);
+
+  const handleUploadCustomBg = (file: File | null | undefined) => {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setStatusMessage('اختر ملف صورة صالح (JPG / PNG / WebP)');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      if (!result.startsWith('data:image/')) {
+        setStatusMessage('تعذّر قراءة الصورة');
+        return;
+      }
+      updateSettings({ bgMode: 'custom', customBgDataUrl: result });
+      setStatusMessage('تم تطبيق الخلفية المخصصة على ملصقات QR');
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const setBgMode = (mode: LensQrBgMode) => {
+    if (mode === 'custom' && !customBgDataUrl) {
+      bgFileInputRef.current?.click();
+      return;
+    }
+    updateSettings({ bgMode: mode });
+  };
 
   const updateSettings = (patch: Partial<LensQrLabelSettings>) => {
     setLabelSettings((prev) => {
@@ -357,9 +404,16 @@ export function QrCatalogView({ data }: QrCatalogViewProps) {
   const focusedLabelItem: PrintableLabelItem = useMemo(
     () =>
       focusedItem
-        ? lensItemToPrintableLabel(focusedItem, 1)
+        ? lensItemToPrintableLabel(focusedItem, 1, activeBgUrl)
+        : activeBgUrl
+        ? {
+            ...SAMPLE_LENS_PREVIEW_ITEM,
+            lensCard: SAMPLE_LENS_PREVIEW_ITEM.lensCard
+              ? { ...SAMPLE_LENS_PREVIEW_ITEM.lensCard, backgroundImageUrl: activeBgUrl }
+              : undefined,
+          }
         : SAMPLE_LENS_PREVIEW_ITEM,
-    [focusedItem]
+    [focusedItem, activeBgUrl]
   );
 
   const targetItemsForBatch = useMemo(() => {
@@ -368,13 +422,13 @@ export function QrCatalogView({ data }: QrCatalogViewProps) {
   }, [selectedItems, focusedItem, sheetIds]);
 
   const expandedPreviewItems = useMemo(() => {
-    if (targetItemsForBatch.length === 0) return [SAMPLE_LENS_PREVIEW_ITEM];
+    if (targetItemsForBatch.length === 0) return [focusedLabelItem];
     return expandPrintableLabels(
       targetItemsForBatch.map((item) =>
-        lensItemToPrintableLabel(item, copiesById[item.key] ?? 1)
+        lensItemToPrintableLabel(item, copiesById[item.key] ?? 1, activeBgUrl)
       )
     );
-  }, [targetItemsForBatch, copiesById]);
+  }, [targetItemsForBatch, copiesById, activeBgUrl, focusedLabelItem]);
 
   const a4StockItems = useMemo(
     () =>
@@ -389,10 +443,10 @@ export function QrCatalogView({ data }: QrCatalogViewProps) {
     if (a4StockItems.length === 0) return expandedPreviewItems;
     return expandPrintableLabels(
       a4StockItems.map((item) =>
-        lensItemToPrintableLabel(item, Math.min(200, Math.max(1, item.qty)))
+        lensItemToPrintableLabel(item, Math.min(200, Math.max(1, item.qty)), activeBgUrl)
       )
     );
-  }, [a4StockItems, expandedPreviewItems]);
+  }, [a4StockItems, expandedPreviewItems, activeBgUrl]);
 
   const activeA4PreviewItems =
     a4Scope === 'all_stock' ? expandedAllStockItems : expandedPreviewItems;
@@ -408,7 +462,7 @@ export function QrCatalogView({ data }: QrCatalogViewProps) {
     [activeA4PreviewItems.length, effectiveDims.widthMm, effectiveDims.heightMm]
   );
 
-  const handleDownloadPdf = (
+  const handleDownloadPdf = async (
     overridePreset?: InvLabelPreset,
     overrideItems?: PrintableLabelItem[],
     exportedLensItems?: readonly LensQrCatalogItem[]
@@ -420,11 +474,14 @@ export function QrCatalogView({ data }: QrCatalogViewProps) {
       (isAllStockA4
         ? activeA4PreviewItems
         : targetItemsForBatch.map((item) =>
-            lensItemToPrintableLabel(item, copiesById[item.key] ?? 1)
+            lensItemToPrintableLabel(item, copiesById[item.key] ?? 1, activeBgUrl)
           ));
     if (sourceItems.length === 0) {
       setStatusMessage('اختر عدسة واحدة على الأقل');
       return;
+    }
+    if (activeBgUrl) {
+      await preloadLabelImage(activeBgUrl);
     }
     const chosenPreset = overridePreset ?? labelPreset;
     const res = downloadBarcodeLabelsPdf({
@@ -450,13 +507,16 @@ export function QrCatalogView({ data }: QrCatalogViewProps) {
     );
   };
 
-  const handleOpenPrintPreview = (overridePreset?: InvLabelPreset) => {
+  const handleOpenPrintPreview = async (overridePreset?: InvLabelPreset) => {
     if (targetItemsForBatch.length === 0) {
       setStatusMessage('اختر عدسة واحدة على الأقل');
       return;
     }
+    if (activeBgUrl) {
+      await preloadLabelImage(activeBgUrl);
+    }
     const batch = targetItemsForBatch.map((item) =>
-      lensItemToPrintableLabel(item, copiesById[item.key] ?? 1)
+      lensItemToPrintableLabel(item, copiesById[item.key] ?? 1, activeBgUrl)
     );
     openBarcodeLabelsPrintWindow({
       items: batch,
@@ -841,6 +901,95 @@ export function QrCatalogView({ data }: QrCatalogViewProps) {
               </span>
             </div>
           </div>
+
+          {/* Background artwork controls for lens QR cards */}
+          <div className="pt-3 border-t border-slate-200/70 dark:border-slate-700/70 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-2 min-w-0">
+              <ImageIcon className="w-4 h-4 text-[#c9a24b] shrink-0" />
+              <div className="min-w-0">
+                <span className="font-extrabold text-slate-900 dark:text-white">
+                  خلفية ملصق QR للعدسات
+                </span>
+                <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                  تظهر في المعاينة والطباعة وملفات PDF
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <input
+                ref={bgFileInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => {
+                  handleUploadCustomBg(e.target.files?.[0]);
+                  e.target.value = '';
+                }}
+              />
+
+              <button
+                type="button"
+                onClick={() => setBgMode('bluenano')}
+                className={`min-h-[34px] px-2.5 py-1 rounded-lg border font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  bgMode === 'bluenano'
+                    ? 'bg-[#c9a24b] border-[#a8832f] text-white'
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-slate-700 dark:text-slate-200 hover:border-[#c9a24b]'
+                }`}
+              >
+                <img
+                  src={DEFAULT_LENS_QR_BG_URL}
+                  alt=""
+                  className="w-4 h-5 rounded-[3px] object-cover border border-white/60 shrink-0"
+                />
+                <span>بلونانو (الافتراضي)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setBgMode('none')}
+                className={`min-h-[34px] px-2.5 py-1 rounded-lg border font-bold cursor-pointer transition-colors ${
+                  bgMode === 'none'
+                    ? 'bg-[#c9a24b] border-[#a8832f] text-white'
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-slate-700 dark:text-slate-200 hover:border-[#c9a24b]'
+                }`}
+              >
+                أبيض بدون خلفية
+              </button>
+
+              <button
+                type="button"
+                onClick={() => bgFileInputRef.current?.click()}
+                className={`min-h-[34px] px-2.5 py-1 rounded-lg border font-bold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                  bgMode === 'custom'
+                    ? 'bg-[#c9a24b] border-[#a8832f] text-white'
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0d1722] text-slate-700 dark:text-slate-200 hover:border-[#c9a24b]'
+                }`}
+              >
+                {customBgDataUrl ? (
+                  <img
+                    src={customBgDataUrl}
+                    alt=""
+                    className="w-4 h-5 rounded-[3px] object-cover border border-white/60 shrink-0"
+                  />
+                ) : (
+                  <Upload className="w-3.5 h-3.5" />
+                )}
+                <span>{customBgDataUrl ? 'تغيير الصورة' : 'رفع خلفية أخرى'}</span>
+              </button>
+
+              {customBgDataUrl && (
+                <button
+                  type="button"
+                  onClick={() => updateSettings({ bgMode: 'bluenano', customBgDataUrl: null })}
+                  className="min-h-[34px] px-2 rounded-lg border border-slate-200 dark:border-slate-700 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
+                  title="حذف الصورة المخصصة والرجوع لبلونانو"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
         </div>
       </div>
 
@@ -1158,7 +1307,7 @@ export function QrCatalogView({ data }: QrCatalogViewProps) {
               const checked = selectedIdSet.has(item.key);
               const isFocused = focusedItem?.key === item.key;
               const copies = copiesById[item.key] ?? 1;
-              const itemData = lensItemToPrintableLabel(item, copies);
+              const itemData = lensItemToPrintableLabel(item, copies, activeBgUrl);
               const displaySheet = getLensDisplaySheetName(item.sheetId, item.sheetName);
               const badge = formatLensBadgeText(item);
               const statusInfo = getLensQrStatusInfo(item, registry);

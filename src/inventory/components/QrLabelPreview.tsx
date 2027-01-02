@@ -1,11 +1,13 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, Download, ZoomIn, ZoomOut } from 'lucide-react';
 import {
   computeA4GridLayout,
+  getCachedLabelImageSync,
   getMaxDrawableLabelQrMm,
   isExact40x26Label,
   LabelFooterStyle,
   MIDO_QR_LABEL_SPEC,
+  preloadLabelImage,
   PrintableLabelItem,
   QrLabelThemeId,
   renderQrLabelDataUrl,
@@ -53,14 +55,37 @@ export const QrLabelPreview: React.FC<QrLabelPreviewProps> = ({
       ? Math.max(0, Math.min(8, borderInsetMm))
       : MIDO_QR_LABEL_SPEC.borderInsetMm;
   const maxSafeQrMm = getMaxDrawableLabelQrMm(safeW, safeH, effectiveInsetMm);
-  const effectiveQrMm =
-    qrSizeMm != null && Number.isFinite(qrSizeMm)
-      ? Math.max(6, Math.min(qrSizeMm, maxSafeQrMm))
-      : exact40x26
-      ? MIDO_QR_LABEL_SPEC.qrSizeMm
-      : maxSafeQrMm;
+  const bgUrl = item.lensCard?.backgroundImageUrl || '';
+  const [imgReadyTick, setImgReadyTick] = useState(0);
+
+  useEffect(() => {
+    if (!bgUrl || getCachedLabelImageSync(bgUrl)) return;
+    let active = true;
+    void preloadLabelImage(bgUrl).then((loaded) => {
+      if (active && loaded) {
+        setImgReadyTick((t) => t + 1);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [bgUrl]);
+
+  const hasLoadedBg = Boolean(bgUrl && getCachedLabelImageSync(bgUrl));
+  const isBgAutoCard =
+    hasLoadedBg &&
+    safeH >= safeW * 0.95 &&
+    (qrSizeMm == null || !Number.isFinite(qrSizeMm) || qrSizeMm >= safeW - 0.5);
+
+  const effectiveQrMm = isBgAutoCard
+    ? Math.round(safeW * 0.5 * 100) / 100
+    : qrSizeMm != null && Number.isFinite(qrSizeMm)
+    ? Math.max(6, Math.min(qrSizeMm, hasLoadedBg ? safeW - 2 : maxSafeQrMm))
+    : exact40x26
+    ? MIDO_QR_LABEL_SPEC.qrSizeMm
+    : maxSafeQrMm;
   const isDefault40x26Qr =
-    exact40x26 && Math.abs(effectiveQrMm - MIDO_QR_LABEL_SPEC.qrSizeMm) < 0.05;
+    exact40x26 && !hasLoadedBg && Math.abs(effectiveQrMm - MIDO_QR_LABEL_SPEC.qrSizeMm) < 0.05;
 
   const dataUrl = useMemo(() => {
     try {
@@ -92,6 +117,8 @@ export const QrLabelPreview: React.FC<QrLabelPreviewProps> = ({
     item.lensCard?.sheetSubtitle,
     item.lensCard?.sphValue,
     item.lensCard?.cylValue,
+    item.lensCard?.backgroundImageUrl,
+    imgReadyTick,
     safeW,
     safeH,
     showPrice,
@@ -108,7 +135,7 @@ export const QrLabelPreview: React.FC<QrLabelPreviewProps> = ({
       src={dataUrl}
       alt={`QR Label ${item.brand || ''} ${item.colorName} ${item.badgeText || item.codeText || item.barcode || item.sku}`.trim()}
       className="block w-full h-full object-contain bg-white"
-      style={{ imageRendering: 'pixelated' }}
+      style={{ imageRendering: hasLoadedBg ? 'auto' : 'pixelated' }}
     />
   ) : (
     <div className="w-full h-full bg-white border border-slate-300 flex items-center justify-center text-[10px] text-slate-500">
@@ -224,6 +251,31 @@ export const QrLabelA4SheetPreview: React.FC<QrLabelA4SheetPreviewProps> = ({
   const isEn = lang === 'en';
   const [pageIdx, setPageIdx] = useState(0);
   const [zoomed, setZoomed] = useState(false);
+  const [imgReadyTick, setImgReadyTick] = useState(0);
+
+  const uniqueBgUrlsKey = useMemo(() => {
+    const urls = new Set<string>();
+    for (const item of items) {
+      const u = item.lensCard?.backgroundImageUrl;
+      if (u) urls.add(u);
+    }
+    return [...urls].sort().join('\n');
+  }, [items]);
+
+  useEffect(() => {
+    if (!uniqueBgUrlsKey) return;
+    const urls = uniqueBgUrlsKey.split('\n').filter((u) => u && !getCachedLabelImageSync(u));
+    if (urls.length === 0) return;
+    let active = true;
+    void Promise.all(urls.map((u) => preloadLabelImage(u))).then((results) => {
+      if (active && results.some(Boolean)) {
+        setImgReadyTick((t) => t + 1);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [uniqueBgUrlsKey]);
 
   const layout = useMemo(
     () => computeA4GridLayout(items.length, widthMm, heightMm, { maxDensity }),
@@ -278,7 +330,7 @@ export const QrLabelA4SheetPreview: React.FC<QrLabelA4SheetPreviewProps> = ({
   const renderedMap = useMemo(() => {
     const map = new Map<string, string>();
     for (const e of pageEntries) {
-      const key = `${e.item.variantId}|${e.item.barcode}|${e.item.brand || ''}|${e.item.colorName}|${e.item.price ?? ''}|${e.item.qrPayload || ''}|${e.item.badgeText || ''}|${e.item.codeText || ''}|${e.item.hideCodeText ? 1 : 0}|${e.item.lensCard ? `${e.item.lensCard.sheetTitle}~${e.item.lensCard.sheetSubtitle}~${e.item.lensCard.sphValue}~${e.item.lensCard.cylValue}` : ''}|${footerStyle}|${themeId}|${configKey}|${e.rotated ? 'r90' : 'r0'}`;
+      const key = `${e.item.variantId}|${e.item.barcode}|${e.item.brand || ''}|${e.item.colorName}|${e.item.price ?? ''}|${e.item.qrPayload || ''}|${e.item.badgeText || ''}|${e.item.codeText || ''}|${e.item.hideCodeText ? 1 : 0}|${e.item.lensCard ? `${e.item.lensCard.sheetTitle}~${e.item.lensCard.sheetSubtitle}~${e.item.lensCard.sphValue}~${e.item.lensCard.cylValue}~${e.item.lensCard.backgroundImageUrl || ''}` : ''}|${footerStyle}|${themeId}|${configKey}|${e.rotated ? 'r90' : 'r0'}`;
       if (!map.has(key)) {
         try {
           const opts = {
@@ -302,7 +354,7 @@ export const QrLabelA4SheetPreview: React.FC<QrLabelA4SheetPreviewProps> = ({
       }
     }
     return map;
-  }, [pageEntries, widthMm, heightMm, footerStyle, themeId, qrSizeMm, borderInsetMm, textScalePct, configKey]);
+  }, [pageEntries, widthMm, heightMm, footerStyle, themeId, qrSizeMm, borderInsetMm, textScalePct, configKey, imgReadyTick]);
 
   return (
     <div className="space-y-3" dir={isEn ? 'ltr' : 'rtl'}>
@@ -414,8 +466,9 @@ export const QrLabelA4SheetPreview: React.FC<QrLabelA4SheetPreviewProps> = ({
           ))}
 
           {pageEntries.map((entry) => {
-            const key = `${entry.item.variantId}|${entry.item.barcode}|${entry.item.brand || ''}|${entry.item.colorName}|${entry.item.price ?? ''}|${entry.item.qrPayload || ''}|${entry.item.badgeText || ''}|${entry.item.codeText || ''}|${entry.item.hideCodeText ? 1 : 0}|${entry.item.lensCard ? `${entry.item.lensCard.sheetTitle}~${entry.item.lensCard.sheetSubtitle}~${entry.item.lensCard.sphValue}~${entry.item.lensCard.cylValue}` : ''}|${footerStyle}|${themeId}|${configKey}|${entry.rotated ? 'r90' : 'r0'}`;
+            const key = `${entry.item.variantId}|${entry.item.barcode}|${entry.item.brand || ''}|${entry.item.colorName}|${entry.item.price ?? ''}|${entry.item.qrPayload || ''}|${entry.item.badgeText || ''}|${entry.item.codeText || ''}|${entry.item.hideCodeText ? 1 : 0}|${entry.item.lensCard ? `${entry.item.lensCard.sheetTitle}~${entry.item.lensCard.sheetSubtitle}~${entry.item.lensCard.sphValue}~${entry.item.lensCard.cylValue}~${entry.item.lensCard.backgroundImageUrl || ''}` : ''}|${footerStyle}|${themeId}|${configKey}|${entry.rotated ? 'r90' : 'r0'}`;
             const url = renderedMap.get(key) || '';
+            const hasBgArt = Boolean(entry.item.lensCard?.backgroundImageUrl);
             return (
               <div
                 key={`${entry.item.variantId}_${entry.idx}`}
@@ -432,7 +485,7 @@ export const QrLabelA4SheetPreview: React.FC<QrLabelA4SheetPreviewProps> = ({
                     src={url}
                     alt={`${entry.item.brand || ''} ${entry.item.colorName}`}
                     className="w-full h-full object-contain block"
-                    style={{ imageRendering: 'pixelated' }}
+                    style={{ imageRendering: hasBgArt ? 'auto' : 'pixelated' }}
                   />
                 )}
               </div>

@@ -979,7 +979,7 @@ export function FinishedLensesView({
                 return (
                   <div className="flex items-center gap-2 shrink-0">
                     <div className="text-right">
-                      <span className="font-bold text-slate-800">التوقيع / المحرر:</span>
+                      <span className="font-bold text-slate-800">التوقيع:</span>
                       {sig.signerName && (
                         <span className="block text-[11px] font-semibold text-slate-900">
                           {sig.signerName}

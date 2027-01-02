@@ -316,13 +316,65 @@ export interface PrintableLabelItem {
   codeText?: string;
   /** When true, omits the small monospace code line beneath MIDO OPTICS / MO. */
   hideCodeText?: boolean;
-  /** Optional clean vertical lens sticker layout (sheet title, blue type subtitle, SPH/CYL boxes, large QR). */
+  /** Optional clean vertical lens sticker layout (sheet title, optional subtitle, SPH/CYL boxes, QR). */
   lensCard?: {
     sheetTitle: string;
     sheetSubtitle: string;
     sphValue: string;
     cylValue: string;
+    backgroundImageUrl?: string;
   };
+}
+
+export const DEFAULT_LENS_QR_BG_URL = '/assets/aistudio/1798836731846_f1e8c16e.jpg';
+
+const _labelImgCache = new Map<string, HTMLImageElement>();
+const _labelImgFailed = new Set<string>();
+const _labelImgInflight = new Map<string, Promise<HTMLImageElement | null>>();
+
+/** Synchronous lookup for a previously preloaded label background image. */
+export function getCachedLabelImageSync(url?: string | null): HTMLImageElement | null {
+  if (!url) return null;
+  const cached = _labelImgCache.get(url);
+  if (cached && cached.complete && cached.naturalWidth > 0) return cached;
+  return null;
+}
+
+/** Preloads a label background image once and caches it for synchronous canvas rendering. */
+export function preloadLabelImage(url?: string | null): Promise<HTMLImageElement | null> {
+  if (!url || typeof Image === 'undefined') return Promise.resolve(null);
+  const cached = getCachedLabelImageSync(url);
+  if (cached) return Promise.resolve(cached);
+  if (_labelImgFailed.has(url)) return Promise.resolve(null);
+  const existing = _labelImgInflight.get(url);
+  if (existing) return existing;
+
+  const promise = new Promise<HTMLImageElement | null>((resolve) => {
+    const img = new Image();
+    if (/^https?:\/\//i.test(url)) {
+      img.crossOrigin = 'anonymous';
+    }
+    img.decoding = 'async';
+    img.onload = () => {
+      _labelImgInflight.delete(url);
+      if (img.naturalWidth > 0) {
+        _labelImgCache.set(url, img);
+        resolve(img);
+      } else {
+        _labelImgFailed.add(url);
+        resolve(null);
+      }
+    };
+    img.onerror = () => {
+      _labelImgInflight.delete(url);
+      _labelImgFailed.add(url);
+      resolve(null);
+    };
+    img.src = url;
+  });
+
+  _labelImgInflight.set(url, promise);
+  return promise;
 }
 
 export interface LabelDimensions {
@@ -1430,22 +1482,26 @@ function renderLensCardCanvas(
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, widthPx, heightPx);
 
+  const bgImage = getCachedLabelImageSync(card.backgroundImageUrl);
+  const hasBg = Boolean(bgImage);
+
   const borderInset =
     opts.borderInsetMm != null && Number.isFinite(opts.borderInsetMm)
       ? Math.max(0, Math.min(8, opts.borderInsetMm))
       : 1.0;
 
   // Optional subtle outer border only when user sets a margin > 0
-  if (borderInset > 0) {
+  const drawOuterBorder = () => {
+    if (borderInset <= 0) return;
     const bx = mmX(Math.max(0.25, borderInset * 0.45));
     const by = mmY(Math.max(0.25, borderInset * 0.45));
     ctx.save();
     drawRoundedRectPath(ctx, bx, by, widthPx - bx * 2, heightPx - by * 2, mmMin(1.6));
-    ctx.strokeStyle = '#E2E8F0';
+    ctx.strokeStyle = hasBg ? 'rgba(203, 213, 225, 0.85)' : '#E2E8F0';
     ctx.lineWidth = Math.max(1, mmMin(0.18));
     ctx.stroke();
     ctx.restore();
-  }
+  };
 
   const drawPowerPillBox = (
     x: number,
@@ -1457,11 +1513,17 @@ function renderLensCardCanvas(
     maxFontPx: number
   ) => {
     ctx.save();
-    drawRoundedRectPath(ctx, x, y, w, h, Math.min(h * 0.42, mmMin(1.8)));
-    ctx.fillStyle = '#F8FAFC';
+    drawRoundedRectPath(ctx, x, y, w, h, Math.min(h * 0.36, mmMin(2.0)));
+    ctx.fillStyle = hasBg ? '#FFFFFF' : '#F8FAFC';
+    if (hasBg) {
+      ctx.shadowColor = 'rgba(15, 23, 42, 0.06)';
+      ctx.shadowBlur = Math.max(2, mmMin(0.7));
+      ctx.shadowOffsetY = Math.max(1, mmMin(0.2));
+    }
     ctx.fill();
+    ctx.shadowColor = 'transparent';
     ctx.strokeStyle = '#CBD5E1';
-    ctx.lineWidth = Math.max(1, mmMin(0.16));
+    ctx.lineWidth = Math.max(1, mmMin(0.18));
     ctx.stroke();
 
     const innerPad = Math.max(6, w * 0.08);
@@ -1501,10 +1563,56 @@ function renderLensCardCanvas(
   const isPortraitLike = heightMm >= widthMm * 0.95;
 
   if (isPortraitLike) {
-    const textPadX = mmX(Math.max(1.4, borderInset + 0.8));
+    const textPadX = mmX(Math.max(1.8, borderInset + 0.8));
     const innerW = widthPx - textPadX * 2;
     const centerX = widthPx / 2;
     const subText = card.sheetSubtitle.trim();
+
+    const boxGap = mmX(1.6);
+    const boxW = (innerW - boxGap) / 2;
+    const boxH = Math.max(mmY(5.0), heightPx * 0.098);
+    const boxY = subText ? heightPx * 0.205 : heightPx * 0.132;
+    const boxMaxFont = mmMin(2.25) * textScale;
+
+    // Draw background artwork cleanly beneath the header / pill zone
+    if (bgImage) {
+      const imgAspect = bgImage.naturalHeight / Math.max(1, bgImage.naturalWidth);
+      const artW = widthPx;
+      const artH = artW * imgAspect;
+      const clipTop = Math.max(0, boxY + boxH - mmY(2.2));
+      const desiredY = heightPx - artH;
+      const drawY = desiredY >= clipTop ? desiredY : clipTop;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, clipTop, widthPx, heightPx - clipTop);
+      ctx.clip();
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      if (desiredY < clipTop) {
+        // Shorter sticker ratio (e.g. 40×50 or 40×40): top-aligned cover fit keeps headline crisp
+        const availH = Math.max(1, heightPx - clipTop);
+        const srcScale = Math.max(widthPx / bgImage.naturalWidth, availH / bgImage.naturalHeight);
+        const drawScaledW = bgImage.naturalWidth * srcScale;
+        const drawScaledH = bgImage.naturalHeight * srcScale;
+        const drawX = (widthPx - drawScaledW) / 2;
+        ctx.drawImage(bgImage, drawX, clipTop, drawScaledW, drawScaledH);
+      } else {
+        ctx.drawImage(bgImage, 0, drawY, artW, artH);
+      }
+      ctx.restore();
+
+      // Gentle white top feather so header & pills blend seamlessly into the artwork
+      const fadeEnd = Math.min(heightPx, boxY + boxH + mmY(2.0));
+      const grad = ctx.createLinearGradient(0, clipTop, 0, fadeEnd);
+      grad.addColorStop(0, 'rgba(255, 255, 255, 1)');
+      grad.addColorStop(0.55, 'rgba(255, 255, 255, 0.85)');
+      grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      ctx.save();
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, clipTop, widthPx, fadeEnd - clipTop);
+      ctx.restore();
+    }
 
     // 1. Sheet name at top center (e.g. "-B.N" / "Mix")
     const titleText = card.sheetTitle.trim() || 'Lens';
@@ -1534,49 +1642,103 @@ function renderLensCardCanvas(
       ctx.restore();
     }
 
-    // 3. Side-by-side rounded SPH & CYL boxes (compact and pulled up cleanly when no subtitle)
-    const boxGap = mmX(1.6);
-    const boxW = (innerW - boxGap) / 2;
-    const boxH = Math.max(mmY(5.2), heightPx * 0.098);
-    const boxY = subText ? heightPx * 0.205 : heightPx * 0.132;
-    const boxMaxFont = mmMin(2.25) * textScale;
-
+    // 3. Side-by-side rounded SPH & CYL boxes
     drawPowerPillBox(textPadX, boxY, boxW, boxH, 'SPH:', card.sphValue, boxMaxFont);
     drawPowerPillBox(textPadX + boxW + boxGap, boxY, boxW, boxH, 'CYL:', card.cylValue, boxMaxFont);
 
-    // 4. Margin-free square QR code scalable up to full label width
+    // 4. Square QR code: floating white rounded card on artwork, or margin-free max QR on white
     if (qrPayload) {
-      const qrPadX = mmX(borderInset);
-      const qrTopGap = mmY(borderInset > 0 ? Math.min(2.0, borderInset + 0.6) : 0.6);
-      const qrTop = boxY + boxH + qrTopGap;
-      const qrBottomPad = mmY(borderInset);
-      const maxQrH = Math.max(24, heightPx - qrTop - qrBottomPad);
-      const maxQrW = Math.max(24, widthPx - qrPadX * 2);
-      const maxAllowedPx = Math.min(maxQrW, maxQrH);
-      const requestedPx =
-        opts.qrSizeMm != null && Number.isFinite(opts.qrSizeMm)
-          ? Math.max(mmMin(6), mmMin(opts.qrSizeMm))
-          : maxAllowedPx;
-      const qrSize = Math.round(Math.min(maxAllowedPx, requestedPx));
-      const qrX = Math.round((widthPx - qrSize) / 2);
-      const qrY = Math.round(qrTop + (maxQrH - qrSize) / 2);
+      if (hasBg) {
+        const bottomGap = Math.max(mmY(1.8), heightPx * 0.056);
+        const topLimit = boxY + boxH + mmY(1.4);
+        const maxAvailH = Math.max(24, heightPx - topLimit - bottomGap);
+        const maxAvailW = Math.max(24, widthPx - mmX(borderInset * 2 + 2.0));
+        const maxCardSide = Math.min(maxAvailW, maxAvailH);
+        const mockupCardSide = widthPx * 0.505;
+        const isAutoOrFull =
+          opts.qrSizeMm == null ||
+          !Number.isFinite(opts.qrSizeMm) ||
+          opts.qrSizeMm >= widthMm - 0.5;
 
-      const qrCanvas = document.createElement('canvas');
-      renderQrCodeToCanvas(qrCanvas, qrPayload, { size: qrSize, margin: 0 });
-      ctx.save();
-      ctx.imageSmoothingEnabled = false;
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(qrX, qrY, qrSize, qrSize);
-      ctx.drawImage(qrCanvas, qrX, qrY, qrSize, qrSize);
-      ctx.restore();
+        const targetCardSide = isAutoOrFull
+          ? Math.min(maxCardSide, mockupCardSide)
+          : Math.min(maxCardSide, Math.max(mmMin(8), mmMin(opts.qrSizeMm!)));
+        const cardSide = Math.round(targetCardSide);
+        const cardPad = Math.max(4, Math.round(cardSide * 0.052));
+        const qrSize = Math.max(16, cardSide - cardPad * 2);
+        const cardX = Math.round((widthPx - cardSide) / 2);
+        const cardY = Math.round(heightPx - bottomGap - cardSide);
+        const cardRadius = Math.max(6, Math.round(cardSide * 0.08));
+
+        // Soft floating white rounded card backing for instant scanning
+        ctx.save();
+        drawRoundedRectPath(ctx, cardX, cardY, cardSide, cardSide, cardRadius);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.shadowColor = 'rgba(15, 23, 42, 0.16)';
+        ctx.shadowBlur = Math.max(6, mmMin(2.0));
+        ctx.shadowOffsetY = Math.max(2, mmMin(0.65));
+        ctx.fill();
+        ctx.shadowColor = 'transparent';
+        ctx.strokeStyle = 'rgba(226, 232, 240, 0.9)';
+        ctx.lineWidth = Math.max(1, mmMin(0.14));
+        ctx.stroke();
+        ctx.restore();
+
+        const qrCanvas = document.createElement('canvas');
+        renderQrCodeToCanvas(qrCanvas, qrPayload, { size: qrSize, margin: 0 });
+        const qrX = cardX + Math.round((cardSide - qrSize) / 2);
+        const qrY = cardY + Math.round((cardSide - qrSize) / 2);
+        ctx.save();
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(qrCanvas, qrX, qrY, qrSize, qrSize);
+        ctx.restore();
+      } else {
+        const qrPadX = mmX(borderInset);
+        const qrTopGap = mmY(borderInset > 0 ? Math.min(2.0, borderInset + 0.6) : 0.6);
+        const qrTop = boxY + boxH + qrTopGap;
+        const qrBottomPad = mmY(borderInset);
+        const maxQrH = Math.max(24, heightPx - qrTop - qrBottomPad);
+        const maxQrW = Math.max(24, widthPx - qrPadX * 2);
+        const maxAllowedPx = Math.min(maxQrW, maxQrH);
+        const requestedPx =
+          opts.qrSizeMm != null && Number.isFinite(opts.qrSizeMm)
+            ? Math.max(mmMin(6), mmMin(opts.qrSizeMm))
+            : maxAllowedPx;
+        const qrSize = Math.round(Math.min(maxAllowedPx, requestedPx));
+        const qrX = Math.round((widthPx - qrSize) / 2);
+        const qrY = Math.round(qrTop + (maxQrH - qrSize) / 2);
+
+        const qrCanvas = document.createElement('canvas');
+        renderQrCodeToCanvas(qrCanvas, qrPayload, { size: qrSize, margin: 0 });
+        ctx.save();
+        ctx.imageSmoothingEnabled = false;
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(qrX, qrY, qrSize, qrSize);
+        ctx.drawImage(qrCanvas, qrX, qrY, qrSize, qrSize);
+        ctx.restore();
+      }
     }
+
+    drawOuterBorder();
     return;
   }
 
   // Landscape responsive variant (if user selects 40×26 or 50×30)
-  const padX = mmX(borderInset);
-  const padY = mmY(borderInset);
-  const maxQrSide = Math.max(20, Math.min(heightPx - padY * 2, widthPx * 0.58));
+  if (bgImage) {
+    ctx.save();
+    ctx.globalAlpha = 0.24;
+    const scale = Math.max(widthPx / bgImage.naturalWidth, heightPx / bgImage.naturalHeight);
+    const drawW = bgImage.naturalWidth * scale;
+    const drawH = bgImage.naturalHeight * scale;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(bgImage, (widthPx - drawW) / 2, (heightPx - drawH) / 2, drawW, drawH);
+    ctx.restore();
+  }
+
+  const padX = mmX(Math.max(hasBg ? 1.2 : 0, borderInset));
+  const padY = mmY(Math.max(hasBg ? 1.2 : 0, borderInset));
+  const maxQrSide = Math.max(20, Math.min(heightPx - padY * 2, widthPx * (hasBg ? 0.52 : 0.58)));
   const requestedQrPx =
     opts.qrSizeMm != null && Number.isFinite(opts.qrSizeMm)
       ? Math.max(mmMin(6), mmMin(opts.qrSizeMm))
@@ -1586,13 +1748,25 @@ function renderLensCardCanvas(
   const qrY = Math.round((heightPx - qrSize) / 2);
 
   if (qrPayload) {
+    const qrCardPad = hasBg ? Math.max(3, Math.round(qrSize * 0.06)) : 0;
+    const innerQrSize = Math.max(16, qrSize - qrCardPad * 2);
     const qrCanvas = document.createElement('canvas');
-    renderQrCodeToCanvas(qrCanvas, qrPayload, { size: qrSize, margin: 0 });
+    renderQrCodeToCanvas(qrCanvas, qrPayload, { size: innerQrSize, margin: 0 });
     ctx.save();
+    if (hasBg) {
+      drawRoundedRectPath(ctx, qrX, qrY, qrSize, qrSize, Math.max(4, mmMin(1.4)));
+      ctx.fillStyle = '#FFFFFF';
+      ctx.shadowColor = 'rgba(15, 23, 42, 0.14)';
+      ctx.shadowBlur = Math.max(4, mmMin(1.2));
+      ctx.shadowOffsetY = Math.max(1, mmMin(0.35));
+      ctx.fill();
+      ctx.shadowColor = 'transparent';
+    } else {
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(qrX, qrY, qrSize, qrSize);
+    }
     ctx.imageSmoothingEnabled = false;
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillRect(qrX, qrY, qrSize, qrSize);
-    ctx.drawImage(qrCanvas, qrX, qrY, qrSize, qrSize);
+    ctx.drawImage(qrCanvas, qrX + qrCardPad, qrY + qrCardPad, innerQrSize, innerQrSize);
     ctx.restore();
   }
 
@@ -1628,6 +1802,8 @@ function renderLensCardCanvas(
   const cylY = sphY + boxH + boxGap;
   drawPowerPillBox(infoX, sphY, infoW, boxH, 'SPH:', card.sphValue, mmMin(1.9) * textScale);
   drawPowerPillBox(infoX, cylY, infoW, boxH, 'CYL:', card.cylValue, mmMin(1.9) * textScale);
+
+  drawOuterBorder();
 }
 
 /** Lossless PNG data URL for crisp artifact-free QR modules in PDF export & preview. */
@@ -1736,7 +1912,7 @@ export function buildBarcodeLabelsPdf(params: {
       item.codeText || '',
       item.hideCodeText ? 1 : 0,
       item.lensCard
-        ? `${item.lensCard.sheetTitle}~${item.lensCard.sheetSubtitle}~${item.lensCard.sphValue}~${item.lensCard.cylValue}`
+        ? `${item.lensCard.sheetTitle}~${item.lensCard.sheetSubtitle}~${item.lensCard.sphValue}~${item.lensCard.cylValue}~${item.lensCard.backgroundImageUrl || ''}`
         : '',
       dims.widthMm,
       dims.heightMm,

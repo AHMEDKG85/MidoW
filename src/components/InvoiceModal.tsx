@@ -283,7 +283,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
               setSelectedSignerId(id);
               if (id !== 'none') setActiveSignerId(id);
             }}
-            label="الموقّع / المحرر:"
+            label="الموقّع:"
             compact
           />
         </div>
@@ -669,7 +669,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                   <div className="pt-2 mt-1 border-t border-dashed border-slate-300 flex items-center justify-between gap-2 px-1">
                     <div className="text-right space-y-0.5">
                       <span className="block text-[10px] font-bold text-slate-600">
-                        التوقيع / المحرر
+                        التوقيع
                       </span>
                       {sig.signerName && (
                         <span className="block text-[11px] font-bold text-slate-900">

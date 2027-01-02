@@ -1,5 +1,6 @@
 import type { InvLabelPreset } from '../../inventory/types';
 import {
+  DEFAULT_LENS_QR_BG_URL,
   DEFAULT_QR_LABEL_CONFIG,
   normalizeQrLabelConfig,
   QR_LABEL_THEMES,
@@ -21,6 +22,8 @@ export interface LensQrCatalogItem {
   qty: number;
 }
 
+export type LensQrBgMode = 'bluenano' | 'none' | 'custom';
+
 export interface LensQrLabelSettings {
   labelPreset: InvLabelPreset;
   labelWidthMm: number;
@@ -28,6 +31,8 @@ export interface LensQrLabelSettings {
   footerStyle: LabelFooterStyle;
   themeId: QrLabelThemeId;
   qrConfig: QrLabelCustomConfig;
+  bgMode: LensQrBgMode;
+  customBgDataUrl: string | null;
 }
 
 export const LENS_QR_LABEL_SETTINGS_STORAGE_KEY = 'mido_lens_qr_label_settings_v4';
@@ -53,7 +58,19 @@ export const DEFAULT_LENS_QR_LABEL_SETTINGS: LensQrLabelSettings = {
     borderInsetMm: 0,
     textScalePct: 100,
   },
+  bgMode: 'bluenano',
+  customBgDataUrl: null,
 };
+
+export function resolveLensQrBgUrl(
+  settings: Pick<LensQrLabelSettings, 'bgMode' | 'customBgDataUrl'>
+): string | null {
+  if (settings.bgMode === 'none') return null;
+  if (settings.bgMode === 'custom' && settings.customBgDataUrl) {
+    return settings.customBgDataUrl;
+  }
+  return DEFAULT_LENS_QR_BG_URL;
+}
 
 function applyPowerSign(power: string, sign: '+' | '-'): string {
   const clean = power.trim();
@@ -194,7 +211,8 @@ export function sortLensQrItemsByCyl<T extends LensQrCatalogItem>(
  */
 export function lensItemToPrintableLabel(
   item: LensQrCatalogItem,
-  copies = 1
+  copies = 1,
+  backgroundImageUrl?: string | null
 ): PrintableLabelItem {
   const safeCopies = Math.max(1, Math.min(200, Math.trunc(Number(copies) || 1)));
   const badgeText = formatLensBadgeText(item);
@@ -203,6 +221,7 @@ export function lensItemToPrintableLabel(
   const sheetTitle = item.sheetName.trim() || displaySheet;
   const sheetSubtitle = getLensTypeSubtitle(item.sheetId, item.sheetName);
   const signed = getSignedLensPowers(item);
+  const bgUrl = backgroundImageUrl ? backgroundImageUrl.trim() : '';
 
   return {
     variantId: item.key,
@@ -220,6 +239,7 @@ export function lensItemToPrintableLabel(
       sheetSubtitle,
       sphValue: signed.sph || item.sph.trim() || 'plano',
       cylValue: signed.cyl || item.cyl.trim() || 'plano',
+      ...(bgUrl ? { backgroundImageUrl: bgUrl } : {}),
     },
   };
 }
@@ -248,6 +268,17 @@ export function normalizeLensQrLabelSettings(
       ? raw.themeId
       : DEFAULT_LENS_QR_LABEL_SETTINGS.themeId;
 
+  const customBgDataUrl =
+    typeof raw?.customBgDataUrl === 'string' && raw.customBgDataUrl.startsWith('data:image/')
+      ? raw.customBgDataUrl
+      : null;
+  const bgMode: LensQrBgMode =
+    raw?.bgMode === 'none'
+      ? 'none'
+      : raw?.bgMode === 'custom' && customBgDataUrl
+      ? 'custom'
+      : 'bluenano';
+
   return {
     labelPreset: preset,
     labelWidthMm: widthMm,
@@ -255,6 +286,8 @@ export function normalizeLensQrLabelSettings(
     footerStyle,
     themeId,
     qrConfig: normalizeQrLabelConfig(raw?.qrConfig),
+    bgMode,
+    customBgDataUrl,
   };
 }
 
